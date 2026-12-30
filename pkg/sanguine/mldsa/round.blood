@@ -1,0 +1,70 @@
+namespace sanguine.mldsa.derand
+
+// Rounding and hints, FIPS 204 section 7.4. The values depend on the secret key, except in `use_hint`, so a quotient by a
+// public constant is a multiply and a shift, and a special case is a mask (CT-1 to CT-4).
+
+// The constants for one `gamma2`: `x / (2 * gamma2)` is `((x >> shift) * factor) >> 26` for every `x` below `q + gamma2`,
+// because `2 * gamma2` is `2^shift` times an odd number. The product is below `2^32`. `count` is `(q - 1) / (2 * gamma2)`.
+@derive(Copy)
+priv struct Rounding { gamma2: i32, shift: u32, factor: u32, count: i32 }
+
+priv fn rounding(params: sanguine.mldsa.Params) -> Rounding {
+    // The odd numbers are 93 and 1023, and the factors `2^26` divided by them, rounded up.
+    if params.gamma2 == 95232 { Rounding { gamma2: 95232, shift: 11, factor: 721601, count: 44 } } else { Rounding { gamma2: 261888, shift: 9, factor: 65601, count: 16 } }
+}
+
+// FIPS 204 Algorithm 36 for one coefficient. The low part is the signed value.
+priv fn decompose_one(c: Rounding, r: i32) -> (i32, i32) {
+    // The multiple of `2 * gamma2` nearest to `r`, the lower one of two.
+    let high = ((((r + c.gamma2 - 1).to_u32() >> c.shift) * c.factor) >> 26).to_i32()
+    let low = r - high * 2 * c.gamma2
+    // `r - low = q - 1` exactly if `high` is `count`. The mask is 0 then and -1 otherwise.
+    let mask = (high - c.count) >> 31
+    (high & mask, low - 1 - mask)
+}
+
+// FIPS 204 Algorithm 37 and Algorithm 38 for one coefficient.
+priv fn high_bits(c: Rounding, r: i32) -> i32 { decompose_one(c, r).0 }
+priv fn low_bits(c: Rounding, r: i32) -> i32 { decompose_one(c, r).1 }
+
+/// FIPS 204 Algorithm 35, Power2Round: `t = t1 * 2^13 + t0` with `t0` in `(-4096, 4096]`, as a residue.
+pub fn power2round(t: [i32], mut t1: [i32], mut t0: [i32]) requires t.len() == 256 && t1.len() == 256 && t0.len() == 256 {
+    for i in 0..256 {
+        let high = (t[i] + 4095) >> 13
+        t1[i] = high
+        t0[i] = sanguine.ntt.residue_8380417(t[i] - (high << 13))
+    }
+}
+
+/// FIPS 204 Algorithm 36, Decompose. The low part is a residue.
+pub fn decompose(params: sanguine.mldsa.Params, r: [i32], mut r1: [i32], mut r0: [i32]) requires r.len() == 256 && r1.len() == 256 && r0.len() == 256 {
+    let c = rounding(params)
+    for i in 0..256 {
+        let (high, low) = decompose_one(c, r[i])
+        r1[i] = high
+        r0[i] = sanguine.ntt.residue_8380417(low)
+    }
+}
+
+/// FIPS 204 Algorithm 39, MakeHint: 1 where adding `z` to `r` changes the high bits. The result is the number of ones.
+pub fn make_hint(params: sanguine.mldsa.Params, z: [i32], r: [i32], mut h: [u8]) -> u64 requires z.len() == 256 && r.len() == 256 && h.len() == 256 {
+    let c = rounding(params)
+    let ones = 0u64
+    for i in 0..256 {
+        let sum = sanguine.ntt.reduce_8380417(r[i].to_u64() + z[i].to_u64())
+        // Both values are below 64, so adding 63 carries into bit 6 for every difference but 0.
+        let bit = ((high_bits(c, r[i]) ^ high_bits(c, sum)) + 63) >> 6
+        h[i] = bit.to_u8()
+        ones = ones + bit.to_u64()
+    }
+    ones
+}
+
+/// FIPS 204 Algorithm 40, UseHint. The hint and `r` are public.
+pub fn use_hint(params: sanguine.mldsa.Params, h: [u8], r: [i32], mut r1: [i32]) requires h.len() == 256 && r.len() == 256 && r1.len() == 256 {
+    let c = rounding(params)
+    for i in 0..256 {
+        let (high, low) = decompose_one(c, r[i])
+        r1[i] = if h[i] == 0 { high } else if low > 0 { if high + 1 == c.count { 0 } else { high + 1 } } else { if high == 0 { c.count - 1 } else { high - 1 } }
+    }
+}
