@@ -51,6 +51,8 @@ def ofFn : (e : Nat) → (Nat → Fin q) → Blk q e
   | 0, f => f 0
   | e + 1, f => (ofFn e f, ofFn e fun i => f (2 ^ e + i))
 
+def zero [NeZero q] (e : Nat) : Blk q e := ofFn e fun _ => 0
+
 /-- The leaves from left to right, appended to `out`. -/
 def toArray : (e : Nat) → Blk q e → (out : Array (Fin q) := #[]) → Array (Fin q)
   | 0, a, out => out.push a
