@@ -36,7 +36,7 @@ This table is the contract PRD FR1 asks for. The signature gate compares it with
 | `clot.Signature.from_bytes` | `P: pulse.Encoding + VerifyProfile` | `Assay` | `assay.Rejected` |
 | `clot.Context.from_bytes`, `clot.Structure.unbalanced`, `clot.Structure.balanced` | none | `Assay` | `assay.Rejected` |
 | Every `to_bytes`, `as_bytes`, `expose`, `retire`; `dialysis.scrub*`; `dialysis.ct_*` | as declared | none | none |
-| `pulse.ProfileId.from_code`, `clot.Context.empty`, `clot.Structure.capacity`, `assay.Rejection.class`; `dialysis.WholeBlood.zeroed`, `from_bytes`, `len`, `expose_mut`, `fill` | none | none | none |
+| `pulse.ProfileId.from_code`, `pulse.sizes_of`, `clot.Context.empty`, `clot.Structure.capacity`, `assay.Rejection.class`; `dialysis.WholeBlood.zeroed`, `from_bytes`, `len`, `expose_mut`, `fill` | none | none | none |
 
 Consequences that follow from the rows alone:
 
@@ -106,6 +106,7 @@ pub struct Sizes {
     pub signature_max: u64,     // equals signature_min for fixed-size signatures
     pub seed: u64,              // bytes drawn by key generation
 }
+pub fn sizes_of(id: ProfileId) -> Option<Sizes>     // for a profile that is known at run time only
 pub const SHARED_SECRET_BYTES: u64 = 32
 
 pub trait Encoding {                       // all 20 profiles

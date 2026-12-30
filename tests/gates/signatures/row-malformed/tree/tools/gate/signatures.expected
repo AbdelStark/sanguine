@@ -1,0 +1,4 @@
+# function | type bounds | needs | fails
+sanguine.pulse.transfuse | P: sanguine.pulse.Encoding + sanguine.pulse.KemProfile | sanguine.marrow.Marrow | sanguine.marrow.Error, sanguine.Fault
+sanguine.pulse.absorb | P: sanguine.pulse.Encoding + sanguine.pulse.KemProfile | none | sanguine.Fault
+sanguine.clot.verify | none | none
