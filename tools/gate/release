@@ -1,0 +1,108 @@
+#!/usr/bin/env node
+// Checks that the package manifests share one version (REL-1) and, with --release, that the newest
+// changelog section names that version and the recorded pins (REL-1, REL-3 of RFC-0022).
+// Usage: release [--release] [--root DIR]    Exit: 0 passed, 1 violation, 2 could not run.
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+
+class CannotRun extends Error {}
+let violations = 0;
+
+function fail(path, line, message) {
+  console.error(`${path}:${line}: release: ${message}`);
+  violations++;
+}
+
+let root = join(dirname(process.argv[1]), "../..");
+const lines = (path) => readFileSync(join(root, path), "utf8").split("\n");
+
+// First capture group of the first matching line, with its line number, or null.
+function find(path, pattern) {
+  const text = lines(path);
+  const i = text.findIndex((l) => pattern.test(l));
+  return i < 0 ? null : { line: i + 1, value: pattern.exec(text[i])[1] };
+}
+
+function manifests() {
+  const found = [];
+  for (const dir of ["pkg", "bench", "site/build"]) {
+    if (!existsSync(join(root, dir))) continue;
+    for (const f of readdirSync(join(root, dir), { recursive: true }))
+      if (/(^|\/)package\.blood$/.test(f) && !/(^|\/)\.blood\//.test(f)) found.push(`${dir}/${f}`);
+  }
+  return found.sort();
+}
+
+// The pins recorded in the repository, by the name the changelog uses. A file that does not exist yet has no pin.
+function recordedPins() {
+  const text = (path, pattern) => {
+    if (!existsSync(join(root, path))) return undefined;
+    const m = find(path, pattern);
+    if (!m) throw new CannotRun(`no pin found in ${path}`);
+    return m.value;
+  };
+  const source = (path, member) => {
+    if (!existsSync(join(root, path))) return undefined;
+    const value = JSON.parse(lines(path).join("\n")).source?.[member];
+    if (!value) throw new CannotRun(`no source.${member} in ${path}`);
+    return value;
+  };
+  const pins = {
+    Blood: text("workspace.blood", /toolchain:\s*"([^"]+)"/),
+    Lean: text("spec/lean-toolchain", /^[^:]+:(\S+)$/),
+    ACVP: source("vectors/acvp.lock.json", "tag"),
+    "BIP-363": source("vectors/shrincs/manifest.json", "commit"),
+    "shrincspl.us contract": text("docs/spec/01-architecture.md", /^\| shrincspl\.us contract \|[^|]*commit `([0-9a-f]{40})`/),
+  };
+  return new Map(Object.entries(pins).filter(([, v]) => v !== undefined));
+}
+
+// A commit may be abbreviated to eight digits or more.
+const samePin = (recorded, stated) =>
+  /^[0-9a-f]{40}$/.test(recorded) ? stated.length >= 8 && recorded.startsWith(stated) : recorded === stated;
+
+function checkChangelog(version) {
+  const path = "CHANGELOG.md";
+  if (!existsSync(join(root, path))) throw new CannotRun(`no ${path}`);
+  const text = lines(path);
+  const start = text.findIndex((l) => /^## \[?\d/.test(l));
+  if (start < 0) return fail(path, 0, `REL-1 no release heading, manifests have ${version}`);
+  const heading = /^## \[?([^\s\]]+)/.exec(text[start])[1];
+  if (heading !== version) fail(path, start + 1, `REL-1 newest release is ${heading}, manifests have ${version}`);
+
+  let end = text.findIndex((l, i) => i > start && l.startsWith("## "));
+  if (end < 0) end = text.length;
+  const at = text.findIndex((l, i) => i > start && i < end && l.startsWith("Pins: "));
+  if (at < 0) return fail(path, start + 1, "REL-3 the newest release has no Pins line");
+  const stated = new Map(text[at].slice(6).split(";").map((p) => /^\s*(.*\S)\s+(\S+)\s*$/.exec(p)?.slice(1) ?? [p.trim(), ""]));
+  const recorded = recordedPins();
+  for (const [name, value] of recorded)
+    if (!stated.has(name)) fail(path, at + 1, `REL-3 ${name} is missing, recorded pin is ${value}`);
+    else if (!samePin(value, stated.get(name))) fail(path, at + 1, `REL-3 ${name} is ${stated.get(name)}, recorded pin is ${value}`);
+  for (const name of stated.keys()) if (!recorded.has(name)) fail(path, at + 1, `REL-3 ${name} has no recorded pin`);
+}
+
+try {
+  let release = false;
+  const args = process.argv.slice(2);
+  while (args.length) {
+    const arg = args.shift();
+    if (arg === "--release") release = true;
+    else if (arg === "--root" && args.length) root = args.shift();
+    else throw new CannotRun("usage: release [--release] [--root DIR]");
+  }
+  const library = "pkg/sanguine/package.blood";
+  if (!existsSync(join(root, library))) throw new CannotRun(`no ${library}`);
+  const versionOf = (path) => find(path, /^\s*version:\s*"([^"]+)"/);
+  const version = versionOf(library)?.value;
+  if (!version) throw new CannotRun(`no version in ${library}`);
+  for (const path of manifests()) {
+    const v = versionOf(path);
+    if (v?.value !== version) fail(path, v?.line ?? 0, `REL-1 version is ${v?.value ?? "missing"}, the library has ${version}`);
+  }
+  if (release) checkChangelog(version);
+} catch (e) {
+  console.error(`release: ${e.message}`);
+  process.exit(2);
+}
+process.exit(violations ? 1 : 0);

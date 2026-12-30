@@ -59,7 +59,7 @@ any technical work.
 | Wasm ABI | Integer returned by `sg_abi_version()`, starting at 1 | `pkg/sanguine/wasm/` |
 | File schemas | `sanguine.<name>/v<N>` in a `schema` or `v` field | Each document |
 | Profiles | `ProfileId` codes | [Data model](../spec/03-data-model.md#profile-identifiers) |
-| External pins | Version or commit | `workspace.blood`, `spec/lean-toolchain`, `vectors/*.lock.json` |
+| External pins | Version or commit | `workspace.blood`; `spec/lean-toolchain`; `source.tag` of `vectors/acvp.lock.json`; `source.commit` of `vectors/shrincs/manifest.json`; for the shrincspl.us contract, the row in [01 — Architecture](../spec/01-architecture.md#external-dependencies) |
 
 Invariant REL-1: all Blood package manifests in the workspace carry the same version string. At
 release time that string equals the newest release heading of the changelog. The gate script
@@ -169,7 +169,8 @@ Pins: Blood 0.0.27; Lean v4.37.0; ACVP v1.1.0.44; BIP-363 19e39029; shrincspl.us
 ```
 
 Invariant REL-3: the "Pins" block of the newest release section equals the pins recorded in the
-repository. Checked by `tools/gate/release --release`.
+repository. Checked by `tools/gate/release --release`. A commit may be abbreviated to eight digits
+or more. A pin whose file does not exist yet belongs in neither place.
 
 A pull request adds a changelog line when it changes tier A, a schema, the ABI, a pin, or bytes
 produced.

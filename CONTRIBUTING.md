@@ -27,6 +27,7 @@ Gates are scripts under `tools/gate/`. Each prints one violation per line as `pa
 | Gate | What it checks |
 |---|---|
 | `tools/gate/negative` | Every program under `tests/negative/` is rejected with its expected diagnostic |
+| `tools/gate/release` | All package manifests carry one version; with `--release`, the newest changelog section names that version and the recorded pins |
 
 A new gate comes with fixtures under `tests/gates/<gate>/` and a row in this table. A compile-time guarantee comes with a fixture under `tests/negative/`.
 
