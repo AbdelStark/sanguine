@@ -65,7 +65,7 @@ construct the library relies on.
 |---|---|---|---|
 | Blood toolchain | 0.0.27; upstream `github.com/anomalyco/blood` (MIT), tag `v0.0.27`, commit `635fdfc3b31d20361847ba01d5da6d3fd8193937` | `workspace.blood`, field `toolchain: "0.0.27"` | `toolchain.version_pin`, `toolchain.archive_digest` |
 | Blood standard library | The one shipped in the 0.0.27 archive | Implied by the toolchain pin | Same |
-| First-party Blood packages: `verify` (tests), `md` (site builder) | Source `.Blood`, which resolves to `refs/tags/v0.0.27` | `package.lock` at the workspace root: commit and BLAKE3 content hash per package | CI runs Blood commands with `--frozen` |
+| First-party Blood packages: `verify` (tests), `md` (site builder) | Source `.Blood`, which resolves to `refs/tags/v0.0.27` | `package.lock` at the workspace root: commit and BLAKE3 content hash per package | CI runs `blood pkg fetch`, which checks both, then every other Blood command with `--frozen` |
 | Lean | `leanprover/lean4:v4.37.0`, commit `8ace68f13a4e75a6379035dc8cb6366221ca8c1d` | `spec/lean-toolchain`; `spec/` declares no Lake dependency | `lean.core_only`; axiom gate ([RFC-0015](RFC-0015-lean-spec-architecture-and-proofs.md)) |
 | Node.js | 24.x LTS | CI workflow; `engines` field of `site/package.json` | CI fails if `node --version` is not 24.x |
 | Python | 3.11 or later, standard library only, run in isolated mode | Header of `vectors/shrincs/generate.py` | Used only to regenerate SHRINCS vectors from the pinned reference script; not needed to build or test |
@@ -321,8 +321,8 @@ There is nothing to migrate: the repository contains no code.
 1. `v0.1-M0 Foundations`: the workspace issue commits `workspace.blood` with the pin and
    `package.lock` (TC-3). The pins issue adds `tools/pins/check` (TC-1, `toolchain.version_pin`).
    The CI skeleton issue commits `tools/pins/blood.sha256`, uploads the mirror assets and adds
-   the setup action, which verifies the archive, runs `tools/pins/check` and runs Blood commands
-   with `--frozen` (TC-2, `toolchain.archive_digest`, `toolchain.lock_frozen`).
+   the setup action, which verifies the archive, runs `tools/pins/check` and fetches the locked
+   packages; every other Blood command runs with `--frozen` (TC-2, `toolchain.archive_digest`, `toolchain.lock_frozen`).
 2. `v0.1-M0 Foundations`: the `negative` runner arrives with its self-tests
    ([RFC-0021](RFC-0021-ci-gates-and-change-isolation.md#migration--rollout)), and the canary
    issue adds the ten canary fixtures of [Testing Strategy](#testing-strategy) (TC-5). They use
@@ -382,7 +382,7 @@ reference pins follow [RFC-0017](RFC-0017-kat-harness-and-vector-provenance.md) 
 |---|---|---|
 | `toolchain.version_pin` | `tools/pins/check blood` with the pinned compiler; with a `blood` on `PATH` that reports another version; with no `blood` on `PATH` | Exit 0, and the first line of `blood --version` begins with `blood 0.0.27 `; exit 1 with a line naming the tool, the pinned and the found version; exit 2. In CI a non-zero exit fails the job before any build step |
 | `toolchain.archive_digest` | The downloaded archive and `tools/pins/blood.sha256` | Digests equal; a one-byte change to the recorded digest makes the install step exit non-zero |
-| `toolchain.lock_frozen` | `blood --frozen check` after editing the hash of `verify` in `package.lock` | Non-zero exit (unverified against 0.0.27; the CI skeleton issue records the observed behaviour) |
+| `toolchain.lock_frozen` | `blood --frozen check` after editing the hash of `verify` in `package.lock` | Exit 1. Observed under 0.0.27: "missing or invalid package provenance receipt for verify" with the flag, "package hash mismatch before parse: verify" without it and from `blood pkg fetch` |
 | `lean.core_only` | `spec/` Lake configuration and manifest | No dependency entries; otherwise the `axioms` gate fails in the `lean` job (rule LP-1 of [RFC-0015](RFC-0015-lean-spec-architecture-and-proofs.md)). Asserted from M1 |
 | `negative.absorb_calls_assay` | A copy of `absorb` that calls `Assay.reject` and declares no `needs` | `service_wiring` |
 | `negative.canary_undeclared_failure` | A function that executes `fail` on a type of the fixture and declares no `fails` | `unhandled_failure` |

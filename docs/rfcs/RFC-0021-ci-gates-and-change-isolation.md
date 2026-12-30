@@ -111,20 +111,22 @@ summary defined in [05 — Observability](../spec/05-observability.md#ci-job-sum
 |---|---|---|---|---|
 | `lean` | `tools/gate/axioms`, whose build layer is `lake build --wfail` in `spec/`; `tests/gates/run axioms`; `sanguine-spec golden --out` into a temporary directory and a recursive diff against `vectors/golden/` (SL-5); `tools/vectors fetch` and `tools/vectors verify` for the subset of the plan, then `sanguine-spec kat` on each directory of the lock file and on `vectors/shrincs`; `sanguine-spec gen --plan vectors/fuzz.plan.json` for the tier of the plan, with the fresh seeds passed by `--fresh`; on plan `nightly`, `sanguine-spec cost --in vectors/shrincs/checker.ndjson` and a byte comparison with `vectors/shrincs/golf.ndjson` ([RFC-0014](RFC-0014-shrincsplus-profile-slot-and-checker.md#checker)) | Vector cache | Artefacts `traces` (NDJSON), `axioms.json` | elan and `spec/.lake`, keyed by `spec/lean-toolchain` and `spec/lake-manifest.json`; `vectors/cache/`, keyed as in `kat` |
 | `blood` | `blood check`; `blood lint`; `blood test`, all at the workspace root; from M4 `blood test --fuzz N` with the count of the plan | none | Test counts | none |
-| `gates` | `tools/gate/zero-unsafe`, `layering`, `signatures`, `visibility`, `division`, `spec-lock`, `release`; the workflow check `.github/scripts/check-workflows`; `tests/gates/run`; `node --test .github/scripts/` | Pull-request event file | Gate lines in the summary | none |
+| `gates` | `tools/gate/zero-unsafe`, `layering`, `signatures`, `visibility`, `division`, `spec-lock`, `release`; the workflow check `.github/scripts/check-workflows`; `tests/gates/run`; `node --test` on the files `*.test.mjs` in `.github/scripts/`, `tools/pins/` and `tests/gates/` | Pull-request event file | Gate lines in the summary | none |
 | `negative` | `tools/gate/negative` | none | One line per fixture | none |
 | `kat` | `tools/vectors fetch` and `tools/vectors verify` for the subset of the plan; `blood build sanguine.assay.harness.main -o sanguine-harness`; `sanguine-harness kat` on each directory of the lock file and on `vectors/shrincs`; `python3 -I vectors/shrincs/generate.py --check --tier pr` (`--tier nightly` in the nightly plan); `node --test tools/vectors.test.mjs`, the `vectors.*` tests of [RFC-0017](RFC-0017-kat-harness-and-vector-provenance.md#testing-strategy); `sanguine-harness golf vectors/shrincs/golf.ndjson --report golf-report.json` ([RFC-0014](RFC-0014-shrincsplus-profile-slot-and-checker.md#checker)) | Vector cache | One `sanguine.kat-report/v1` document per directory; `golf-report.json` (`sanguine.golf-report/v1`) | `vectors/cache/`, keyed by the SHA-256 of `vectors/acvp.lock.json` |
 | `differential` | Build the harness. Until M5: `sanguine-harness check` on the golden files and the generated suites whose points are bound, with coverage `suite`. From M3: a second invocation on `signer.ndjson` and the generated signer scripts with `--signer layer`. From M5: `sanguine-harness check vectors/golden/ traces/ --coverage all`, and the `--signer layer` invocation stays. `--tier` is taken from the plan in every invocation ([RFC-0016](RFC-0016-traces-and-differential-conformance.md#harness-contract)) | `traces` | `diff-report.json` | none |
-| `wasm` | The build command of [RFC-0018](RFC-0018-wasm-abi-and-build.md#build); `node tools/wasm-host/surface.mjs`; `node --test tools/wasm-host/`; `tools/vectors fetch` and `tools/vectors verify` for the subset of the plan; `kat.mjs` on that subset; `check.mjs` on `vectors/golden/` and `traces` with the tier of the plan | `traces`, vector cache | `sanguine.wasm`, the job outputs `clang` and `wasm_ld` (version strings), `build.json` with the six members of [RFC-0020](RFC-0020-site-docs-and-playground.md#build-pipeline) | Vector cache |
-| `bench` | `blood build sanguine.bench.main -o sanguine-bench`; `run.mjs` for both targets; `compare.mjs --cross`; `compare.mjs` against each baseline; `node --test bench/host/` | `sanguine.wasm`; the two version outputs of `wasm`, passed to `run.mjs` as `BENCH_CLANG` and `BENCH_WASM_LD` | `bench-native.json`, `bench-wasm32.json` | npm cache |
-| `site` | Stage inputs; `blood map --sig`; `blood run sanguine.site.main -- site site/dist`; `tools/vectors fetch` and `tools/vectors verify` for the pull-request subset, which `playground.protocol` reads; `node --test site/tests/`; the browser tests | `sanguine.wasm`, `build.json`, benchmark documents, `axioms.json`, vector cache | `site-dist`; on plan `main` the Pages artefact | Vector cache, npm cache, browser cache keyed by the Playwright version |
+| `wasm` | The build command of [RFC-0018](RFC-0018-wasm-abi-and-build.md#build); `node tools/wasm-host/surface.mjs`; `node --test 'tools/wasm-host/*.test.mjs'`; `tools/vectors fetch` and `tools/vectors verify` for the subset of the plan; `kat.mjs` on that subset; `check.mjs` on `vectors/golden/` and `traces` with the tier of the plan | `traces`, vector cache | `sanguine.wasm`, the job outputs `clang` and `wasm_ld` (version strings), `build.json` with the six members of [RFC-0020](RFC-0020-site-docs-and-playground.md#build-pipeline) | Vector cache |
+| `bench` | `blood build sanguine.bench.main -o sanguine-bench`; `run.mjs` for both targets; `compare.mjs --cross`; `compare.mjs` against each baseline; `node --test 'bench/host/*.test.mjs'` | `sanguine.wasm`; the two version outputs of `wasm`, passed to `run.mjs` as `BENCH_CLANG` and `BENCH_WASM_LD` | `bench-native.json`, `bench-wasm32.json` | npm cache |
+| `site` | Stage inputs; `blood map --sig`; `blood run sanguine.site.main -- site site/dist`; `tools/vectors fetch` and `tools/vectors verify` for the pull-request subset, which `playground.protocol` reads; `node --test 'site/tests/*.test.mjs'`; the browser tests | `sanguine.wasm`, `build.json`, benchmark documents, `axioms.json`, vector cache | `site-dist`; on plan `main` the Pages artefact | Vector cache, npm cache, browser cache keyed by the Playwright version |
 | `deploy` | Identity check (below); publish the Pages artefact | Pages artefact | The deployed site | none |
 
 All nine jobs of `ci.yml` are required status checks. `bench` fails on its gates and passes with
 warnings on timing. Blood commands run with the global flag `--frozen` (listed in the toolchain's
-help text). The CI skeleton issue runs the test `toolchain.lock_frozen` of
-[RFC-0001](RFC-0001-toolchain-and-language-mapping.md#testing-strategy) to confirm that the flag
-rejects a lock-file change, and removes the flag otherwise. The tables of the `kat` and
+help text). The CI skeleton issue ran the test `toolchain.lock_frozen` of
+[RFC-0001](RFC-0001-toolchain-and-language-mapping.md#testing-strategy), which confirmed that the flag
+rejects a lock-file change. The flag also refuses to download, so the setup action runs
+`blood pkg fetch` first. `node --test` takes files or globs: given a directory, Node 24 tries to
+load it as a module and fails. The tables of the `kat` and
 `differential` summaries are rendered by `.github/scripts/summary.mjs`, a Node 24 script without
 dependencies that takes one report document and prints Markdown. `lean` and `kat` each compare
 their case counts with the lock file (rule KG-2 of
@@ -155,7 +157,8 @@ The two setup actions are local composite actions in this repository,
 `tools/pins/` and holds none of its own, so a digest is recorded in one place. A checksum mismatch
 deletes the downloaded file and fails the job; nothing is extracted or executed. Each action then
 runs `tools/pins/check`, the version check of RFC-0001, with the name of the tool it installed,
-because most jobs install one of the two toolchains. The Blood action is where invariants TC-1
+because most jobs install one of the two toolchains. The Blood action ends with `blood pkg fetch`,
+which downloads the packages named by `package.lock` and refuses one whose hash differs. The Blood action is where invariants TC-1
 and TC-2 of RFC-0001 are asserted; their tests `toolchain.version_pin` and
 `toolchain.archive_digest` are defined there. TC-4 is rule LP-1 of RFC-0015, checked by `axioms`.
 
@@ -454,7 +457,7 @@ slow for a pull request and that milestone's exit criterion needs them.
 
 Gate self-tests run through `tests/gates/run`; workflow tests are static checks made by
 `.github/scripts/check-workflows` in `gates`; `ci.summary.render` runs with
-`node --test .github/scripts/` in the same job. Each test name is defined once in the corpus, by
+`node --test '.github/scripts/*.test.mjs'` in the same job. Each test name is defined once in the corpus, by
 the RFC that owns the rule. The table holds the tests this RFC defines. Defined elsewhere:
 
 - [RFC-0002](RFC-0002-workspace-layout-and-zero-unsafe-policy.md#testing-strategy):

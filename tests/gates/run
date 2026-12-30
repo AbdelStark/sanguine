@@ -1,0 +1,64 @@
+#!/usr/bin/env node
+// Runs gates against their fixtures: tests/gates/run [GATE...]. Default: every gate except axioms.
+//
+// A fixture is a directory tests/gates/<gate>/<case>/ with
+//   expect   line 1: the exit code; line 2: the first violation line, required for exit code 1
+//   tree/    passed as --root
+//   args     optional: further arguments, one per line; {case} stands for the fixture directory
+//   env      optional: NAME=value per line, with the same placeholder
+// Every gate is also run on a missing root, which must exit 2 (gate.exit_codes).
+// Exit: 0 all as expected, 1 a difference, 2 could not run.
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+
+const here = dirname(process.argv[1]);
+const gates = join(here, "../../tools/gate");
+const lines = (file) => (existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean) : []);
+const names = (dir) => (existsSync(dir) ? readdirSync(dir, { withFileTypes: true }) : []);
+
+// Rule files beside the gates have an extension; gates have none.
+const all = names(gates).filter((e) => e.isFile() && !e.name.includes(".")).map((e) => e.name).sort();
+const asked = process.argv.slice(2);
+const unknown = asked.filter((g) => !all.includes(g));
+if (unknown.length) {
+  console.error(`tests/gates/run: no gate ${unknown.join(", ")} in tools/gate`);
+  process.exit(2);
+}
+
+let failed = 0;
+function check(gate, label, args, env, code, first) {
+  const r = spawnSync(join(gates, gate), args, { encoding: "utf8", env: { ...process.env, ...env } });
+  if (r.error) {
+    console.error(`tests/gates/run: ${gate}: ${r.error.message}`);
+    process.exit(2);
+  }
+  const seen = r.stderr.split("\n")[0];
+  const ok = r.status === code && (first === undefined || seen === first);
+  console.log(`${ok ? "ok  " : "FAIL"} ${gate}: ${label}`);
+  if (ok) return;
+  failed++;
+  console.log(`     expected exit ${code}${first === undefined ? "" : `: ${first}`}`);
+  console.log(`     observed exit ${r.status}: ${seen}`);
+}
+
+for (const gate of asked.length ? asked : all.filter((g) => g !== "axioms")) {
+  const cases = names(join(here, gate)).filter((e) => e.isDirectory()).map((e) => e.name).sort();
+  if (!cases.length) {
+    console.log(`FAIL ${gate}: no fixture under tests/gates/${gate}`);
+    failed++;
+  }
+  check(gate, "missing root", ["--root", join(here, gate, "no-such-directory")], {}, 2);
+  for (const name of cases) {
+    const dir = join(here, gate, name);
+    const fill = (s) => s.replaceAll("{case}", dir);
+    const [code, first] = lines(join(dir, "expect"));
+    if (!/^[012]$/.test(code ?? "") || (code === "1" && !first)) {
+      console.error(`tests/gates/run: malformed expect file in ${dir}`);
+      process.exit(2);
+    }
+    const env = Object.fromEntries(lines(join(dir, "env")).map((l) => [l.slice(0, l.indexOf("=")), fill(l.slice(l.indexOf("=") + 1))]));
+    check(gate, name, ["--root", join(dir, "tree"), ...lines(join(dir, "args")).map(fill)], env, Number(code), first);
+  }
+}
+process.exit(failed ? 1 : 0);

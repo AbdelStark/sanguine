@@ -1,0 +1,65 @@
+name: ci
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  workflow_call:
+    inputs:
+      plan:
+        description: "Amount of work: pr, main or nightly"
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  PLAN: ${{ inputs.plan || 'pr' }}
+  BLOOD_CC: clang-18
+
+jobs:
+  blood:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-blood
+      - run: blood --frozen check
+      - run: blood --frozen lint | tee lint.log
+      - run: blood --frozen test | tee test.log
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### blood"
+            echo "- lint: $(tail -n 1 lint.log)"
+            echo "- test: $(tail -n 1 test.log)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  gates:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: ./.github/actions/setup-blood
+      - name: Script tests
+        run: node --test '.github/scripts/*.test.mjs' 'tools/pins/*.test.mjs' 'tests/gates/*.test.mjs'
+      - name: Workflow check
+        run: .github/scripts/check-workflows
+      - name: Gate self-tests
+        run: tests/gates/run
