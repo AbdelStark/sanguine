@@ -1,0 +1,95 @@
+namespace sanguine.hash
+
+// HMAC of RFC 2104. The key and the tag may be secret, so no form returns a tag by value.
+
+pub struct HmacSha256 { priv inner: Sha256, priv outer: Sha256 }
+
+pub fn HmacSha256.new(key: [u8]) -> HmacSha256 {
+    let m = HmacSha256 { inner: Sha256.new(), outer: Sha256.new() }
+    let block: [u8; 64] = [0; 64]
+    if key.len() > 64 {
+        Sha256.update(mut m.inner, key)
+        Sha256.finish_into(mut m.inner, mut block[..32])
+    } else {
+        for i in 0..key.len() { block[i] = key[i] }
+    }
+    for i in 0u64..64 { block[i] ^= 0x36u8 }
+    Sha256.update(mut m.inner, block)
+    for i in 0u64..64 { block[i] ^= 0x36u8 ^ 0x5cu8 }
+    Sha256.update(mut m.outer, block)
+    sanguine.dialysis.scrub_bytes(mut block)
+    m
+}
+
+pub fn HmacSha256.update(mut m: HmacSha256, data: [u8]) { Sha256.update(mut m.inner, data) }
+
+// Writes the leading bytes of the tag and erases the state, the key included. The next tag needs a new value.
+pub fn HmacSha256.finish_into(mut m: HmacSha256, mut out: [u8]) requires out.len() <= 32 {
+    // Fails after `finish_into` or `wipe`: the key is gone.
+    assert m.outer.total == 64
+    let digest: [u8; 32] = [0; 32]
+    Sha256.finish_into(mut m.inner, mut digest)
+    Sha256.update(mut m.outer, digest)
+    Sha256.finish_into(mut m.outer, mut out)
+    sanguine.dialysis.scrub_bytes(mut digest)
+}
+
+// Includes the calls for the key.
+pub fn HmacSha256.compressions(m: HmacSha256) -> u64 { Sha256.compressions(m.inner) + Sha256.compressions(m.outer) }
+
+pub fn HmacSha256.wipe(mut m: HmacSha256) {
+    Sha256.wipe(mut m.inner)
+    Sha256.wipe(mut m.outer)
+}
+
+pub fn hmac_sha256(key: [u8], data: [u8], mut out: [u8]) requires out.len() <= 32 {
+    let m = HmacSha256.new(key)
+    HmacSha256.update(mut m, data)
+    HmacSha256.finish_into(mut m, mut out)
+}
+
+pub struct HmacSha512 { priv inner: Sha512, priv outer: Sha512 }
+
+pub fn HmacSha512.new(key: [u8]) -> HmacSha512 {
+    let m = HmacSha512 { inner: Sha512.new(), outer: Sha512.new() }
+    let block: [u8; 128] = [0; 128]
+    if key.len() > 128 {
+        Sha512.update(mut m.inner, key)
+        Sha512.finish_into(mut m.inner, mut block[..64])
+    } else {
+        for i in 0..key.len() { block[i] = key[i] }
+    }
+    for i in 0u64..128 { block[i] ^= 0x36u8 }
+    Sha512.update(mut m.inner, block)
+    for i in 0u64..128 { block[i] ^= 0x36u8 ^ 0x5cu8 }
+    Sha512.update(mut m.outer, block)
+    sanguine.dialysis.scrub_bytes(mut block)
+    m
+}
+
+pub fn HmacSha512.update(mut m: HmacSha512, data: [u8]) { Sha512.update(mut m.inner, data) }
+
+// Writes the leading bytes of the tag and erases the state, the key included. The next tag needs a new value.
+pub fn HmacSha512.finish_into(mut m: HmacSha512, mut out: [u8]) requires out.len() <= 64 {
+    // Fails after `finish_into` or `wipe`: the key is gone.
+    assert m.outer.total == 128
+    let digest: [u8; 64] = [0; 64]
+    Sha512.finish_into(mut m.inner, mut digest)
+    Sha512.update(mut m.outer, digest)
+    Sha512.finish_into(mut m.outer, mut out)
+    sanguine.dialysis.scrub_bytes(mut digest)
+}
+
+// Includes the calls for the key.
+pub fn HmacSha512.compressions(m: HmacSha512) -> u64 { Sha512.compressions(m.inner) + Sha512.compressions(m.outer) }
+
+pub fn HmacSha512.wipe(mut m: HmacSha512) {
+    Sha512.wipe(mut m.inner)
+    Sha512.wipe(mut m.outer)
+}
+
+pub fn hmac_sha512(key: [u8], data: [u8], mut out: [u8]) requires out.len() <= 64 {
+    let m = HmacSha512.new(key)
+    HmacSha512.update(mut m, data)
+    HmacSha512.finish_into(mut m, mut out)
+}

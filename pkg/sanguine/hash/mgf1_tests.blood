@@ -1,0 +1,53 @@
+namespace sanguine.hash
+
+@budget(max_heap_allocs: 0)
+fn mgf1_sha256_without_heap(seed: [u8], mut out: [u8]) { mgf1_sha256(seed, mut out) }
+
+test "hash.mgf1.lengths: MGF1-SHA-256 equals the definition of RFC 8017" {
+    let seed = std.rand.stream_bytes(256, 64)
+    let expected = Vec.new<u8>()
+    for i in 0u64..4 {
+        let block = seed.clone()
+        block.push_bytes([0u8, 0, 0, i.to_u8()])
+        expected.push_bytes(sha256(block))
+    }
+    for len in [0u64, 1, 32, 33, 64, 100] {
+        let out: [u8; 101] = [0xeeu8; 101]
+        mgf1_sha256(seed, mut out[..len])
+        assert out[..len] == expected[..len] && out[len] == 0xeeu8
+    }
+}
+
+test "hash.zero_alloc: MGF1-SHA-256 does not use the heap" {
+    let out: [u8; 100] = [0; 100]
+    mgf1_sha256_without_heap([1u8, 2, 3], mut out)
+    assert out[99] != 0u8 || out[98] != 0u8
+}
+
+@budget(max_heap_allocs: 0)
+fn mgf1_sha512_without_heap(seed: [u8], mut out: [u8]) { mgf1_sha512(seed, mut out) }
+
+test "hash.mgf1.lengths: MGF1-SHA-512 equals the definition of RFC 8017" {
+    let seed = std.rand.stream_bytes(512, 64)
+    let expected = Vec.new<u8>()
+    for i in 0u64..4 {
+        let block = seed.clone()
+        block.push_bytes([0u8, 0, 0, i.to_u8()])
+        expected.push_bytes(sha512(block))
+    }
+    for len in [0u64, 1, 32, 33, 64, 100] {
+        let out: [u8; 101] = [0xeeu8; 101]
+        mgf1_sha512(seed, mut out[..len])
+        assert out[..len] == expected[..len] && out[len] == 0xeeu8
+    }
+}
+
+test "hash.zero_alloc: MGF1-SHA-512 does not use the heap" {
+    let out: [u8; 100] = [0; 100]
+    mgf1_sha512_without_heap([1u8, 2, 3], mut out)
+    assert out[99] != 0u8 || out[98] != 0u8
+}
+
+test "hash.mgf1.counter: the counter has 4 bytes, the highest first" {
+    assert counter(0x01020304) == [1u8, 2, 3, 4]
+}

@@ -149,8 +149,7 @@ That covers kernels on fixed arrays, fields passed as `mut` views
 (`sha256_compress(mut h.state, h.buf)`), `requires` clauses on lengths, a private struct inside
 public ones, budgeted wrappers, and wipes of fields through functions with the bodies that
 [RFC-0004](RFC-0004-wholeblood-and-dialysis.md) gives its sinks (`scrub_u32(mut h.state)`,
-`scrub_bytes(mut h.buf)`, `scrub_u64` on the lanes). HMAC and MGF1 use the same constructs and were
-not compiled when this RFC was written.
+`scrub_bytes(mut h.buf)`, `scrub_u64` on the lanes).
 
 ### Contracts
 
@@ -174,12 +173,14 @@ Truncation by `finish_into` and the writing one-shots is the `Trunc_n` of FIPS 2
 and the tag truncation of the HMAC vectors.
 
 Preconditions are on lengths only. A violated `requires` clause (trap `requires_violation`, which
-names the caller) or `absorb` after `squeeze` (a failed `assert`) is a defect in the calling
-engine. Lengths at call sites are constants or come from parameter records, never from untrusted
-bytes, so no input can reach these traps (NT-1). Exports that pass host-chosen lengths validate
+names the caller), `absorb` after `squeeze` or HMAC after its erasure (a failed `assert`) is a
+defect in the calling engine. Lengths at call sites are constants or come from parameter records,
+never from untrusted bytes, so no input can reach these traps (NT-1). Exports that pass host-chosen lengths validate
 them first ([RFC-0018](RFC-0018-wasm-abi-and-build.md)). After `finish`, `finish_into` or `wipe`
 a hasher is in its initial state and may be used again; no value of these types is ever in a
-state where a call returns a wrong digest.
+state where a call returns a wrong digest. An HMAC value is the exception: its key is erased with
+the rest, so it cannot be used again. A second `finish_into` is a defect in the calling engine and
+fails an `assert`, since the outer hasher of a keyed value has absorbed exactly one block.
 
 ### Invariants
 

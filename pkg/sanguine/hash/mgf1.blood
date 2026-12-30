@@ -1,0 +1,29 @@
+namespace sanguine.hash
+
+// MGF1 of RFC 8017 appendix B.2.1. `finish_into` leaves the hasher ready for the next block.
+
+priv fn counter(i: u64) -> [u8; 4] { [(i >> 24).to_u8(), (i >> 16).to_u8(), (i >> 8).to_u8(), i.to_u8()] }
+
+pub fn mgf1_sha256(seed: [u8], mut out: [u8]) {
+    let h = Sha256.new()
+    let at = 0u64
+    while at < out.len() {
+        let end = std.num.min(at + 32, out.len())
+        Sha256.update(mut h, seed)
+        Sha256.update(mut h, counter(at / 32))
+        Sha256.finish_into(mut h, mut out[at..end])
+        at = end
+    }
+}
+
+pub fn mgf1_sha512(seed: [u8], mut out: [u8]) {
+    let h = Sha512.new()
+    let at = 0u64
+    while at < out.len() {
+        let end = std.num.min(at + 64, out.len())
+        Sha512.update(mut h, seed)
+        Sha512.update(mut h, counter(at / 64))
+        Sha512.finish_into(mut h, mut out[at..end])
+        at = end
+    }
+}

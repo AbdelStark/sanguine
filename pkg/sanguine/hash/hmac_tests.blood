@@ -1,0 +1,149 @@
+namespace sanguine.hash
+
+// The definition of RFC 2104, from one-shot digests of concatenations.
+fn hmac256_by_definition(key: [u8], data: [u8]) -> [u8; 32] {
+    let k = Vec.new<u8>()
+    if key.len() > 64 { k.push_bytes(sha256(key)) } else { k.push_bytes(key) }
+    while k.len() < 64 { k.push(0u8) }
+    let inner = Vec.new<u8>()
+    for b in k { inner.push(b ^ 0x36u8) }
+    inner.push_bytes(data)
+    let outer = Vec.new<u8>()
+    for b in k { outer.push(b ^ 0x5cu8) }
+    outer.push_bytes(sha256(inner))
+    sha256(outer)
+}
+
+test "hash.hmac.definition: HMAC-SHA-256 equals the definition of RFC 2104 and the standard library" {
+    let rng = std.rand.seeded(3)
+    for i in 0u64..202 {
+        let key_len = if i == 200 { 64u64 } else if i == 201 { 65u64 } else { rng.next() % 301 }
+        let key = std.rand.stream_bytes(rng.next(), key_len)
+        let data = std.rand.stream_bytes(rng.next(), rng.next() % 1025)
+        let expected = hmac256_by_definition(key, data)
+        let tag: [u8; 32] = [0; 32]
+        hmac_sha256(key, data, mut tag)
+        assert tag == expected
+        let cut = rng.next() % (data.len() + 1)
+        let m = HmacSha256.new(key)
+        HmacSha256.update(mut m, data[..cut])
+        HmacSha256.update(mut m, data[cut..])
+        let half: [u8; 32] = [0; 32]
+        HmacSha256.finish_into(mut m, mut half[..16])
+        assert half[..16] == expected[..16] && half[16..] == [0u8; 16]
+        let oracle = std.crypto.HmacSha256.new(key)
+        oracle.update(data)
+        assert oracle.finish() == expected
+    }
+}
+
+test "hash.compressions.formula: HMAC-SHA-256 counts the calls of both hashers" {
+    let zeros = Vec.filled<u8>(1000, 0u8)
+    let tag: [u8; 32] = [0; 32]
+    for len in [0u64, 55, 56, 64, 119, 120, 1000] {
+        let m = HmacSha256.new(zeros[..32])
+        HmacSha256.update(mut m, zeros[..len])
+        HmacSha256.finish_into(mut m, mut tag)
+        assert HmacSha256.compressions(m) == (len + 9 + 63) / 64 + 3
+    }
+    // A key of two blocks is hashed first, in 3 calls.
+    assert HmacSha256.compressions(HmacSha256.new(zeros[..128])) == 5
+}
+
+test "hash.erasure: HMAC-SHA-256 leaves no key or input in a finished or wiped state" {
+    let ones = Vec.filled<u8>(200, 0xffu8)
+    let tag: [u8; 32] = [0; 32]
+    let m = HmacSha256.new(ones[..32])
+    HmacSha256.update(mut m, ones)
+    HmacSha256.finish_into(mut m, mut tag)
+    assert is_erased(m.inner) && is_erased(m.outer)
+    let w = HmacSha256.new(ones[..32])
+    HmacSha256.update(mut w, ones)
+    assert !is_erased(w.inner) && !is_erased(w.outer)
+    HmacSha256.wipe(mut w)
+    assert is_erased(w.inner) && is_erased(w.outer)
+}
+
+@budget(max_heap_allocs: 0)
+fn hmac256_without_heap(key: [u8], data: [u8], mut out: [u8]) { hmac_sha256(key, data, mut out) }
+
+test "hash.zero_alloc: HMAC-SHA-256 does not use the heap" {
+    let data = Vec.filled<u8>(300, 7u8)
+    let tag: [u8; 32] = [0; 32]
+    hmac256_without_heap(data, data, mut tag)
+    assert tag == hmac256_by_definition(data, data)
+}
+
+// The definition of RFC 2104, from one-shot digests of concatenations.
+fn hmac512_by_definition(key: [u8], data: [u8]) -> [u8; 64] {
+    let k = Vec.new<u8>()
+    if key.len() > 128 { k.push_bytes(sha512(key)) } else { k.push_bytes(key) }
+    while k.len() < 128 { k.push(0u8) }
+    let inner = Vec.new<u8>()
+    for b in k { inner.push(b ^ 0x36u8) }
+    inner.push_bytes(data)
+    let outer = Vec.new<u8>()
+    for b in k { outer.push(b ^ 0x5cu8) }
+    outer.push_bytes(sha512(inner))
+    sha512(outer)
+}
+
+test "hash.hmac.definition: HMAC-SHA-512 equals the definition of RFC 2104 and the standard library" {
+    let rng = std.rand.seeded(4)
+    for i in 0u64..202 {
+        let key_len = if i == 200 { 128u64 } else if i == 201 { 129u64 } else { rng.next() % 301 }
+        let key = std.rand.stream_bytes(rng.next(), key_len)
+        let data = std.rand.stream_bytes(rng.next(), rng.next() % 1025)
+        let expected = hmac512_by_definition(key, data)
+        let tag: [u8; 64] = [0; 64]
+        hmac_sha512(key, data, mut tag)
+        assert tag == expected
+        let cut = rng.next() % (data.len() + 1)
+        let m = HmacSha512.new(key)
+        HmacSha512.update(mut m, data[..cut])
+        HmacSha512.update(mut m, data[cut..])
+        let half: [u8; 64] = [0; 64]
+        HmacSha512.finish_into(mut m, mut half[..32])
+        assert half[..32] == expected[..32] && half[32..] == [0u8; 32]
+        let oracle = std.crypto.HmacSha512.new(key)
+        oracle.update(data)
+        assert oracle.finish() == expected
+    }
+}
+
+test "hash.compressions.formula: HMAC-SHA-512 counts the calls of both hashers" {
+    let zeros = Vec.filled<u8>(1000, 0u8)
+    let tag: [u8; 64] = [0; 64]
+    for len in [0u64, 55, 56, 64, 119, 120, 1000] {
+        let m = HmacSha512.new(zeros[..32])
+        HmacSha512.update(mut m, zeros[..len])
+        HmacSha512.finish_into(mut m, mut tag)
+        assert HmacSha512.compressions(m) == (len + 17 + 127) / 128 + 3
+    }
+    // A key of two blocks is hashed first, in 3 calls.
+    assert HmacSha512.compressions(HmacSha512.new(zeros[..256])) == 5
+}
+
+test "hash.erasure: HMAC-SHA-512 leaves no key or input in a finished or wiped state" {
+    let ones = Vec.filled<u8>(200, 0xffu8)
+    let tag: [u8; 64] = [0; 64]
+    let m = HmacSha512.new(ones[..32])
+    HmacSha512.update(mut m, ones)
+    HmacSha512.finish_into(mut m, mut tag)
+    assert is_erased_512(m.inner) && is_erased_512(m.outer)
+    let w = HmacSha512.new(ones[..32])
+    HmacSha512.update(mut w, ones)
+    assert !is_erased_512(w.inner) && !is_erased_512(w.outer)
+    HmacSha512.wipe(mut w)
+    assert is_erased_512(w.inner) && is_erased_512(w.outer)
+}
+
+@budget(max_heap_allocs: 0)
+fn hmac512_without_heap(key: [u8], data: [u8], mut out: [u8]) { hmac_sha512(key, data, mut out) }
+
+test "hash.zero_alloc: HMAC-SHA-512 does not use the heap" {
+    let data = Vec.filled<u8>(300, 7u8)
+    let tag: [u8; 64] = [0; 64]
+    hmac512_without_heap(data, data, mut tag)
+    assert tag == hmac512_by_definition(data, data)
+}
