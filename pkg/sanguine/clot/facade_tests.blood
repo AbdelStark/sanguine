@@ -1,0 +1,79 @@
+namespace sanguine.clot
+
+// The whole path of a scheme through the facade. `seeds` are the draws of key generation with the bytes that
+// `typed_keys` uses, and `rnd` is the draw of `seal`. Each output is compared with the engine called directly.
+fn check_facade<P: sanguine.pulse.Encoding + sanguine.pulse.Scheme + SigProfile + VerifyProfile>(seeds: [(sanguine.marrow.Purpose, Vec<u8>)], purpose: sanguine.marrow.Purpose)
+    needs { std.test.Asserts, sanguine.assay.Assay } fails { sanguine.assay.Rejected, sanguine.marrow.Error, sanguine.Fault } {
+    let s = sanguine.pulse.Encoding.sizes<P>()
+    let (want_sk, want_pk) = typed_keys<P>()?
+    defer { sanguine.pulse.SecretKey.retire(move want_sk) }
+    let (seed, draws, fed) = (Vec.filled<u8>(0, 0u8), Vec.filled<sanguine.marrow.Draw>(0, sanguine.marrow.Draw { purpose, len: 0, offset: 0 }), 0u64)
+    for (what, bytes) in seeds {
+        draws.push(sanguine.marrow.Draw { purpose: what, len: bytes.len(), offset: fed })
+        fed += bytes.len()
+        for b in bytes { seed.push(b) }
+    }
+    let (sk, pk) = (Vec.filled<u8>(s.secret_key, 0u8), Vec.filled<u8>(s.public_key, 0u8))
+    sanguine.pulse.Scheme.derive<P>(seed, mut sk, mut pk)?
+    assert sk == sanguine.pulse.SecretKey.expose(want_sk) && pk == sanguine.pulse.PublicKey.as_bytes(want_pk)
+
+    let message = std.rand.stream_bytes(30, 50)
+    let len = if purpose == .MlDsaRnd { 32 } else { s.seed / 3 }
+    let (a, b) = (std.rand.stream_bytes(31, len), std.rand.stream_bytes(32, len))
+    for ctx_bytes in [Vec.filled<u8>(0, 0u8), std.rand.stream_bytes(33, 255)] {
+        provide { sanguine.marrow.Marrow.KatReplay } {
+            for (what, bytes) in seeds { sanguine.marrow.Marrow.ReplayControl.feed(what, bytes) }
+            let (made_sk, made_pk) = sanguine.marrow.keygen<P>()?
+            defer { sanguine.pulse.SecretKey.retire(move made_sk) }
+            assert sanguine.pulse.SecretKey.expose(made_sk) == sk && sanguine.pulse.PublicKey.as_bytes(made_pk) == pk
+            assert sanguine.marrow.Marrow.ReplayControl.log() == draws
+
+            // Nothing is in the script, so a draw would fail.
+            let ctx = Context.from_bytes(ctx_bytes)?
+            let (fixed, again) = (seal_deterministic(made_sk, message, ctx)?, seal_deterministic(made_sk, message, ctx)?)
+            assert fixed.bytes == engine_signature<P>(sk, ctx_bytes, message, .None)? && again.bytes == fixed.bytes
+            assert verify(made_pk, message, ctx, fixed)
+            assert sanguine.marrow.Marrow.ReplayControl.log() == draws
+
+            sanguine.marrow.Marrow.ReplayControl.feed(purpose, a)
+            sanguine.marrow.Marrow.ReplayControl.feed(purpose, b)
+            let (first, second) = (seal(made_sk, message, ctx)?, seal(made_sk, message, ctx)?)
+            assert first.bytes == engine_signature<P>(sk, ctx_bytes, message, .Some(a))? && first.bytes != second.bytes
+            assert verify(made_pk, message, ctx, first) && verify(made_pk, message, ctx, second)
+            let log = sanguine.marrow.Marrow.ReplayControl.log()
+            assert log.len() == draws.len() + 2 && log[draws.len()] == sanguine.marrow.Draw { purpose, len, offset: fed } && log[draws.len() + 1] == sanguine.marrow.Draw { purpose, len, offset: fed + len }
+            assert sanguine.marrow.Marrow.ReplayControl.remaining() == 0
+            let none: Option<Signature<P>> = try seal(made_sk, message, ctx)
+            assert none is .None
+        }
+    }
+
+    // Without the last segment key generation gives nothing.
+    provide { sanguine.marrow.Marrow.KatReplay } {
+        for i in 0..seeds.len() - 1 { sanguine.marrow.Marrow.ReplayControl.feed(seeds[i].0, seeds[i].1) }
+        try {
+            let (made, _) = sanguine.marrow.keygen<P>()?
+            sanguine.pulse.SecretKey.retire(move made)
+            assert false
+        } catch { sanguine.marrow.Error.Exhausted { left, .. } => assert left == 0, _ => assert false }
+    }
+}
+
+test "mldsa.modes: the facade makes the draws of its rows and gives the bytes of the engine for the three profiles" {
+    let seeds = [(sanguine.marrow.Purpose.MlDsaXi, std.rand.stream_bytes(21, 32))]
+    provide { sanguine.assay.Assay.Audit } {
+        check_facade<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(seeds, .MlDsaRnd)?
+        check_facade<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(seeds, .MlDsaRnd)?
+        check_facade<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(seeds, .MlDsaRnd)?
+    }
+}
+
+fn signature_sizes_are<P: sanguine.pulse.Encoding>(public_key: u64, secret_key: u64, signature: u64, seed: u64) -> bool {
+    sanguine.pulse.Encoding.sizes<P>() == sanguine.pulse.Sizes { public_key, secret_key, ciphertext: 0, signature_min: signature, signature_max: signature, seed }
+}
+
+test "mldsa.sizes: the three profiles have the sizes of the parameter table" {
+    assert signature_sizes_are<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(1312, 2560, 2420, 32)
+    assert signature_sizes_are<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(1952, 4032, 3309, 32)
+    assert signature_sizes_are<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(2592, 4896, 4627, 32)
+}

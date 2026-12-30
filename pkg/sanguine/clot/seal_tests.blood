@@ -25,10 +25,11 @@ fn typed_keys<P: sanguine.pulse.Encoding + SigProfile>() -> (sanguine.pulse.Secr
     (sanguine.pulse.SecretKey.from_bytes<P>(sk)?, public)
 }
 
-// The engine called directly, with the message bound by hand. The context is `[1, 2, 3]`.
-fn engine_signature<P: sanguine.pulse.Encoding + SigProfile>(sk: [u8], message: [u8], rnd: Option<[u8]>) -> Vec<u8> fails { sanguine.Fault } {
-    let (out, bound) = (Vec.filled<u8>(sanguine.pulse.Encoding.sizes<P>().signature_max, 0u8), Vec.filled<u8>(5, 0u8))
-    for i in 0u64..4 { bound[i + 1] = [3u8, 1, 2, 3][i] }
+// The engine called directly, with the message bound by hand.
+fn engine_signature<P: sanguine.pulse.Encoding + SigProfile>(sk: [u8], ctx: [u8], message: [u8], rnd: Option<[u8]>) -> Vec<u8> fails { sanguine.Fault } {
+    let (out, bound) = (Vec.filled<u8>(sanguine.pulse.Encoding.sizes<P>().signature_max, 0u8), Vec.filled<u8>(1, 0u8))
+    bound.push(ctx.len().to_u8())
+    for b in ctx { bound.push(b) }
     for b in message { bound.push(b) }
     let zeros = Vec.filled<u8>(32, 0u8)
     match SigProfile.sig<P>() {
@@ -43,7 +44,7 @@ fn check_deterministic<P: sanguine.pulse.Encoding + SigProfile + VerifyProfile>(
     defer { sanguine.pulse.SecretKey.retire(move sk) }
     let (message, ctx) = (std.rand.stream_bytes(22, 60), Context.from_bytes([1, 2, 3])?)
     let sig = seal_deterministic(sk, message, ctx)?
-    assert Signature.to_bytes(sig) == engine_signature<P>(sanguine.pulse.SecretKey.expose(sk), message, .None)?
+    assert Signature.to_bytes(sig) == engine_signature<P>(sanguine.pulse.SecretKey.expose(sk), [1, 2, 3], message, .None)?
     assert Signature.to_bytes(seal_deterministic(sk, message, ctx)?) == Signature.to_bytes(sig)
     assert sanguine.marrow.Marrow.ReplayControl.log().is_empty()
     assert verify(vk, message, ctx, sig)
@@ -71,7 +72,7 @@ fn check_hedged<P: sanguine.pulse.Encoding + SigProfile + VerifyProfile>(purpose
     sanguine.marrow.Marrow.ReplayControl.feed(purpose, b)
     let (first, second) = (seal(sk, message, ctx)?, seal(sk, message, ctx)?)
     assert sanguine.marrow.Marrow.ReplayControl.log() == [sanguine.marrow.Draw { purpose, len, offset: 0 }, sanguine.marrow.Draw { purpose, len, offset: len }]
-    assert Signature.to_bytes(first) == engine_signature<P>(sanguine.pulse.SecretKey.expose(sk), message, .Some(a))?
+    assert Signature.to_bytes(first) == engine_signature<P>(sanguine.pulse.SecretKey.expose(sk), [1, 2, 3], message, .Some(a))?
     assert Signature.to_bytes(first) != Signature.to_bytes(second)
     assert verify(vk, message, ctx, first) && verify(vk, message, ctx, second)
     // The script is used up, so the next call fails and gives no signature.

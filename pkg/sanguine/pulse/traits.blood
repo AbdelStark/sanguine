@@ -58,8 +58,12 @@ priv fn derive_mlkem(params: sanguine.mlkem.Params, seed: [u8], mut secret: [u8]
     sanguine.mlkem.derand.keygen(params, seed[..32], seed[32..64], mut public, mut secret)?
 }
 
-// Stand-ins: each traps until the engine of its scheme exists (RFC-0003, rollout step 2).
-priv fn derive_mldsa(params: sanguine.mldsa.Params, seed: [u8], mut secret: [u8], mut public: [u8]) fails { sanguine.Fault } { assert false }
+// The engine takes the public key first.
+priv fn derive_mldsa(params: sanguine.mldsa.Params, seed: [u8], mut secret: [u8], mut public: [u8]) fails { sanguine.Fault } {
+    sanguine.mldsa.derand.keygen(params, seed, mut public, mut secret)?
+}
+
+// Stand-in: it traps until the engine of the scheme is connected (RFC-0003, rollout step 2).
 priv fn derive_slhdsa(params: sanguine.slhdsa.Params, seed: [u8], mut secret: [u8], mut public: [u8]) fails { sanguine.Fault } { assert false }
 
 // ML-KEM-512
