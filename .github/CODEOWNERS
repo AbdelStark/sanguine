@@ -1,0 +1,5 @@
+# The model, the golden traces and the gates judge the library.
+/spec/ @AbdelStark
+/vectors/ @AbdelStark
+/tools/gate/ @AbdelStark
+/.github/ @AbdelStark
