@@ -447,6 +447,9 @@ concurrency group and use the `github-pages` environment.
 | 6 | M5 | SHRINCS vectors and the checker in `kat`; the nightly regeneration of the checker input in `lean`; `differential` complete: every suite, signer scripts with the real engine, the fresh seeds, coverage `all` |
 | 7 | M6 | `bench`, `site`, `pages.yml` with `deploy` |
 
+`pages.yml`, `deploy` and a `site` job without browser tests arrive before M6, for the interim site of
+[RFC-0020](RFC-0020-site-docs-and-playground.md#migration--rollout). `deploy` needs every job that exists.
+
 A gate is added together with its self-test fixtures. A job is never added in a state where it
 passes because its inputs do not exist yet. Between M2 and M5 the `differential` and `wasm` jobs
 replay the suites that
