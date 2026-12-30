@@ -1,0 +1,7 @@
+// expect: linear_not_consumed
+namespace neg.secret_in_dropped_option
+
+pub fn main() {
+    let secret = sanguine.dialysis.WholeBlood.zeroed(32)
+    let wrapped: Option<sanguine.dialysis.WholeBlood> = .Some(move secret)
+}

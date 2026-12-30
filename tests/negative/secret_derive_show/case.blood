@@ -1,0 +1,7 @@
+// expect: derive_attr
+namespace neg.secret_derive_show
+
+@derive(Show)
+linear struct Seed { cell: sanguine.dialysis.WholeBlood }
+
+pub fn main() {}

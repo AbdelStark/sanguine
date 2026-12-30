@@ -1,0 +1,7 @@
+Package {
+    name: "neg.linear_unconsumed_shared_secret"
+    version: "0.0.0"
+    entry: "neg.linear_unconsumed_shared_secret.main"
+    caps: []
+    deps: [Dep { name: "sanguine" }]
+}

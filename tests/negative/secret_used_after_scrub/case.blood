@@ -1,0 +1,8 @@
+// expect: use_after_move
+namespace neg.secret_used_after_scrub
+
+pub fn main() {
+    let secret = sanguine.dialysis.WholeBlood.zeroed(32)
+    sanguine.dialysis.scrub(move secret)
+    let _ = secret.len()
+}

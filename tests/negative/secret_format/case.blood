@@ -1,0 +1,8 @@
+// expect: trait_impl
+namespace neg.secret_format
+
+pub fn main() {
+    let secret = sanguine.dialysis.WholeBlood.zeroed(32)
+    let text = "$secret"
+    sanguine.dialysis.scrub(move secret)
+}

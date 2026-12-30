@@ -1,0 +1,10 @@
+// expect: trait_impl
+namespace neg.secret_compare
+
+pub fn main() {
+    let a = sanguine.dialysis.WholeBlood.zeroed(32)
+    let b = sanguine.dialysis.WholeBlood.zeroed(32)
+    let same = a == b
+    sanguine.dialysis.scrub(move a)
+    sanguine.dialysis.scrub(move b)
+}

@@ -1,0 +1,6 @@
+// expect: linear_not_consumed
+namespace neg.linear_unconsumed_shared_secret
+
+fn forget(move shared: sanguine.pulse.SharedSecret) {}
+
+pub fn main() {}
