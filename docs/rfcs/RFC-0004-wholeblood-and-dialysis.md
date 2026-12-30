@@ -397,9 +397,9 @@ allocates; the kernels do not.
 
 ### Scanning Wasm linear memory for residue as a gate
 
-Considered because it would observe copies made by generated code. Rejected for 0.1: the Wasm
-build is unverified (R-1), and residue on the shadow stack is outside the guarantee (L2), so the
-scan would fail by design or need an allowlist that defeats it.
+Considered because it would observe copies made by generated code. Rejected for 0.1:
+residue on the shadow stack is outside the guarantee (L2), so the scan would fail by design or need
+an allowlist that defeats it.
 
 ## Drawbacks
 

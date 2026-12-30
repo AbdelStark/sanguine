@@ -1,0 +1,24 @@
+namespace sanguine.wasm
+
+/// The one import of the module: fills `out` with random bytes and returns 0, or any other value on failure.
+extern service Host {
+    fn entropy(mut out: [u8]) -> i32 = "sg_host_entropy"
+}
+
+@derive(Copy)
+struct Unavailable { code: i32 }
+
+// Stands in for `sanguine.marrow.Marrow` until that service exists.
+service Marrow {
+    fn draw(mut out: [u8]) fails { Unavailable };
+}
+
+layer HostMarrow: Marrow needs { Host } {
+    fn draw(mut out: [u8]) fails { Unavailable } {
+        let rc = Host.entropy(mut out)
+        if rc != 0i32 {
+            for i in 0..out.len() { out[i] = 0u8 }
+            fail Unavailable { code: rc }
+        }
+    }
+}

@@ -162,8 +162,8 @@ which downloads the packages named by `package.lock` and refuses one whose hash 
 and TC-2 of RFC-0001 are asserted; their tests `toolchain.version_pin` and
 `toolchain.archive_digest` are defined there. TC-4 is rule LP-1 of RFC-0015, checked by `axioms`.
 
-RISK: the runner image is assumed to provide clang and `wasm-ld` of LLVM 18. Resolution: the Wasm
-spike of RFC-0018 records what the image provides; if a tool is missing, the `wasm` job installs
+The runner image provides `clang-18` and `wasm-ld-18`, both 18.1.3, as the Wasm spike of RFC-0018
+recorded, so the `wasm` job installs nothing. If a later image lacks one of them, the job installs
 the distribution packages for LLVM 18 and prints their versions.
 
 ### Supply-chain rules
