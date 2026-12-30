@@ -1,0 +1,207 @@
+namespace sanguine.mldsa.derand
+
+// The encodings of FIPS 204 sections 7.1 and 7.2. A polynomial is 256 canonical residues (MD-1), a hint polynomial 256
+// bytes of 0 or 1 (MD-2). `s1`, `s2`, `t0`, `y` and `z` are secret, so the packers have no branch, index or division on
+// a coefficient (CT-1 to CT-4): their loops depend on the field width alone.
+
+priv fn bitlen(x: u64) -> u64 { 64 - std.u64.leading_zeros(x) }
+
+// The bounds of `t0` in Algorithms 24 and 25: `2^(d-1) - 1` and `2^(d-1)`.
+priv const T0_A: u64 = 4095
+priv const T0_B: u64 = 4096
+// The bound of `t1` in Algorithms 22 and 23: `2^(bitlen(q-1)-d) - 1`.
+priv const T1_B: u64 = 1023
+
+// Writes the 256 values of `field`, `width` bits each, least significant bit first.
+priv fn pack(width: u64, mut out: [u8], field: (u64) -> u64 from { field }) {
+    let (acc, bits, at) = (0u64, 0u64, 0u64)
+    for i in 0u64..256 {
+        acc = acc | (field(i) << bits)
+        bits = bits + width
+        while bits >= 8 {
+            out[at] = acc.to_u8()
+            acc = acc >> 8
+            bits = bits - 8
+            at = at + 1
+        }
+    }
+}
+
+// Reads 256 fields of `width` bits and gives each to `put` with its index.
+priv fn unpack(width: u64, v: [u8], put: (u64, u64) -> () from { put }) {
+    let (acc, bits, at) = (0u64, 0u64, 0u64)
+    let mask = (1u64 << width) - 1
+    for i in 0u64..256 {
+        while bits < width {
+            acc = acc | (v[at].to_u64() << bits)
+            bits = bits + 8
+            at = at + 1
+        }
+        put(i, acc & mask)
+        acc = acc >> width
+        bits = bits - width
+    }
+}
+
+/// FIPS 204 Algorithm 16, SimpleBitPack. Each coefficient must be at most `b`.
+pub fn simple_bit_pack(w: [i32], b: u64, mut out: [u8]) requires b > 0 && b < 1048576 && w.len() == 256 && out.len() == 32 * bitlen(b) {
+    pack(bitlen(b), mut out) { i => w[i].to_u64() }
+}
+
+/// FIPS 204 Algorithm 17, BitPack: the fields are `b - w`. The value of each coefficient must be in `[-a, b]`.
+pub fn bit_pack(w: [i32], a: u64, b: u64, mut out: [u8]) requires a + b > 0 && a + b < 1048576 && w.len() == 256 && out.len() == 32 * bitlen(a + b) {
+    let top = b.to_i32()
+    pack(bitlen(a + b), mut out) { i => (top - sanguine.ntt.center_8380417(w[i])).to_u64() }
+}
+
+/// FIPS 204 Algorithm 18, SimpleBitUnpack. The coefficients are below `2^bitlen(b)`.
+pub fn simple_bit_unpack(v: [u8], b: u64, mut w: [i32]) requires b > 0 && b < 1048576 && v.len() == 32 * bitlen(b) && w.len() == 256 {
+    unpack(bitlen(b), v) { i, x => w[i] = x.to_i32() }
+}
+
+/// FIPS 204 Algorithm 19, BitUnpack: the residue of `b - x` for each field `x`. Where the field is wider than the range
+/// `[-a, b]`, that value can be below `-a` (MD-7).
+pub fn bit_unpack(v: [u8], a: u64, b: u64, mut w: [i32]) requires a + b > 0 && a + b < 1048576 && v.len() == 32 * bitlen(a + b) && w.len() == 256 {
+    let top = b.to_i32()
+    unpack(bitlen(a + b), v) { i, x => w[i] = sanguine.ntt.residue_8380417(top - x.to_i32()) }
+}
+
+/// FIPS 204 Algorithm 20, HintBitPack. The hint must have at most `omega` ones. It is part of a signature and public.
+pub fn hint_bit_pack(params: sanguine.mldsa.Params, h: [u8], mut y: [u8]) requires h.len() == 256 * params.k && y.len() == params.omega + params.k {
+    for i in 0..y.len() { y[i] = 0 }
+    let index = 0u64
+    for i in 0..params.k {
+        for j in 0u64..256 {
+            if h[256 * i + j] != 0 {
+                // One more would overwrite the counters.
+                assert index < params.omega
+                y[index] = j.to_u8()
+                index = index + 1
+            }
+        }
+        y[params.omega + i] = index.to_u8()
+    }
+}
+
+/// FIPS 204 Algorithm 21, HintBitUnpack. `false` stands for the malformed input of the standard, and `h` is zero then.
+pub fn hint_bit_unpack(params: sanguine.mldsa.Params, y: [u8], mut h: [u8]) -> bool requires y.len() == params.omega + params.k && h.len() == 256 * params.k {
+    for i in 0..h.len() { h[i] = 0 }
+    let sound = read_hint(params, y, mut h)
+    if !sound { for i in 0..h.len() { h[i] = 0 } }
+    sound
+}
+
+// Algorithm 21 from line 2. `h` is zero at the start and can hold a part of the hint after `false`.
+priv fn read_hint(params: sanguine.mldsa.Params, y: [u8], mut h: [u8]) -> bool {
+    let index = 0u64
+    for i in 0..params.k {
+        let end = y[params.omega + i].to_u64()
+        if end < index || end > params.omega { return false }
+        let first = index
+        while index < end {
+            if index > first && y[index - 1] >= y[index] { return false }
+            h[256 * i + y[index].to_u64()] = 1
+            index = index + 1
+        }
+    }
+    for i in index..params.omega { if y[i] != 0 { return false } }
+    true
+}
+
+/// FIPS 204 Algorithm 22, pkEncode.
+pub fn pk_encode(params: sanguine.mldsa.Params, rho: [u8], t1: [i32], mut pk: [u8])
+    requires rho.len() == 32 && t1.len() == 256 * params.k && pk.len() == sanguine.mldsa.Params.pk_len(params)
+{
+    copy(rho, mut pk[..32])
+    for i in 0..params.k { simple_bit_pack(t1[256 * i..256 * (i + 1)], T1_B, mut pk[32 + 320 * i..352 + 320 * i]) }
+}
+
+/// FIPS 204 Algorithm 23, pkDecode. Each field of 10 bits is in range, so any bytes decode (MD-5).
+pub fn pk_decode(params: sanguine.mldsa.Params, pk: [u8], mut rho: [u8], mut t1: [i32])
+    requires pk.len() == sanguine.mldsa.Params.pk_len(params) && rho.len() == 32 && t1.len() == 256 * params.k
+{
+    copy(pk[..32], mut rho)
+    for i in 0..params.k { simple_bit_unpack(pk[32 + 320 * i..352 + 320 * i], T1_B, mut t1[256 * i..256 * (i + 1)]) }
+}
+
+/// FIPS 204 Algorithm 24, skEncode. `key_seed` is the value `K` of the standard.
+pub fn sk_encode(params: sanguine.mldsa.Params, rho: [u8], key_seed: [u8], tr: [u8], s1: [i32], s2: [i32], t0: [i32], mut sk: [u8])
+    requires rho.len() == 32 && key_seed.len() == 32 && tr.len() == 64 && s1.len() == 256 * params.l && s2.len() == 256 * params.k && t0.len() == 256 * params.k && sk.len() == sanguine.mldsa.Params.sk_len(params)
+{
+    copy(rho, mut sk[..32])
+    copy(key_seed, mut sk[32..64])
+    copy(tr, mut sk[64..128])
+    let at = pack_vector(s1, params.eta, params.eta, mut sk, 128)
+    at = pack_vector(s2, params.eta, params.eta, mut sk, at)
+    let _ = pack_vector(t0, T0_A, T0_B, mut sk, at)
+}
+
+/// FIPS 204 Algorithm 25, skDecode. Any bytes decode. The values of `s1` and `s2` can be outside `[-eta, eta]` if the
+/// key is malformed (MD-7).
+pub fn sk_decode(params: sanguine.mldsa.Params, sk: [u8], mut rho: [u8], mut key_seed: [u8], mut tr: [u8], mut s1: [i32], mut s2: [i32], mut t0: [i32])
+    requires sk.len() == sanguine.mldsa.Params.sk_len(params) && rho.len() == 32 && key_seed.len() == 32 && tr.len() == 64 && s1.len() == 256 * params.l && s2.len() == 256 * params.k && t0.len() == 256 * params.k
+{
+    copy(sk[..32], mut rho)
+    copy(sk[32..64], mut key_seed)
+    copy(sk[64..128], mut tr)
+    let at = unpack_vector(sk, 128, params.eta, params.eta, mut s1)
+    at = unpack_vector(sk, at, params.eta, params.eta, mut s2)
+    let _ = unpack_vector(sk, at, T0_A, T0_B, mut t0)
+}
+
+/// FIPS 204 Algorithm 26, sigEncode.
+pub fn sig_encode(params: sanguine.mldsa.Params, c_tilde: [u8], z: [i32], h: [u8], mut sig: [u8])
+    requires c_tilde.len() == params.c_tilde_len && z.len() == 256 * params.l && h.len() == 256 * params.k && sig.len() == sanguine.mldsa.Params.sig_len(params)
+{
+    copy(c_tilde, mut sig[..params.c_tilde_len])
+    let at = pack_vector(z, params.gamma1 - 1, params.gamma1, mut sig, params.c_tilde_len)
+    hint_bit_pack(params, h, mut sig[at..])
+}
+
+/// FIPS 204 Algorithm 27, sigDecode. `false` means a malformed hint, and `h` is zero then. Each field of `z` is in range
+/// (MD-5).
+pub fn sig_decode(params: sanguine.mldsa.Params, sig: [u8], mut c_tilde: [u8], mut z: [i32], mut h: [u8]) -> bool
+    requires sig.len() == sanguine.mldsa.Params.sig_len(params) && c_tilde.len() == params.c_tilde_len && z.len() == 256 * params.l && h.len() == 256 * params.k
+{
+    copy(sig[..params.c_tilde_len], mut c_tilde)
+    let at = unpack_vector(sig, params.c_tilde_len, params.gamma1 - 1, params.gamma1, mut z)
+    hint_bit_unpack(params, sig[at..], mut h)
+}
+
+/// FIPS 204 Algorithm 28, w1Encode: 192 bytes for each polynomial of ML-DSA-44, 128 for the others.
+pub fn w1_encode(params: sanguine.mldsa.Params, w1: [i32], mut out: [u8]) requires w1.len() == 256 * params.k && out.len() == params.k * 32 * bitlen(w1_bound(params)) {
+    let b = w1_bound(params)
+    let step = 32 * bitlen(b)
+    for i in 0..params.k { simple_bit_pack(w1[256 * i..256 * (i + 1)], b, mut out[step * i..step * (i + 1)]) }
+}
+
+// `(q - 1) / (2 gamma2) - 1`, without the division.
+priv fn w1_bound(params: sanguine.mldsa.Params) -> u64 { if params.gamma2 == 95232 { 43 } else { 15 } }
+
+priv fn copy(from: [u8], mut to: [u8]) {
+    assert from.len() == to.len()
+    for i in 0..from.len() { to[i] = from[i] }
+}
+
+// Packs each polynomial of `w` with `bit_pack` from the offset `at` on, and gives the offset after the last.
+priv fn pack_vector(w: [i32], a: u64, b: u64, mut out: [u8], at: u64) -> u64 {
+    let step = 32 * bitlen(a + b)
+    let (from, to) = (0u64, at)
+    while from < w.len() {
+        bit_pack(w[from..from + 256], a, b, mut out[to..to + step])
+        from = from + 256
+        to = to + step
+    }
+    to
+}
+
+priv fn unpack_vector(v: [u8], at: u64, a: u64, b: u64, mut w: [i32]) -> u64 {
+    let step = 32 * bitlen(a + b)
+    let (from, to) = (at, 0u64)
+    while to < w.len() {
+        bit_unpack(v[from..from + step], a, b, mut w[to..to + 256])
+        from = from + step
+        to = to + 256
+    }
+    from
+}

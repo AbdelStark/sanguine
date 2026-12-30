@@ -1,0 +1,214 @@
+namespace sanguine.mldsa.derand
+
+fn sets() -> [sanguine.mldsa.Params; 3] { [sanguine.mldsa.ml_dsa_44(), sanguine.mldsa.ml_dsa_65(), sanguine.mldsa.ml_dsa_87()] }
+
+// The pairs `(a, b)` of Algorithms 24 and 26.
+const PAIRS: [(u64, u64); 5] = [(2, 2), (4, 4), (4095, 4096), (131071, 131072), (524287, 524288)]
+
+// `n` residues of values in `[-a, b]`. The first ones are the ends of the range and zero.
+fn residues(mut t: std.Tape, n: u64, a: u64, b: u64) -> Vec<i32> {
+    let w = Vec.filled<i32>(n, 0i32)
+    for i in 0u64..n {
+        let x = match i { 0 => 0, 1 => a + b, 2 => a, _ => t.pick(a + b + 1) }
+        w[i] = sanguine.ntt.residue_8380417(x.to_i32() - a.to_i32())
+    }
+    w
+}
+
+// Algorithms 9, 12, 16 and 17 by the letter: bit j of field i is bit (i * width + j) of the string.
+fn field_at(bytes: Vec<u8>, i: u64, width: u64) -> u64 {
+    let x = 0u64
+    for j in 0..width {
+        let at = i * width + j
+        if (bytes[at / 8] >> (at % 8).to_u8()) % 2 == 1 { x = x + (1u64 << j) }
+    }
+    x
+}
+
+fn any_bytes(seed: u64, n: u64) -> Vec<u8> { std.rand.stream_bytes(seed, n) }
+
+fn canonical(w: Vec<i32>) -> bool {
+    let sound = true
+    for i in 0..w.len() / 256 { sound = sound && sanguine.ntt.is_canonical_8380417(w[256 * i..256 * (i + 1)]) }
+    sound
+}
+
+test "mldsa.codec.roundtrip.polynomial: the packers have the bit order of the standard, and the unpackers undo them" {
+    for i in 0u64..5 {
+        let (a, b) = PAIRS[i]
+        let width = [3u64, 4, 13, 18, 20][i]
+        verify.property(seed: 84 + i, trials: 50) { mut t =>
+            let w = residues(mut t, 256, a, b)
+            let out = Vec.filled<u8>(32 * width, 0xaau8)
+            bit_pack(w, a, b, mut out)
+            for j in 0u64..256 { assert field_at(out, j, width).to_i64() == b.to_i64() - sanguine.ntt.center_8380417(w[j]).to_i64() }
+            let back = Vec.filled<i32>(256, -1i32)
+            bit_unpack(out, a, b, mut back)
+            back == w
+        }
+    }
+    for i in 0u64..3 {
+        let b = [1023u64, 43, 15][i]
+        let width = [10u64, 6, 4][i]
+        verify.property(seed: 90 + i, trials: 50) { mut t =>
+            let w = residues(mut t, 256, 0, b)
+            let out = Vec.filled<u8>(32 * width, 0xaau8)
+            simple_bit_pack(w, b, mut out)
+            for j in 0u64..256 { assert field_at(out, j, width) == w[j].to_u64() }
+            let back = Vec.filled<i32>(256, -1i32)
+            simple_bit_unpack(out, b, mut back)
+            back == w
+        }
+    }
+}
+
+// A hint with `ones` ones at random places, in `k` polynomials.
+fn random_hint(mut t: std.Tape, k: u64, ones: u64) -> Vec<u8> {
+    let h = Vec.filled<u8>(256 * k, 0u8)
+    let left = ones
+    while left > 0 {
+        let at = t.pick(256 * k)
+        if h[at] == 0 {
+            h[at] = 1
+            left = left - 1
+        }
+    }
+    h
+}
+
+test "mldsa.codec.roundtrip.composite: keys and signatures have their components in place and decode to them" {
+    for n in 0u64..3 {
+        let p = sets()[n]
+        let (k, l, eta) = (p.k, p.l, p.eta)
+        verify.property(seed: 100 + n, trials: 5) { mut t =>
+            let (rho, key_seed, tr) = (any_bytes(t.pick_any(), 32), any_bytes(t.pick_any(), 32), any_bytes(t.pick_any(), 64))
+            let t1 = residues(mut t, 256 * k, 0, 1023)
+            let pk = Vec.filled<u8>([1312u64, 1952, 2592][n], 0xaau8)
+            pk_encode(p, rho, t1, mut pk)
+            let (rho2, t1_back) = (Vec.filled<u8>(32, 0u8), Vec.filled<i32>(256 * k, -1i32))
+            pk_decode(p, pk, mut rho2, mut t1_back)
+            assert pk[..32] == rho && rho2 == rho && t1_back == t1
+            assert field_at(pk[32 + 320 * (k - 1)..].to_vec(), 255, 10) == t1[256 * k - 1].to_u64()
+
+            let (s1, s2, t0) = (residues(mut t, 256 * l, eta, eta), residues(mut t, 256 * k, eta, eta), residues(mut t, 256 * k, 4095, 4096))
+            let sk = Vec.filled<u8>([2560u64, 4032, 4896][n], 0xaau8)
+            sk_encode(p, rho, key_seed, tr, s1, s2, t0, mut sk)
+            assert sk[..32] == rho && sk[32..64] == key_seed && sk[64..128] == tr
+            // `t0` is the last component, with 416 bytes for each polynomial.
+            let last = Vec.filled<u8>(416, 0u8)
+            bit_pack(t0[256 * (k - 1)..], 4095, 4096, mut last)
+            assert sk[sk.len() - 416..] == last
+            // `s1` stands before `s2`.
+            let first = Vec.filled<u8>([96u64, 128, 96][n], 0u8)
+            bit_pack(s1[..256], eta, eta, mut first)
+            assert sk[128..128 + first.len()] == first
+            let (rho3, key_seed3, tr3) = (Vec.filled<u8>(32, 0u8), Vec.filled<u8>(32, 0u8), Vec.filled<u8>(64, 0u8))
+            let (s1_back, s2_back, t0_back) = (Vec.filled<i32>(256 * l, -1i32), Vec.filled<i32>(256 * k, -1i32), Vec.filled<i32>(256 * k, -1i32))
+            sk_decode(p, sk, mut rho3, mut key_seed3, mut tr3, mut s1_back, mut s2_back, mut t0_back)
+            assert rho3 == rho && key_seed3 == key_seed && tr3 == tr && s1_back == s1 && s2_back == s2 && t0_back == t0
+
+            let (c_len, z_len, h_len) = ([32u64, 48, 64][n], [2304u64, 3200, 4480][n], [84u64, 61, 83][n])
+            let (c_tilde, z) = (any_bytes(t.pick_any(), c_len), residues(mut t, 256 * l, p.gamma1 - 1, p.gamma1))
+            let h = random_hint(mut t, k, match t.pick(3) { 0 => 0, 1 => p.omega, _ => t.pick(p.omega) })
+            let sig = Vec.filled<u8>([2420u64, 3309, 4627][n], 0xaau8)
+            sig_encode(p, c_tilde, z, h, mut sig)
+            assert sig.len() == c_len + z_len + h_len && sig[..c_len] == c_tilde
+            let hint = Vec.filled<u8>(h_len, 0xaau8)
+            hint_bit_pack(p, h, mut hint)
+            assert sig[c_len + z_len..] == hint
+            let (c_back, z_back, h_back) = (Vec.filled<u8>(c_len, 0u8), Vec.filled<i32>(256 * l, -1i32), Vec.filled<u8>(256 * k, 7u8))
+            assert sig_decode(p, sig, mut c_back, mut z_back, mut h_back)
+            c_back == c_tilde && z_back == z && h_back == h
+        }
+    }
+}
+
+test "mldsa.codec.w1: each polynomial has its own window, with 6 bits for ML-DSA-44 and 4 for the others" {
+    for n in 0u64..3 {
+        let p = sets()[n]
+        let width = [6u64, 4, 4][n]
+        let k = p.k
+        verify.property(seed: 110 + n, trials: 5) { mut t =>
+            let w1 = residues(mut t, 256 * k, 0, [43u64, 15, 15][n])
+            let out = Vec.filled<u8>(32 * width * k, 0xaau8)
+            w1_encode(p, w1, mut out)
+            for j in 0..256 * k { assert field_at(out, j, width) == w1[j].to_u64() }
+            true
+        }
+    }
+}
+
+// Writes `edits` to the encoding of a hint with ones at 3 and 7 of the first polynomial and at 5 of the second.
+fn edited(p: sanguine.mldsa.Params, edits: Vec<(u64, u8)>) -> Vec<u8> {
+    let y = Vec.filled<u8>(p.omega + p.k, 0u8)
+    y[0] = 3
+    y[1] = 7
+    y[2] = 5
+    y[p.omega] = 2
+    for i in 1..p.k { y[p.omega + i] = 3 }
+    for (at, value) in edits { y[at] = value }
+    y
+}
+
+test "mldsa.hint.malformed: each condition of Algorithm 21 is refused, and the hint is zero" {
+    for p in sets() {
+        let (omega, k) = (p.omega, p.k)
+        let full: Vec<(u64, u8)> = []
+        for i in 0..omega { full.push((i, (i + 1).to_u8())) }
+        for i in 0..k { full.push((omega + i, omega.to_u8())) }
+        let above = full.clone()
+        above.push((omega + k - 1, (omega + 1).to_u8()))
+        let rows: Vec<(Vec<(u64, u8)>, bool)> = [
+            ([], true)
+            // The positions restart with each polynomial.
+            ([(2, 0)], true)
+            (full, true)
+            // A counter below the running index.
+            ([(omega + 1, 1)], false)
+            ([(omega + k - 1, 2)], false)
+            // A counter above `omega`.
+            (above, false)
+            ([(omega + k - 1, 255)], false)
+            // Equal and decreasing positions.
+            ([(1, 3)], false)
+            ([(1, 2)], false)
+            // Padding that is not zero, first and last.
+            ([(3, 1)], false)
+            ([(omega - 1, 1)], false)
+        ]
+        for n in 0..rows.len() {
+            let y = edited(p, rows[n].0)
+            let h = Vec.filled<u8>(256 * k, 7u8)
+            assert hint_bit_unpack(p, y, mut h) == rows[n].1
+            let sig = any_bytes(n, sanguine.mldsa.Params.sig_len(p))
+            for i in 0..y.len() { sig[sig.len() - y.len() + i] = y[i] }
+            let (c_tilde, z, h2) = (Vec.filled<u8>(p.c_tilde_len, 0u8), Vec.filled<i32>(256 * p.l, 0i32), Vec.filled<u8>(256 * k, 7u8))
+            assert sig_decode(p, sig, mut c_tilde, mut z, mut h2) == rows[n].1 && h2 == h
+            if rows[n].1 {
+                let again = Vec.filled<u8>(omega + k, 0xaau8)
+                hint_bit_pack(p, h, mut again)
+                assert again == y
+            } else { assert h == Vec.filled<u8>(256 * k, 0u8) }
+        }
+    }
+}
+
+test "mldsa.codec.total: arbitrary bytes decode to canonical residues" {
+    for p in sets() {
+        let (k, l) = (p.k, p.l)
+        for seed in 0u64..20 {
+            let bytes = any_bytes(seed, 4896)
+            if seed == 0 { bytes = Vec.filled<u8>(4896, 0xffu8) }
+            let (rho, key_seed, tr) = (Vec.filled<u8>(32, 0u8), Vec.filled<u8>(32, 0u8), Vec.filled<u8>(64, 0u8))
+            let (s1, s2, t0) = (Vec.filled<i32>(256 * l, -1i32), Vec.filled<i32>(256 * k, -1i32), Vec.filled<i32>(256 * k, -1i32))
+            sk_decode(p, bytes[..sanguine.mldsa.Params.sk_len(p)], mut rho, mut key_seed, mut tr, mut s1, mut s2, mut t0)
+            assert canonical(s1) && canonical(s2) && canonical(t0)
+            let t1 = Vec.filled<i32>(256 * k, -1i32)
+            pk_decode(p, bytes[..sanguine.mldsa.Params.pk_len(p)], mut rho, mut t1)
+            assert canonical(t1)
+            let (c_tilde, z, h) = (Vec.filled<u8>(p.c_tilde_len, 0u8), Vec.filled<i32>(256 * l, -1i32), Vec.filled<u8>(256 * k, 7u8))
+            let _ = sig_decode(p, bytes[..sanguine.mldsa.Params.sig_len(p)], mut c_tilde, mut z, mut h)
+            assert canonical(z)
+        }
+    }
+}
