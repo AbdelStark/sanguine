@@ -1,0 +1,113 @@
+namespace sanguine.mldsa.derand
+
+// The 256 values from `start` on, modulo `q`.
+fn values(start: u64) -> Vec<i32> {
+    let w = fresh(1)
+    for i in 0u64..256 { w[i] = ((start + i) % 8380417).to_i32() }
+    w
+}
+
+// Algorithm 36 with a division: `(r1, r0)`.
+fn decompose_by_definition(gamma2: i32, r: i32) -> (i32, i32) {
+    let alpha = 2 * gamma2
+    let r0 = r % alpha
+    if r0 > gamma2 { r0 = r0 - alpha }
+    if r - r0 == 8380416 { (0, r0 - 1) } else { ((r - r0) / alpha, r0) }
+}
+
+// The number of wrong coefficients of `power2round` in the window from `start` on. Every window uses the same buffers.
+fn wrong_power2round(start: u64, mut high: Vec<i32>, mut low: Vec<i32>) -> u64 {
+    let t = values(start)
+    let wrong = 0u64
+    power2round(t, mut high, mut low)
+    if !sanguine.ntt.is_canonical_8380417(high) || !sanguine.ntt.is_canonical_8380417(low) { return 256 }
+    for i in 0..256 {
+        let t0 = sanguine.ntt.center_8380417(low[i])
+        if t0 <= -4096 || t0 > 4096 || high[i] * 8192 + t0 != t[i] { wrong = wrong + 1 }
+    }
+    wrong
+}
+
+// The same for `decompose`, with both values of `gamma2`.
+fn wrong_decompose(start: u64, mut high: Vec<i32>, mut low: Vec<i32>) -> u64 {
+    let r = values(start)
+    let wrong = 0u64
+    for p in [sanguine.mldsa.ml_dsa_44(), sanguine.mldsa.ml_dsa_87()] {
+        decompose(p, r, mut high, mut low)
+        if !sanguine.ntt.is_canonical_8380417(high) || !sanguine.ntt.is_canonical_8380417(low) { return 256 }
+        for i in 0..256 { if (high[i], sanguine.ntt.center_8380417(low[i])) != decompose_by_definition(p.gamma2.to_i32(), r[i]) { wrong = wrong + 1 } }
+    }
+    wrong
+}
+
+// The two exhaustive tests take 32,737 windows. The last one starts again at 0.
+@tag("slow")
+@timeout(ms: 1800000)
+test "mldsa.decompose.exhaustive: the high and the low part equal Algorithm 36 with a division for every residue" {
+    let (high, low) = (fresh(1), fresh(1))
+    let wrong = 0u64
+    for n in 0u64..32737 { wrong = wrong + wrong_decompose(256 * n, mut high, mut low) }
+    assert wrong == 0
+}
+
+@tag("slow")
+@timeout(ms: 1800000)
+test "mldsa.power2round.exhaustive: the two parts give back every residue, and the low one is in its interval" {
+    let (high, low) = (fresh(1), fresh(1))
+    let wrong = 0u64
+    for n in 0u64..32737 { wrong = wrong + wrong_power2round(256 * n, mut high, mut low) }
+    assert wrong == 0
+}
+
+test "mldsa.round.borders: both roundings equal their definitions around every multiple and every middle" {
+    let (high, low) = (fresh(1), fresh(1))
+    for half in [4096u64, 95232, 261888] {
+        let n = 8380417 / half
+        for i in 0..std.num.min(n, 128) + 1 {
+            assert wrong_power2round((n - i) * half + 8380417 - 128, mut high, mut low) + wrong_decompose((n - i) * half + 8380417 - 128, mut high, mut low) == 0
+            assert wrong_power2round(i * half + 8380417 - 128, mut high, mut low) + wrong_decompose(i * half + 8380417 - 128, mut high, mut low) == 0
+        }
+    }
+}
+
+test "mldsa.hint.roundtrip: the hint recovers the high bits of a sum" {
+    for n in 0u64..3 {
+        let p = sets()[n]
+        let c = rounding(p)
+        verify.property(seed: 130 + n, trials: 200) { mut t =>
+            let r = residues(mut t, 256, 4190208, 4190208)
+            let z = residues(mut t, 256, p.gamma2, p.gamma2)
+            // Sums that stay near a border, for which the hint matters.
+            if t.bool() { for i in 0..256 { r[i] = sanguine.ntt.reduce_8380417((t.pick(45) * 2 + 1) * p.gamma2 + t.pick(3)) } }
+            let h = Vec.filled<u8>(256, 7u8)
+            let ones = make_hint(p, z, r, mut h)
+            let high = fresh(1)
+            use_hint(p, h, r, mut high)
+            assert sanguine.ntt.is_canonical_8380417(high)
+            let count = 0u64
+            for i in 0..256 {
+                assert h[i] < 2
+                count = count + h[i].to_u64()
+                assert high[i] == high_bits(c, (r[i] + z[i]) % 8380417)
+            }
+            count == ones
+        }
+    }
+}
+
+test "mldsa.hint.cases: use_hint moves the high bits by one in the direction of the low bits, and wraps" {
+    for p in sets() {
+        let c = rounding(p)
+        let (alpha, last) = (2 * c.gamma2, c.count - 1)
+        // Low bits above, at and below zero, for the first and the last value of the high bits.
+        let rows: [(i32, i32); 6] = [(1, 1), (0, last), (8380416, last), (last * alpha + 1, 0), (last * alpha, last - 1), (alpha, 0)]
+        let (r, h) = (Vec.filled<i32>(256, 0i32), Vec.filled<u8>(256, 1u8))
+        for i in 0u64..6 { r[i] = rows[i].0 }
+        let high = fresh(1)
+        use_hint(p, h, r, mut high)
+        for i in 0u64..6 { assert high[i] == rows[i].1 }
+        use_hint(p, Vec.filled<u8>(256, 0u8), r, mut high)
+        for i in 0u64..6 { assert high[i] == high_bits(c, r[i]) }
+        assert low_bits(c, 8380416) == -1 && low_bits(c, 8380417 - c.gamma2) == -c.gamma2
+    }
+}
