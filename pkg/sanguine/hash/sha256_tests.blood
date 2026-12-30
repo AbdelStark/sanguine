@@ -1,0 +1,78 @@
+namespace sanguine.hash
+
+test "hash.oracle.random: SHA-256 equals the standard library, one-shot and incremental" {
+    let rng = std.rand.seeded(1)
+    for seed in 0u64..1000 {
+        let data = std.rand.stream_bytes(seed, rng.next() % 1025)
+        let expected = std.crypto.sha256(data)
+        assert sha256(data) == expected
+        let out: [u8; 32] = [0; 32]
+        sha256_into(data, mut out)
+        assert out == expected
+        // Two calls, cut at a random place.
+        let cut = rng.next() % (data.len() + 1)
+        let h = Sha256.new()
+        Sha256.update(mut h, data[..cut])
+        Sha256.update(mut h, data[cut..])
+        assert Sha256.finish(mut h) == expected
+        // The hasher is back in its initial state.
+        Sha256.update(mut h, data)
+        assert Sha256.finish(mut h) == expected
+    }
+}
+
+test "hash.compressions.formula: SHA-256 counts its compression calls" {
+    let zeros = Vec.filled<u8>(1000, 0u8)
+    for len in [0u64, 55, 56, 64, 119, 120, 1000] {
+        let h = Sha256.new()
+        Sha256.update(mut h, zeros[..len])
+        let _ = Sha256.finish(mut h)
+        assert Sha256.compressions(h) == (len + 9 + 63) / 64
+    }
+    let h = Sha256.new()
+    Sha256.update(mut h, zeros[..64])
+    let forked = Sha256.fork(h)
+    assert Sha256.compressions(h) == 1 && Sha256.compressions(forked) == 0
+    Sha256.update(mut forked, zeros[..100])
+    assert Sha256.finish(mut forked) == std.crypto.sha256(zeros[..164])
+    assert Sha256.compressions(forked) == 2 && Sha256.compressions(h) == 1
+    // The original did not change.
+    assert Sha256.finish(mut h) == std.crypto.sha256(zeros[..64])
+}
+
+fn is_erased(h: Sha256) -> bool { h.state == SHA256_INITIAL && h.buf == [0u8; 64] && h.buf_len == 0 && h.total == 0 }
+
+test "hash.erasure: SHA-256 leaves no input in a finished or wiped hasher" {
+    let ones = Vec.filled<u8>(100, 0xffu8)
+    let out: [u8; 32] = [0; 32]
+    for len in [0u64, 32] {
+        let h = Sha256.new()
+        Sha256.update(mut h, ones)
+        assert !is_erased(h)
+        Sha256.finish_into(mut h, mut out[..len])
+        assert is_erased(h) && Sha256.compressions(h) == 2
+    }
+    assert out == std.crypto.sha256(ones)
+    let h = Sha256.new()
+    Sha256.update(mut h, ones)
+    Sha256.wipe(mut h)
+    assert is_erased(h) && Sha256.compressions(h) == 1
+}
+
+@budget(max_heap_allocs: 0)
+fn without_heap(data: [u8], mut out: [u8; 32]) -> [u8; 32] {
+    let state = SHA256_INITIAL
+    sha256_compress(mut state, data[..64])
+    let h = Sha256.new()
+    Sha256.update(mut h, data)
+    let digest = Sha256.finish(mut h)
+    Sha256.update(mut h, data)
+    Sha256.finish_into(mut h, mut out)
+    digest
+}
+
+test "hash.zero_alloc: SHA-256 does not use the heap" {
+    let data = Vec.filled<u8>(300, 7u8)
+    let out: [u8; 32] = [0; 32]
+    assert without_heap(data, mut out) == out
+}
