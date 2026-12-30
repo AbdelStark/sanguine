@@ -31,8 +31,11 @@ pub struct CaseResult {
 @derive(Copy)
 pub struct Mapping { run: fn(Case) -> Result<CaseResult, MissingField> }
 
-// The mapping of a directory. The schemes have a mode and no mapping yet.
-priv fn mapping_of(set: LockEntry) -> Option<Mapping> { if set.mode.is_some() { .None } else { hash_mapping(set.algorithm) } }
+// The mapping of a directory. ML-DSA and SLH-DSA have none yet.
+priv fn mapping_of(set: LockEntry) -> Option<Mapping> {
+    if set.mode.is_none() { return hash_mapping(set.algorithm) }
+    if set.algorithm == "ML-KEM" { .Some(Mapping { run: mlkem_case }) } else { .None }
+}
 
 pub fn kat(a: Kat) -> Checked needs { std.sys.Fs, std.sys.Stdio } fails { CannotRun } {
     require_path(a.dir)?
