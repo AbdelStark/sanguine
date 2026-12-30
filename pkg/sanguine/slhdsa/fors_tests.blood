@@ -36,7 +36,8 @@ test "slhdsa.fors.lengths: the digest and the signature have the lengths of the 
 fn fors_signature(p: sanguine.slhdsa.Params, md: Vec<u8>, sk_seed: Vec<u8>, pk_seed: Vec<u8>) -> Vec<u8> {
     let sig = zeros(fors_sig_len(p))
     let w = new_workspace(p, pk_seed)
-    fors_sign(p, md, sk_seed, fors_address(), mut w, mut sig)
+    copy(md, mut w.digest[..md.len()])
+    fors_sign(p, sk_seed, fors_address(), mut w, mut sig)
     destroy(move w)
     sig
 }
