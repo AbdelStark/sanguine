@@ -1,0 +1,8 @@
+// expect: unsupported_type
+namespace neg.canary_dyn_trait
+
+pub trait Local {
+    fn code(self_value: Self) -> u32;
+}
+
+pub fn read(value: dyn Local) -> u32 { 0 }

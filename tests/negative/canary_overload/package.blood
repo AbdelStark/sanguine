@@ -1,0 +1,6 @@
+Package {
+    name: "neg.canary_overload"
+    version: "0.0.0"
+    caps: []
+    deps: [Dep { name: "sanguine" }]
+}

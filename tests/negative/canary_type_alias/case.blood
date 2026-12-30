@@ -1,0 +1,6 @@
+// expect: unsupported_type
+namespace neg.canary_type_alias
+
+pub struct Local { value: u64 }
+
+pub type Alias = Local

@@ -1,0 +1,7 @@
+Package {
+    name: "neg.host_from_empty_caps"
+    version: "0.0.0"
+    entry: "neg.host_from_empty_caps.main"
+    caps: []
+    deps: [Dep { name: "sanguine" }]
+}

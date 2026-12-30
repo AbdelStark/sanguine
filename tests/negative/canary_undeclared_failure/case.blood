@@ -1,0 +1,8 @@
+// expect: unhandled_failure
+namespace neg.canary_undeclared_failure
+
+pub struct Refused { code: u64 }
+
+pub fn refuse() -> u64 {
+    fail Refused { code: 1 }
+}

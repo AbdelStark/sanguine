@@ -1,0 +1,9 @@
+// expect: service_wiring
+namespace neg.live_random_from_empty_caps
+
+pub fn main() -> u8 {
+    provide { std.sys.Random.Live } {
+        let bytes = std.sys.Random.bytes(1) catch { _ => { return 1 } }
+        bytes[0]
+    }
+}
