@@ -1,0 +1,37 @@
+namespace sanguine.clot
+
+/// The context string of a signature: at most 255 bytes.
+pub struct Context { priv bytes: Vec<u8> }
+
+pub fn Context.empty() -> Context { Context { bytes: [] } }
+
+pub fn Context.from_bytes(bytes: [u8]) -> Context needs { sanguine.assay.Assay } fails { sanguine.assay.Rejected } {
+    if bytes.len() > 255 { fail sanguine.assay.Assay.reject(.ContextLength { got: bytes.len() }) }
+    Context { bytes: bytes.to_vec() }
+}
+
+pub fn Context.as_bytes(ctx: Context) -> [u8] from { ctx } { ctx.bytes.view_of() }
+
+/// The tree of one-time keys behind a SHRINCS key. The constructors are the only source, so the depth is always valid
+/// (SH-9).
+@derive(Copy, Eq, Show)
+pub struct Structure { priv shape: u8, priv depth: u8 }
+
+/// One leaf at each height, and two at the bottom. The depth is 1 to 255.
+pub fn Structure.unbalanced(depth: u8) -> Structure needs { sanguine.assay.Assay } fails { sanguine.assay.Rejected } {
+    let shape = sanguine.shrincs.SHAPE_UNBALANCED
+    if depth == 0 { fail sanguine.assay.Assay.reject(.StructureDepth { shape, depth }) }
+    Structure { shape, depth }
+}
+
+/// All leaves at one height. The depth is 1 to `BXMSS_ACCEPTED_DEPTH`: key generation makes `2^depth` one-time keys.
+pub fn Structure.balanced(depth: u8) -> Structure needs { sanguine.assay.Assay } fails { sanguine.assay.Rejected } {
+    let shape = sanguine.shrincs.SHAPE_BALANCED
+    if depth == 0 || depth > sanguine.shrincs.BXMSS_ACCEPTED_DEPTH { fail sanguine.assay.Assay.reject(.StructureDepth { shape, depth }) }
+    Structure { shape, depth }
+}
+
+/// The number of one-time keys.
+pub fn Structure.capacity(s: Structure) -> u64 {
+    if s.shape == sanguine.shrincs.SHAPE_BALANCED { 1u64 << s.depth.to_u64() } else { s.depth.to_u64() + 1 }
+}

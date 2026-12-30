@@ -1,0 +1,93 @@
+namespace sanguine.clot
+
+test "clot.context: 0 to 255 bytes are accepted" {
+    let bytes = std.rand.stream_bytes(1, 256)
+    provide { sanguine.assay.Assay.Audit } {
+        for n in [0u64, 1, 255] {
+            let ctx = Context.from_bytes(bytes[0..n])?
+            assert Context.as_bytes(ctx) == bytes[0..n]
+        }
+        assert Context.as_bytes(Context.empty()).is_empty()
+        assert (try Context.from_bytes(bytes)) is .Err(e) && e == sanguine.assay.Rejected { class: .Range, detail: .Some(.ContextLength { got: 256 }) }
+    }
+}
+
+test "clot.structure: the depth has a limit for each shape and gives the capacity" {
+    provide { sanguine.assay.Assay.Audit } {
+        assert Structure.capacity(Structure.unbalanced(1)?) == 2
+        assert Structure.capacity(Structure.unbalanced(255)?) == 256
+        assert Structure.capacity(Structure.balanced(1)?) == 2
+        assert Structure.capacity(Structure.balanced(20)?) == 1048576
+        assert (try Structure.unbalanced(0)) == .Err(sanguine.assay.Rejected { class: .Structure, detail: .Some(.StructureDepth { shape: 0, depth: 0 }) })
+        for depth in [0u8, 21, 32, 255] {
+            assert (try Structure.balanced(depth)) == .Err(sanguine.assay.Rejected { class: .Structure, detail: .Some(.StructureDepth { shape: 1, depth }) })
+        }
+    }
+}
+
+fn refuses<P: sanguine.pulse.Encoding + VerifyProfile>(bytes: [u8], min: u64, max: u64) -> bool needs { sanguine.assay.Assay } {
+    let want = sanguine.assay.Rejected { class: .Length, detail: .Some(.SignatureLength { got: bytes.len(), min, max }) }
+    (try Signature.from_bytes<P>(bytes)) is .Err(e) && e == want
+}
+
+fn keeps<P: sanguine.pulse.Encoding + VerifyProfile>(bytes: [u8]) -> bool needs { sanguine.assay.Assay } {
+    (try Signature.from_bytes<P>(bytes)) is .Ok(sig) && Signature.as_bytes(sig) == bytes && Signature.to_bytes(sig) == bytes.to_vec()
+}
+
+fn check_lengths<P: sanguine.pulse.Encoding + VerifyProfile>(min: u64, max: u64) needs { std.test.Asserts, sanguine.assay.Assay } {
+    let bytes = std.rand.stream_bytes(2, max + 1)
+    assert refuses<P>(bytes[0..min - 1], min, max)
+    assert refuses<P>(bytes, min, max)
+    assert keeps<P>(bytes[0..min])
+    assert keeps<P>(bytes[0..max])
+}
+
+test "dispatch.signature_lengths: a signature outside the lengths of the table is refused for each of the 16 profiles" {
+    provide { sanguine.assay.Assay.Audit } {
+        check_lengths<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(2420, 2420)
+        check_lengths<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(3309, 3309)
+        check_lengths<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(4627, 4627)
+        check_lengths<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S>>(7856, 7856)
+        check_lengths<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeS>>(7856, 7856)
+        check_lengths<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F>>(17088, 17088)
+        check_lengths<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF>>(17088, 17088)
+        check_lengths<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S>>(16224, 16224)
+        check_lengths<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeS>>(16224, 16224)
+        check_lengths<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F>>(35664, 35664)
+        check_lengths<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF>>(35664, 35664)
+        check_lengths<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S>>(29792, 29792)
+        check_lengths<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeS>>(29792, 29792)
+        check_lengths<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F>>(49856, 49856)
+        check_lengths<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF>>(49856, 49856)
+        check_lengths<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>>(548, 5777)
+        assert sanguine.assay.Assay.AuditControl.count() == 32
+    }
+}
+
+fn uses_mldsa<P: SigProfile + VerifyProfile>(want: sanguine.mldsa.Params) -> bool {
+    SigProfile.sig<P>() is .MlDsa { params: a } && a == want && VerifyProfile.verifier<P>() is .MlDsa { params: b } && b == want
+}
+
+fn uses_slhdsa<P: SigProfile + VerifyProfile>(want: sanguine.slhdsa.Params) -> bool {
+    SigProfile.sig<P>() is .SlhDsa { params: a } && a == want && VerifyProfile.verifier<P>() is .SlhDsa { params: b } && b == want
+}
+
+test "dispatch.engines: each profile signs and verifies with its own parameter record" {
+    assert uses_mldsa<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(sanguine.mldsa.ml_dsa_44())
+    assert uses_mldsa<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(sanguine.mldsa.ml_dsa_65())
+    assert uses_mldsa<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(sanguine.mldsa.ml_dsa_87())
+    assert uses_slhdsa<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S>>(sanguine.slhdsa.slh_dsa_sha2_128s())
+    assert uses_slhdsa<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeS>>(sanguine.slhdsa.slh_dsa_shake_128s())
+    assert uses_slhdsa<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F>>(sanguine.slhdsa.slh_dsa_sha2_128f())
+    assert uses_slhdsa<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF>>(sanguine.slhdsa.slh_dsa_shake_128f())
+    assert uses_slhdsa<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S>>(sanguine.slhdsa.slh_dsa_sha2_192s())
+    assert uses_slhdsa<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeS>>(sanguine.slhdsa.slh_dsa_shake_192s())
+    assert uses_slhdsa<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F>>(sanguine.slhdsa.slh_dsa_sha2_192f())
+    assert uses_slhdsa<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF>>(sanguine.slhdsa.slh_dsa_shake_192f())
+    assert uses_slhdsa<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S>>(sanguine.slhdsa.slh_dsa_sha2_256s())
+    assert uses_slhdsa<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeS>>(sanguine.slhdsa.slh_dsa_shake_256s())
+    assert uses_slhdsa<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F>>(sanguine.slhdsa.slh_dsa_sha2_256f())
+    assert uses_slhdsa<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF>>(sanguine.slhdsa.slh_dsa_shake_256f())
+    assert VerifyProfile.verifier<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>>() is .Shrincs { params } && sanguine.shrincs.signature_len(params, 0) == .Some(4615)
+    assert sanguine.shrincs.signature_len(VeinProfile.vein<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>>(), 255) == .Some(5777)
+}

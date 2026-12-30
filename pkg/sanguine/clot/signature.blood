@@ -1,0 +1,29 @@
+namespace sanguine.clot
+
+/// A signature of profile `P`, in the encoding of its standard.
+pub struct Signature<P> { priv bytes: Vec<u8> }
+
+/// Checks the length alone. `verify` decides everything else.
+pub fn Signature.from_bytes<P: sanguine.pulse.Encoding + VerifyProfile>(bytes: [u8]) -> Signature<P>
+    needs { sanguine.assay.Assay } fails { sanguine.assay.Rejected } {
+    let s = sanguine.pulse.Encoding.sizes<P>()
+    if bytes.len() < s.signature_min || bytes.len() > s.signature_max {
+        fail sanguine.assay.Assay.reject(.SignatureLength { got: bytes.len(), min: s.signature_min, max: s.signature_max })
+    }
+    Signature { bytes: bytes.to_vec() }
+}
+
+pub fn Signature.to_bytes<P>(sig: Signature<P>) -> Vec<u8> { sig.bytes.clone() }
+
+pub fn Signature.as_bytes<P>(sig: Signature<P>) -> [u8] from { sig } { sig.bytes.view_of() }
+
+/// Why a SHRINCS signature took the stateless path. The first three are answers of `VeinState`. `OutOfRange` is a
+/// counter that no leaf has.
+@derive(Copy, Eq, Show)
+pub enum FallbackReason { Missing, Uncertain, Exhausted, OutOfRange }
+
+/// The path of a SHRINCS signature, with the counter that it used up.
+@derive(Copy, Eq, Show)
+pub enum Path { Stateful { counter: u64 }, Stateless { reason: FallbackReason } }
+
+pub struct Sealed<P> { pub signature: Signature<P>, pub path: Path }

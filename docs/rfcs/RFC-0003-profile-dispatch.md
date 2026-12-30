@@ -557,7 +557,8 @@ Considered because it removes one branch per call. Rejected: function values wit
 The accepted form of a stand-in body is `assert false` and nothing else. Blood 0.0.27 compiles it for
 every result type, typed and linear values included, and it stops with `assertion_failed` in debug
 and release builds. `transfuse` and `absorb` have this body themselves until their engine is merged,
-because their real bodies arrive with it. The 18 `Scheme` instances call one private stand-in per
+because their real bodies arrive with it; so has each arm in `seal`, `seal_deterministic` and
+`verify`. The 18 `Scheme` instances call one private stand-in per
 family, with the parameter record of the profile. While a stand-in exists, `blood lint` advises that
 its `needs` and `fails` rows are unused; the advice ends with the stand-in.
 
