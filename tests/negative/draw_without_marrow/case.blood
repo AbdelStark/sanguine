@@ -1,0 +1,7 @@
+// expect: service_wiring
+namespace neg.draw_without_marrow
+
+// A function that draws names the service in its signature.
+fn seed(mut out: [u8]) fails { sanguine.marrow.Error } { sanguine.marrow.Marrow.draw(.MlKemD, mut out)? }
+
+pub fn main() {}
