@@ -1,0 +1,19 @@
+namespace sanguine.ntt
+
+// root^(the low `bits` bits of i in reverse order) mod q.
+fn root_power(root: u64, i: u64, bits: u64, q: u64) -> u64 {
+    let exponent = 0u64
+    for b in 0u64..bits { exponent = exponent * 2 + (i >> b) % 2 }
+    let result = 1u64
+    for _ in 0..exponent { result = result * root % q }
+    result
+}
+
+test "ntt.zeta_tables: every entry is recomputed from the root of unity" {
+    for i in 0u64..128 { assert ZETAS_3329[i].to_u64() == root_power(17, i, 7, 3329) }
+    for i in 0u64..256 { assert ZETAS_8380417[i].to_u64() == root_power(1753, i, 8, 8380417) }
+    // Entries 1 to 8 as RFC-0015 lists them.
+    let first = [1729u64, 2580, 3289, 2642, 630, 1897, 848, 1062]
+    let second = [4808194u64, 3765607, 3761513, 5178923, 5496691, 5234739, 5178987, 7778734]
+    for i in 0..8 { assert ZETAS_3329[i + 1].to_u64() == first[i] && ZETAS_8380417[i + 1].to_u64() == second[i] }
+}
