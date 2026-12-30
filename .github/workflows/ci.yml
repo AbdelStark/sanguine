@@ -148,6 +148,54 @@ jobs:
             sed 's/^/- /' negative.log
           } >> "$GITHUB_STEP_SUMMARY"
 
+  # Official vectors on the library (RFC-0017). The scheme directories join with their mappings.
+  kat:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: ./.github/actions/setup-blood
+      - name: Script tests
+        run: node --test tools/vectors.test.mjs
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: vectors/cache
+          key: vectors-${{ hashFiles('vectors/acvp.lock.json') }}
+      - name: Fetch and verify the vectors
+        run: |
+          if [ "$PLAN" = nightly ]; then subset=full; else subset=pr; fi
+          echo "SUBSET=$subset" >> "$GITHUB_ENV"
+          tools/vectors fetch --subset "$subset"
+          tools/vectors verify --subset "$subset"
+      - run: blood --frozen build sanguine.assay.harness.main -o sanguine-harness
+      - name: Known answers
+        # Every directory runs, so that one failure does not hide another.
+        run: |
+          mkdir reports
+          status=0
+          for set in SHA2-256-1.0 SHA2-512-1.0 SHA3-256-2.0 SHA3-512-2.0 SHAKE-128-1.0 SHAKE-256-1.0 HMAC-SHA2-256-1.0 HMAC-SHA2-512-1.0; do
+            ./sanguine-harness kat "vectors/cache/$set" --subset "$SUBSET" --report "reports/$set.json" 2>&1 | tee -a kat.log || status=1
+          done
+          exit $status
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: kat-reports
+          path: reports
+          if-no-files-found: ignore
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### kat"
+            if [ -f kat.log ]; then sed 's/^sanguine-harness: /- /' kat.log; else echo "- not run"; fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
   # Not a required check. The `wasm` job replaces it in M2.
   wasm-spike:
     runs-on: ubuntu-24.04
