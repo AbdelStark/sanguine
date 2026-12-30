@@ -15,7 +15,7 @@ fn verify_true(_r: Record) -> Result<Found, BadRecord> { .Ok(Found.Members([("va
 
 fn refuse_empty(r: Record) -> Result<Found, BadRecord> { if r.input[0].1 == Field.Bytes([]) { .Err(BadRecord { message: "f has no byte" }) } else { copy_f(r) } }
 
-fn forward_bound() -> Vec<Binding> { [Binding { point: "ntt.3329.forward", run: copy_f }] }
+fn forward_bound() -> Vec<Binding> { [Binding { point: "ntt.3329.forward", run: .Record(copy_f) }] }
 
 fn replay(line: str, bound: Vec<Binding>, constants: Vec<(str, u64)>) -> (bool, std.json.Value) needs { std.sys.Fs, std.sys.Stdio } fails { CannotRun, std.json.Bad } {
     let .Check(a) = parse("check $line".split(" "))? else { fail CannotRun { message: "not a check command" } }
@@ -107,7 +107,7 @@ test "harness.check.malformed: a damaged file ends the run with the file and the
         assert stopped("t", forward_bound()) == "t:1: no record"
         // TP-2: the adapter refuses the second record of a case.
         std.sys.write_text("t", two(good, forward(0, "", "", "")))?
-        assert stopped("t", [Binding { point: "ntt.3329.forward", run: refuse_empty }]) == "t:2: f has no byte"
+        assert stopped("t", [Binding { point: "ntt.3329.forward", run: .Record(refuse_empty) }]) == "t:2: f has no byte"
         assert stopped("t --case 2", forward_bound()) == "no record is selected"
         assert stopped("t --point ntt", forward_bound()).contains("--point ntt")
         std.sys.Stdio.Capture.feed_text("\n")
@@ -193,7 +193,7 @@ test "harness.check.outcomes: another result class, a missing and an extra membe
             std.sys.write_text(file, "$head$rest\n")?
         }
         for (file, answers, want) in [("yes", true, ""), ("no", false, ""), ("yes", false, "outcome - false"), ("no", true, "outcome - completed"), ("length", false, "outcome - false"), ("two", true, "value valid -")] {
-            let (passed, r) = replay("$file --case 0", [Binding { point: "slh.verify", run: if answers { verify_true } else { verify_false } }], [])?
+            let (passed, r) = replay("$file --case 0", [Binding { point: "slh.verify", run: if answers { Adapter.Record(verify_true) } else { .Record(verify_false) } }], [])?
             assert passed == (want == "")
             if want != "" {
                 let entry = items_of(r, "mismatches")?[0]
@@ -211,9 +211,9 @@ fn extra_member(r: Record) -> Result<Found, BadRecord> { .Ok(Found.Members([("f_
 test "harness.check.member_set: the members of the two sides must be the same" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         std.sys.write_text("t", forward(0, "01", "01", ""))?
-        let (_, missing) = replay("t --case 0", [Binding { point: "ntt.3329.forward", run: no_members }], [])?
+        let (_, missing) = replay("t --case 0", [Binding { point: "ntt.3329.forward", run: .Record(no_members) }], [])?
         assert shown(missing, "mismatches")?.contains(r#""kind":"bytes","member":"f_hat","expected_len":1,"reproduce""#)
-        let (_, extra) = replay("t --case 0", [Binding { point: "ntt.3329.forward", run: extra_member }], [])?
+        let (_, extra) = replay("t --case 0", [Binding { point: "ntt.3329.forward", run: .Record(extra_member) }], [])?
         assert shown(extra, "mismatches")?.contains(r#""kind":"bytes","member":"g","actual_len":2,"reproduce""#)
     }
 }

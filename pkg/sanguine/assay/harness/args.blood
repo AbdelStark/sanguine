@@ -19,6 +19,8 @@ pub struct Check {
     inputs: Vec<str>
     nightly: bool
     coverage_all: bool
+    // Signer scripts drive the state layer alone.
+    layer: bool
     point: Option<str>
     case: Option<u64>
     report: Option<str>
@@ -56,12 +58,13 @@ pub fn parse(args: Vec<str>) -> Command fails { CannotRun } {
             })
         }
         "check" => {
-            let a = scan(rest, ["--tier", "--coverage", "--point", "--case", "--report"])?
+            let a = scan(rest, ["--tier", "--coverage", "--signer", "--point", "--case", "--report"])?
             if a.operands.is_empty() { fail CannotRun { message: "check: no input" } }
             Command.Check(Check {
                 inputs: a.operands.clone()
                 nightly: a.second_of("--tier", "pr", "nightly")?
                 coverage_all: a.second_of("--coverage", "suite", "all")?
+                layer: a.second_of("--signer", "seal", "layer")?
                 point: a.value("--point")
                 case: a.number("--case")?
                 report: a.value("--report")

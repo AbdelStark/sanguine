@@ -423,7 +423,7 @@ and ends with the case. There are two replay modes:
 | Mode | `enroll` | `request` | Compared | Needs |
 |---|---|---|---|---|
 | `seal` (default) | As in the table above | `clot.seal_vein` | `enrollment`; `Sealed.path` against `path`, `counter` and `reason`; `moved`; `peek`. Every signature is verified with `clot.verify`. Over the script no stateful `(key, counter)` pair may repeat | The SHRINCS engine (M5) |
-| `layer` (`--signer layer`) | `VeinState.enroll(key_id, capacity)`, where `key_id` is `key` as 16 bytes big-endian; no key pair | `VeinState.reserve(key_id)` | `enrollment`, `reservation`, `counter`, `moved`, `peek` | The state layer only (M3) |
+| `layer` (`--signer layer`) | `VeinState.enroll(key_id, capacity)`, where `key_id` is `key` as 16 bytes big-endian; no key pair | `VeinState.reserve(key_id)` | `enrollment`, `reservation`, `counter`, `moved`, `peek`. A `reserved` answer that repeats a `(key, counter)` pair of the script is a mismatch of kind `outcome` with the outcome `repeated_counter`, whatever the record expects | The state layer only (M3) |
 
 Before M5 mode `seal` has no binding. A run without `--signer layer` then reports
 `shrincs.signer.step` as `unbound` under rule CK-2 and exits 1; it does not fall back to mode
@@ -507,10 +507,11 @@ A mismatch entry has `file`, `line`, `suite`, `case`, `seed` (when known), `poin
 members), `offset` (first differing byte), `expected_len`, `actual_len`, `component` and `reproduce`.
 Members that do not apply are omitted. A record gives at most one entry, for its first differing
 member in catalogue order. `kind` is `bytes` (a byte member differs), `value` (an integer or token member
-differs), `outcome` (a different result class: a rejection, `false`, a fault or a signing path
-other than the expected one) or `unbound`. `reproduce` is a command line: for a
+differs), `outcome` (a different result class: a rejection, `false`, a fault, a repeated counter or
+a signing path other than the expected one) or `unbound`. `reproduce` is a command line: for a
 generated case, `sanguine-spec gen --suite S --seed SEED --count CASE+1 | sanguine-harness check - --case CASE`;
-for a golden record, `sanguine-harness check FILE --case CASE --point ID`. The report never
+for a golden record, `sanguine-harness check FILE --case CASE --point ID`. Both end with
+`--signer layer` for a signer script that was replayed in that mode. The report never
 contains input or output bytes (OB-1).
 
 `component` names the signature field that contains `offset`, computed from the parameter record:
