@@ -1,0 +1,58 @@
+namespace sanguine.slhdsa.derand
+
+// What one public call computes beside its outputs, and the only memory that it allocates (SLH-7). FIPS 205 section 3.1
+// lets none of it survive, so the whole record is wiped, with its public parts. It is linear: the compiler refuses a path
+// that does not end in `destroy` (SLH-10).
+priv linear struct Workspace {
+    seeded: Seeded
+    // The nodes of a tree that wait for their right neighbour. The highest tree has 16 levels.
+    stack: Vec<u8>
+    // One value for each WOTS+ chain, and one root for each FORS tree.
+    chains: Vec<u8>
+    roots: Vec<u8>
+    // Two children, the current node, and the value that the next layer signs.
+    pair: Vec<u8>
+    node: Vec<u8>
+    msg: Vec<u8>
+    digest: Vec<u8>
+    // `R || PK.seed`, then the inner digest of `H_msg`.
+    mgf_seed: Vec<u8>
+    digits: Vec<u32>
+}
+
+priv fn new_workspace(params: sanguine.slhdsa.Params, pk_seed: [u8]) -> Workspace requires pk_seed.len() == params.n {
+    let (n, len) = (params.n, sanguine.slhdsa.Params.len(params))
+    Workspace {
+        seeded: seeded(pk_seed)
+        stack: Vec.filled<u8>(17 * n, 0u8)
+        chains: Vec.filled<u8>(len * n, 0u8)
+        roots: Vec.filled<u8>(params.k * n, 0u8)
+        pair: Vec.filled<u8>(2 * n, 0u8)
+        node: Vec.filled<u8>(n, 0u8)
+        msg: Vec.filled<u8>(n, 0u8)
+        digest: Vec.filled<u8>(params.m, 0u8)
+        mgf_seed: Vec.filled<u8>(2 * n + 64, 0u8)
+        digits: Vec.filled<u32>(if len > params.k { len } else { params.k }, 0u32)
+    }
+}
+
+// Apart from `destroy`, so that a test can read the cells after the wipe.
+priv fn wipe(mut w: Workspace) {
+    sanguine.dialysis.scrub_bytes(mut w.seeded.pk_seed)
+    sanguine.hash.Sha256.wipe(mut w.seeded.sha256)
+    sanguine.hash.Sha512.wipe(mut w.seeded.sha512)
+    sanguine.dialysis.scrub_bytes(mut w.stack)
+    sanguine.dialysis.scrub_bytes(mut w.chains)
+    sanguine.dialysis.scrub_bytes(mut w.roots)
+    sanguine.dialysis.scrub_bytes(mut w.pair)
+    sanguine.dialysis.scrub_bytes(mut w.node)
+    sanguine.dialysis.scrub_bytes(mut w.msg)
+    sanguine.dialysis.scrub_bytes(mut w.digest)
+    sanguine.dialysis.scrub_bytes(mut w.mgf_seed)
+    sanguine.dialysis.scrub_u32(mut w.digits)
+}
+
+priv fn destroy(move w: Workspace) {
+    wipe(mut w)
+    let Workspace { .. } = move w
+}
