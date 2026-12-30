@@ -244,12 +244,19 @@ jobs:
             if [ -f diff-report.json ]; then jq -r '.seeds[] | "- seed of \(.suite): `\(.seed)`"' diff-report.json; fi
           } >> "$GITHUB_STEP_SUMMARY"
 
-  # Not a required check. The `wasm` job replaces it in M2.
-  wasm-spike:
+  # The Wasm module: build, surface, and the vectors and traces of the native jobs (RFC-0018). Later jobs take the
+  # module from here, so one digest names it everywhere.
+  wasm:
+    needs: lean
+    # A skipped job would count as a passed check. Without traces this job fails.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
       BLOOD_WASM_LD: wasm-ld-18
+    outputs:
+      clang: ${{ steps.tools.outputs.clang }}
+      wasm_ld: ${{ steps.tools.outputs.wasm_ld }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -257,29 +264,87 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-      - uses: ./.github/actions/setup-blood
       - name: Tool versions
+        id: tools
         run: |
-          "$BLOOD_CC" --version
-          "$BLOOD_WASM_LD" --version
+          for tool in "$BLOOD_CC" "$BLOOD_WASM_LD"; do
+            command -v "$tool" || { echo "$tool is not installed" >&2; exit 2; }
+          done
+          clang=$("$BLOOD_CC" --version | head -n 1)
+          wasm_ld=$("$BLOOD_WASM_LD" --version | head -n 1)
+          node --version
+          printf 'clang=%s\nwasm_ld=%s\n' "$clang" "$wasm_ld" | tee -a "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/setup-blood
       - run: blood --frozen build sanguine.wasm --target wasm32-unknown-unknown --emit cdylib --release --wasm-stack-size 1048576 -o sanguine.wasm
-      - run: node tools/wasm-host/surface.mjs sanguine.wasm | tee surface.log
+      - name: Surface
+        run: node tools/wasm-host/surface.mjs sanguine.wasm
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: vectors/cache
           key: vectors-${{ hashFiles('vectors/acvp.lock.json') }}
       - name: Fetch and verify the vectors
         run: |
-          tools/vectors fetch
-          tools/vectors verify
-      - run: node --test 'tools/wasm-host/*.test.mjs'
+          if [ "$PLAN" = nightly ]; then subset=full; tier=nightly; else subset=pr; tier=pr; fi
+          printf 'SUBSET=%s\nTIER=%s\n' "$subset" "$tier" >> "$GITHUB_ENV"
+          tools/vectors fetch --subset "$subset"
+          tools/vectors verify --subset "$subset"
+      - name: Host tests
+        run: node --test 'tools/wasm-host/*.test.mjs'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: traces
+          path: traces
+      - name: Known answers
+        # The module has no export for HMAC. Every directory runs, so that one failure does not hide another.
+        run: |
+          mkdir reports
+          status=0
+          for set in SHA2-256-1.0 SHA2-512-1.0 SHA3-256-2.0 SHA3-512-2.0 SHAKE-128-1.0 SHAKE-256-1.0; do
+            node tools/wasm-host/kat.mjs "vectors/cache/$set" --module sanguine.wasm --subset "$SUBSET" --report "reports/$set.json" 2>&1 | tee -a parity.log || status=1
+          done
+          exit $status
+      - name: Replay
+        # The counts of the report are compared with a count of the records that does not use the program.
+        run: |
+          inputs=(vectors/golden/hash.ndjson vectors/golden/ntt.ndjson traces/hash.*.ndjson traces/ntt.*.ndjson)
+          node tools/wasm-host/check.mjs sanguine.wasm "${inputs[@]}" --tier "$TIER" --coverage suite --report reports/diff-report.json 2>&1 | tee -a parity.log
+          jq -r '.points[] | select(.records > 0) | "\(.point) \(.records)"' reports/diff-report.json | sort | tee counts
+          jq -r .point "${inputs[@]}" | sort | uniq -c | awk '{ print $2, $1 }' | diff - counts
+      - name: Build record
+        run: |
+          jq -n --arg commit "$(git rev-parse HEAD)" --arg sha "$(sha256sum sanguine.wasm | cut -d ' ' -f 1)" \
+            --argjson bytes "$(stat -c %s sanguine.wasm)" \
+            --argjson abi "$(node -p 'require("./tools/wasm-host/sanguine.mjs").ABI_VERSION')" \
+            --arg blood "$(blood --version | cut -d ' ' -f 2)" --arg lean "$(sed 's/.*://' spec/lean-toolchain)" \
+            '{commit: $commit, wasm_sha256: $sha, wasm_bytes: $bytes, abi_version: $abi, blood: $blood, lean: $lean}' | tee build.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sanguine.wasm
+          path: sanguine.wasm
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build.json
+          path: build.json
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: wasm-reports
+          path: reports
+          if-no-files-found: ignore
       - name: Summary
         if: always()
         run: |
           {
-            echo "### wasm-spike"
-            sed 's/^/- /' surface.log
-          } >> "$GITHUB_STEP_SUMMARY"
+            echo "### wasm"
+            if [ -f sanguine.wasm ]; then
+              echo "- size: $(stat -c %s sanguine.wasm) bytes, $(gzip -9 -c sanguine.wasm | wc -c) bytes with gzip"
+              echo "- SHA-256: \`$(sha256sum sanguine.wasm | cut -d ' ' -f 1)\`"
+            fi
+            if [ -f parity.log ]; then sed 's/^/- /' parity.log; else echo "- parity: not run"; fi
+            echo "- result: ${{ job.status }}"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
   # The interim site (RFC-0020). Not a required check.
   site:
