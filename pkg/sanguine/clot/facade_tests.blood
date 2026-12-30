@@ -2,7 +2,7 @@ namespace sanguine.clot
 
 // The whole path of a scheme through the facade. `seeds` are the draws of key generation with the bytes that
 // `typed_keys` uses, and `rnd` is the draw of `seal`. Each output is compared with the engine called directly.
-fn check_facade<P: sanguine.pulse.Encoding + sanguine.pulse.Scheme + SigProfile + VerifyProfile>(seeds: [(sanguine.marrow.Purpose, Vec<u8>)], purpose: sanguine.marrow.Purpose)
+fn check_facade<P: sanguine.pulse.Encoding + sanguine.pulse.Scheme + SigProfile + VerifyProfile>(seeds: [(sanguine.marrow.Purpose, Vec<u8>)], purpose: sanguine.marrow.Purpose, contexts: [Vec<u8>])
     needs { std.test.Asserts, sanguine.assay.Assay } fails { sanguine.assay.Rejected, sanguine.marrow.Error, sanguine.Fault } {
     let s = sanguine.pulse.Encoding.sizes<P>()
     let (want_sk, want_pk) = typed_keys<P>()?
@@ -20,7 +20,7 @@ fn check_facade<P: sanguine.pulse.Encoding + sanguine.pulse.Scheme + SigProfile 
     let message = std.rand.stream_bytes(30, 50)
     let len = if purpose == .MlDsaRnd { 32 } else { s.seed / 3 }
     let (a, b) = (std.rand.stream_bytes(31, len), std.rand.stream_bytes(32, len))
-    for ctx_bytes in [Vec.filled<u8>(0, 0u8), std.rand.stream_bytes(33, 255)] {
+    for ctx_bytes in contexts {
         provide { sanguine.marrow.Marrow.KatReplay } {
             for (what, bytes) in seeds { sanguine.marrow.Marrow.ReplayControl.feed(what, bytes) }
             let (made_sk, made_pk) = sanguine.marrow.keygen<P>()?
@@ -61,10 +61,11 @@ fn check_facade<P: sanguine.pulse.Encoding + sanguine.pulse.Scheme + SigProfile 
 
 test "mldsa.modes: the facade makes the draws of its rows and gives the bytes of the engine for the three profiles" {
     let seeds = [(sanguine.marrow.Purpose.MlDsaXi, std.rand.stream_bytes(21, 32))]
+    let contexts = [Vec.filled<u8>(0, 0u8), std.rand.stream_bytes(33, 255)]
     provide { sanguine.assay.Assay.Audit } {
-        check_facade<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(seeds, .MlDsaRnd)?
-        check_facade<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(seeds, .MlDsaRnd)?
-        check_facade<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(seeds, .MlDsaRnd)?
+        check_facade<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(seeds, .MlDsaRnd, contexts)?
+        check_facade<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(seeds, .MlDsaRnd, contexts)?
+        check_facade<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(seeds, .MlDsaRnd, contexts)?
     }
 }
 
@@ -76,4 +77,92 @@ test "mldsa.sizes: the three profiles have the sizes of the parameter table" {
     assert signature_sizes_are<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(1312, 2560, 2420, 32)
     assert signature_sizes_are<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(1952, 4032, 3309, 32)
     assert signature_sizes_are<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(2592, 4896, 4627, 32)
+}
+
+fn check_slhdsa<P: sanguine.pulse.Encoding + sanguine.pulse.Scheme + SigProfile + VerifyProfile>(n: u64) needs { std.test.Asserts } fails { sanguine.assay.Rejected, sanguine.marrow.Error, sanguine.Fault } {
+    let seeds = [(sanguine.marrow.Purpose.SlhSkSeed, std.rand.stream_bytes(21, n)), (sanguine.marrow.Purpose.SlhSkPrf, std.rand.stream_bytes(26, n)), (sanguine.marrow.Purpose.SlhPkSeed, std.rand.stream_bytes(27, n))]
+    provide { sanguine.assay.Assay.Audit } { check_facade<P>(seeds, .SlhAddRnd, [std.rand.stream_bytes(34, 3)])? }
+}
+
+@timeout(ms: 180000)
+test "slhdsa.facade.sha2-128f: the facade makes the draws of its rows and gives the bytes of the engine" { check_slhdsa<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F>>(16)? }
+
+@timeout(ms: 180000)
+test "slhdsa.facade.shake-128f: the facade makes the draws of its rows and gives the bytes of the engine" { check_slhdsa<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF>>(16)? }
+
+@timeout(ms: 180000)
+test "slhdsa.facade.sha2-192f: the facade makes the draws of its rows and gives the bytes of the engine" { check_slhdsa<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F>>(24)? }
+
+@timeout(ms: 180000)
+test "slhdsa.facade.shake-192f: the facade makes the draws of its rows and gives the bytes of the engine" { check_slhdsa<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF>>(24)? }
+
+@tag("slow")
+@timeout(ms: 600000)
+test "slhdsa.facade.shake-256f: the facade makes the draws of its rows and gives the bytes of the engine" { check_slhdsa<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF>>(32)? }
+
+// `PK.seed` as fresh randomness is the deterministic variant. Other bytes change the randomiser, which comes first.
+fn check_modes<P: sanguine.pulse.Encoding + SigProfile + VerifyProfile>() needs { std.test.Asserts } fails { sanguine.assay.Rejected, sanguine.marrow.Error, sanguine.Fault } {
+    provide { sanguine.assay.Assay.Audit, sanguine.marrow.Marrow.KatReplay } {
+        let (sk, vk) = typed_keys<P>()?
+        defer { sanguine.pulse.SecretKey.retire(move sk) }
+        let message = std.rand.stream_bytes(35, 40)
+        let fixed = seal_deterministic(sk, message, Context.empty())?
+        assert sanguine.marrow.Marrow.ReplayControl.log().is_empty()
+        sanguine.marrow.Marrow.ReplayControl.feed(.SlhAddRnd, sanguine.pulse.PublicKey.as_bytes(vk)[..16])
+        sanguine.marrow.Marrow.ReplayControl.feed(.SlhAddRnd, std.rand.stream_bytes(36, 16))
+        let (same, other) = (seal(sk, message, Context.empty())?, seal(sk, message, Context.empty())?)
+        assert same.bytes == fixed.bytes && other.bytes[..16] != fixed.bytes[..16]
+        assert verify(vk, message, Context.empty(), same) && verify(vk, message, Context.empty(), other)
+    }
+}
+
+@timeout(ms: 180000)
+test "slhdsa.modes: the public seed as randomness gives the deterministic signature" {
+    check_modes<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F>>()?
+    check_modes<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF>>()?
+}
+
+fn derives<P: sanguine.pulse.Encoding + sanguine.pulse.Scheme + SigProfile>(params: sanguine.slhdsa.Params) -> bool fails { sanguine.Fault } {
+    let (s, n) = (sanguine.pulse.Encoding.sizes<P>(), sanguine.slhdsa.Params.n(params))
+    let (seed, sk, pk, want_sk, want_pk) = (std.rand.stream_bytes(37, 3 * n), Vec.filled<u8>(4 * n, 0u8), Vec.filled<u8>(2 * n, 0u8), Vec.filled<u8>(4 * n, 0u8), Vec.filled<u8>(2 * n, 0u8))
+    sanguine.pulse.Scheme.derive<P>(seed, mut sk, mut pk)?
+    sanguine.slhdsa.derand.keygen(params, seed[..n].to_vec(), seed[n..2 * n].to_vec(), seed[2 * n..].to_vec(), mut want_sk, mut want_pk)
+    s.seed == 3 * n && sk == want_sk && pk == want_pk
+}
+
+// A record of the other size class keeps every length and changes every key.
+@timeout(ms: 180000)
+test "slhdsa.derive.fast: each `f` profile derives its keys with its own record" {
+    assert derives<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F>>(sanguine.slhdsa.slh_dsa_sha2_128f())?
+    assert derives<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF>>(sanguine.slhdsa.slh_dsa_shake_128f())?
+    assert derives<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F>>(sanguine.slhdsa.slh_dsa_sha2_192f())?
+    assert derives<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF>>(sanguine.slhdsa.slh_dsa_shake_192f())?
+    assert derives<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F>>(sanguine.slhdsa.slh_dsa_sha2_256f())?
+    assert derives<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF>>(sanguine.slhdsa.slh_dsa_shake_256f())?
+}
+
+@tag("slow")
+@timeout(ms: 900000)
+test "slhdsa.derive.small: each `s` profile derives its keys with its own record" {
+    assert derives<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S>>(sanguine.slhdsa.slh_dsa_sha2_128s())?
+    assert derives<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeS>>(sanguine.slhdsa.slh_dsa_shake_128s())?
+    assert derives<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S>>(sanguine.slhdsa.slh_dsa_sha2_192s())?
+    assert derives<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeS>>(sanguine.slhdsa.slh_dsa_shake_192s())?
+    assert derives<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S>>(sanguine.slhdsa.slh_dsa_sha2_256s())?
+    assert derives<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeS>>(sanguine.slhdsa.slh_dsa_shake_256s())?
+}
+
+test "slhdsa.sizes: the twelve profiles have the sizes of the parameter table" {
+    assert signature_sizes_are<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S>>(32, 64, 7856, 48)
+    assert signature_sizes_are<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeS>>(32, 64, 7856, 48)
+    assert signature_sizes_are<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F>>(32, 64, 17088, 48)
+    assert signature_sizes_are<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF>>(32, 64, 17088, 48)
+    assert signature_sizes_are<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S>>(48, 96, 16224, 72)
+    assert signature_sizes_are<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeS>>(48, 96, 16224, 72)
+    assert signature_sizes_are<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F>>(48, 96, 35664, 72)
+    assert signature_sizes_are<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF>>(48, 96, 35664, 72)
+    assert signature_sizes_are<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S>>(64, 128, 29792, 96)
+    assert signature_sizes_are<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeS>>(64, 128, 29792, 96)
+    assert signature_sizes_are<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F>>(64, 128, 49856, 96)
+    assert signature_sizes_are<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF>>(64, 128, 49856, 96)
 }

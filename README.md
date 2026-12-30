@@ -82,7 +82,7 @@ std.sys.Stdio.write_out("${std.enc.hex_str(digest)}\n")?
 
 ## Status
 
-ML-KEM and ML-DSA work in Blood. All 240 official NIST cases of ML-KEM pass, and so do the 345 cases of ML-DSA that 0.1 covers. The other 270 cases of ML-DSA need the pre-hash mode or an external `mu`, and are left out. **SLH-DSA and SHRINCS do not work through the public functions yet.**
+ML-KEM and ML-DSA work in Blood. All 240 official NIST cases of ML-KEM pass, and so do the 345 cases of ML-DSA that 0.1 covers. The other 270 cases of ML-DSA need the pre-hash mode or an external `mu`, and are left out. SLH-DSA works in Blood too, but the checks do not run its official cases yet. **SHRINCS does not work in Blood yet.**
 
 | Part | Lean model | Blood |
 |---|---|---|
@@ -91,7 +91,7 @@ ML-KEM and ML-DSA work in Blood. All 240 official NIST cases of ML-KEM pass, and
 | Linear secrets and wiping | | Yes |
 | ML-KEM-512, -768, -1024 (FIPS 203) | Yes | Yes |
 | ML-DSA-44, -65, -87 (FIPS 204) | Yes | Yes |
-| SLH-DSA, 12 parameter sets (FIPS 205) | Not yet | Not yet |
+| SLH-DSA, 12 parameter sets (FIPS 205) | Not yet | Yes |
 | SHRINCS (draft BIP-363, version 0.2.0) | Signer state | Not yet |
 
 There are no benchmarks and no audit. The [issues](https://github.com/AbdelStark/sanguine/issues) and the [implementation tracker](docs/roadmap/IMPLEMENTATION.md) show what comes next.
