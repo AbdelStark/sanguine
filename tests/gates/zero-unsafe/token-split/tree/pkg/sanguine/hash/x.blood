@@ -1,0 +1,4 @@
+namespace sanguine.hash
+
+extern // a comment
+service Clib { fn getpid() -> i32 = "getpid" }

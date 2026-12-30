@@ -1,0 +1,2 @@
+1
+pkg/sanguine/wasm/package.blood:6: zero-unsafe: ZU-2 symbol sg_host_entropy has no @export or extern service binding

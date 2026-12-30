@@ -6,7 +6,8 @@
 //   tree/    passed as --root
 //   args     optional: further arguments, one per line; {case} stands for the fixture directory
 //   env      optional: NAME=value per line, with the same placeholder
-// Every gate is also run on a missing root, which must exit 2 (gate.exit_codes).
+// Every gate is also run on a missing root, and one that accepts --map on a map that is not JSON.
+// Both must exit 2 (gate.exit_codes).
 // Exit: 0 all as expected, 1 a difference, 2 could not run.
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
@@ -49,6 +50,7 @@ for (const gate of asked.length ? asked : all.filter((g) => g !== "axioms")) {
     failed++;
   }
   check(gate, "missing root", ["--root", join(here, gate, "no-such-directory")], {}, 2);
+  if (readFileSync(join(gates, gate), "utf8").includes('"--map"')) check(gate, "map is not JSON", ["--map", join(here, "run")], {}, 2);
   for (const name of cases) {
     const dir = join(here, gate, name);
     const fill = (s) => s.replaceAll("{case}", dir);

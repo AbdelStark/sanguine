@@ -1,0 +1,2 @@
+1
+pkg/sanguine/assay/harness/package.blood:4: zero-unsafe: ZU-5 caps is [.Env .Fs .Net .Stdio], the table has [.Env .Fs .Stdio]

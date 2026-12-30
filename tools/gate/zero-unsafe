@@ -1,0 +1,132 @@
+#!/usr/bin/env node
+// Checks that no package holds unsafe code, foreign bindings or undeclared capabilities (ZU-1 to ZU-7 of RFC-0002).
+// Usage: zero-unsafe [--root DIR]    Exit: 0 passed, 1 violation, 2 could not run.
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+
+class CannotRun extends Error {}
+const here = dirname(process.argv[1]);
+const LIBRARY = "pkg/sanguine/package.blood";
+const WASM = "pkg/sanguine/wasm/";
+let violations = 0;
+
+function fail(path, line, message) {
+  console.error(`${path}:${line}: zero-unsafe: ${message}`);
+  violations++;
+}
+
+// The compiler accepts white space and comments between the parts of a token, so the scan does too.
+const GAP = String.raw`(?:\s|//[^\n]*)`;
+const token = (name, ...parts) => ({ name, pattern: new RegExp(parts.join(`${GAP}*`), "g") });
+const UNSAFE = token("std.Unsafe", "\\bstd", "\\.", "Unsafe");
+const FOREIGN = [
+  UNSAFE,
+  { name: "extern service", pattern: new RegExp(`\\bextern${GAP}+service\\b`, "g") },
+  token("@export", "@", "export"),
+  token("@c_fn", "@", "c_fn"),
+  token("std.ffi.", "\\bstd", "\\.", "ffi", "\\."),
+  token("std.os.Libc", "\\bstd", "\\.", "os", "\\.", "Libc"),
+];
+const CRYPTO = token("std.crypto.", "\\bstd", "\\.", "crypto", "\\.");
+const VOLATILE = token("std.mem.volatile_zero", "\\bstd", "\\.", "mem", "\\.", "volatile_zero");
+
+const lineAt = (text, index) => text.slice(0, index).split("\n").length;
+const spaces = (s) => s.replace(/[^\n]/g, " ");
+const strings = /"(?:\\.|[^"\\\n])*"|\/\/[^\n]*/g;
+// Same length and lines as the source, without comments, and in the second form without string contents.
+const uncommented = (text) => text.replace(strings, (s) => (s[0] === "/" ? spaces(s) : s));
+const bare = (text) => text.replace(strings, spaces);
+
+function scan(path, text, rule, tokens) {
+  const hits = tokens.flatMap(({ name, pattern }) => [...text.matchAll(pattern)].map((m) => [m.index, name]));
+  for (const [index, name] of hits.sort((a, b) => a[0] - b[0])) fail(path, lineAt(text, index), `${rule} token ${name}`);
+}
+
+const FFI = /\bffi\s*:\s*Ffi\s*\{\s*symbols\s*:\s*\[((?:\s|,|"[^"\n]*")*)\][\s,]*common\s*:\s*Link\s*\{\s*ld_flags\s*:\s*\[\s*"--allow-undefined"[\s,]*\][\s,]*\}[\s,]*\}/;
+
+// Checks a manifest and returns its foreign symbols with their lines.
+function checkManifest(path, source, table) {
+  const text = uncommented(source);
+  const keys = bare(source);
+  const at = (pattern) => [...keys.matchAll(pattern)].map((m) => m.index);
+  const list = (index) => /^\w+\s*:\s*\[([^\]]*)\]/.exec(text.slice(index))?.[1].split(/[\s,]+/).filter(Boolean).sort().join(" ");
+  const symbols = new Map();
+
+  const ffi = at(/\bffi\s*:/g);
+  if (path !== `${WASM}package.blood`) for (const i of ffi) fail(path, lineAt(text, i), "ZU-3 key ffi outside the Wasm package");
+  else if (ffi.length) {
+    const form = FFI.exec(text);
+    if (ffi.length > 1 || form?.index !== ffi[0]) fail(path, lineAt(text, ffi[0]), "ZU-3 ffi has more than symbols and common: Link { ld_flags: [\"--allow-undefined\"] }");
+    const start = text.indexOf("[", ffi[0]);
+    for (const m of form?.[1].matchAll(/"([^"]*)"/g) ?? []) {
+      const line = lineAt(text, start + m.index);
+      if (!/^sg_[a-z0-9_]+$/.test(m[1])) fail(path, line, `ZU-3 symbol ${m[1]} does not match sg_[a-z0-9_]+`);
+      symbols.set(m[1], line);
+    }
+  }
+
+  for (const m of keys.matchAll(/\b(allow_ffi|allow_callbacks)\b/g)) fail(path, lineAt(text, m.index), `ZU-4 key ${m[1]}`);
+
+  const caps = at(/\bcaps\s*:/g);
+  if (!table.has(path)) fail(path, 0, "ZU-5 the package is not in the capability table");
+  else if (caps.length !== 1) fail(path, 0, `ZU-5 caps is declared ${caps.length} times, expected once`);
+  else if (list(caps[0]) !== table.get(path)) fail(path, lineAt(text, caps[0]), `ZU-5 caps is [${list(caps[0])}], the table has [${table.get(path)}]`);
+  for (const i of at(/\btest_caps\s*:/g))
+    if (path !== LIBRARY || list(i) !== ".Random") fail(path, lineAt(text, i), "ZU-5 test_caps is allowed only in the library manifest, as [.Random]");
+  return symbols;
+}
+
+// The names in `@export("..")` attributes and `extern service` bindings of a source file, with their lines.
+function foreignNames(path, source) {
+  const text = uncommented(source);
+  const found = [];
+  for (const m of text.matchAll(/@\s*export\b(?:\s*\(\s*"([^"]*)"\s*\))?/g)) found.push([m[1], lineAt(text, m.index)]);
+  for (const m of text.matchAll(/\bextern\s+service\b[^{]*\{/g)) {
+    let depth = 1;
+    let end = m.index + m[0].length;
+    const start = end;
+    for (; end < text.length && depth; end++) depth += { "{": 1, "}": -1 }[text[end]] ?? 0;
+    for (const b of text.slice(start, end).matchAll(/=\s*"([^"]*)"/g)) found.push([b[1], lineAt(text, start + b.index)]);
+  }
+  return found.map(([name, line]) => ({ path, name, line }));
+}
+
+function run(root) {
+  if (!existsSync(join(root, LIBRARY))) throw new CannotRun(`no ${LIBRARY} under ${root}`);
+  // Untracked files count: a forbidden token is reported before the file is added.
+  const git = spawnSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "pkg", "bench", "site/build"], { cwd: root, encoding: "utf8" });
+  if (git.error || git.status !== 0) throw new CannotRun(`git ls-files: ${git.error?.message ?? git.stderr.trim()}`);
+  const files = [...new Set(git.stdout.split("\0"))].filter((f) => f.endsWith(".blood") && existsSync(join(root, f))).sort();
+  if (!files.includes(LIBRARY)) throw new CannotRun(`git does not list ${LIBRARY}`);
+
+  const table = new Map();
+  for (const l of readFileSync(join(here, "zero-unsafe.caps"), "utf8").split("\n"))
+    if (l && !l.startsWith("#")) table.set(l.split(" ")[0], l.split(" ").slice(1).sort().join(" "));
+
+  let symbols = new Map();
+  const names = [];
+  for (const path of files) {
+    const text = readFileSync(join(root, path), "utf8");
+    const wasm = path.startsWith(WASM);
+    scan(path, text, wasm ? "ZU-2" : "ZU-1", wasm ? [UNSAFE] : FOREIGN);
+    if (!path.endsWith("_tests.blood")) scan(path, text, "ZU-6", [CRYPTO]);
+    if (!path.startsWith("pkg/sanguine/dialysis/")) scan(path, text, "ZU-7", [VOLATILE]);
+    if (/(^|\/)package\.blood$/.test(path)) {
+      const found = checkManifest(path, text, table);
+      if (wasm) symbols = found;
+    } else if (wasm) names.push(...foreignNames(path, text));
+  }
+  for (const { path, name, line } of names) if (!symbols.has(name)) fail(path, line, `ZU-2 name ${name ?? "(unreadable)"} is not in the symbols of the manifest`);
+  for (const [name, line] of symbols) if (!names.some((n) => n.name === name)) fail(`${WASM}package.blood`, line, `ZU-2 symbol ${name} has no @export or extern service binding`);
+}
+
+try {
+  const args = process.argv.slice(2);
+  if (args.length && (args.length !== 2 || args[0] !== "--root")) throw new CannotRun("usage: zero-unsafe [--root DIR]");
+  run(args[1] ?? join(here, "../.."));
+} catch (e) {
+  console.error(`zero-unsafe: ${e.message}`);
+  process.exit(2);
+}
+process.exit(violations ? 1 : 0);

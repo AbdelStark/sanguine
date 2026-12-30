@@ -1,0 +1,9 @@
+Package {
+    name: "sanguine.wasm"
+    version: "0.1.0"
+    caps: []
+    ffi: Ffi {
+        symbols: ["host_entropy"]
+        common: Link { ld_flags: ["--allow-undefined"] }
+    }
+}

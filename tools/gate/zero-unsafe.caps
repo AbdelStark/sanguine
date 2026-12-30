@@ -1,0 +1,6 @@
+# The capability table of RFC-0002: manifest, then the capabilities its `caps` declares.
+pkg/sanguine/package.blood
+pkg/sanguine/assay/harness/package.blood .Fs .Stdio .Env
+pkg/sanguine/wasm/package.blood
+bench/package.blood .Fs .Stdio .Env .Clock
+site/build/package.blood .Fs .Stdio .Env

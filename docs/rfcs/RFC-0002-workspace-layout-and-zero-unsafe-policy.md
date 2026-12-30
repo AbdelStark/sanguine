@@ -280,7 +280,10 @@ that package never holds `std.Unsafe`.
 `package.blood` manifests under the workspace member directories `pkg/`, `bench/` and
 `site/build/`. `tests/negative/` and `tests/gates/` are out of scope, because they hold forbidden
 tokens on purpose. The scans are textual and include comments and string literals; the gate fails
-closed, and prose that must mention a token belongs in `docs/`.
+closed, and prose that must mention a token belongs in `docs/`. White space and comments between the
+parts of a token do not hide it: the compiler accepts `extern` and `service` on two lines, observed
+under 0.0.27, so the scan does as well. The capability table is data in `tools/gate/zero-unsafe.caps`;
+a manifest that is not listed there violates ZU-5.
 
 Every gate prints one violation per line on standard error as `path:line: gate: message`, the
 message starting with the rule id, for example
