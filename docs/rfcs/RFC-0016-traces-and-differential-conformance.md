@@ -480,6 +480,7 @@ plan, followed by a second invocation on `signer.ndjson` and the generated signe
 | CK-3 | Coverage `suite` (default): every catalogue point emitted by a suite present in the inputs must have at least one record. Coverage `all`: every catalogue point. With `--point` or `--case` coverage is not evaluated |
 | CK-4 | An outcome the record does not expect (a `Fault`, a `marrow.Error`, a `Rejected`, a `false`, or the other signing path) is a mismatch of kind `outcome` with that outcome recorded; a trap is a defect in the library (NT-1) |
 | CK-5 | The report goes to standard output or `--report`; a one-line summary per input goes to standard error |
+| CK-6 | A trace file without a record is malformed. A directory without a trace file, a manifest that selects no file, and `--point` or `--case` that select no record end the run with exit code 2, so an empty input never passes |
 
 Exit codes: 0 no mismatch and coverage satisfied; 1 at least one mismatch, unbound point,
 constant difference or coverage failure; 2 usage error, unreadable file or malformed record,
@@ -496,14 +497,16 @@ reported as `file:line`.
 | `seeds` | Distinct `(suite, seed)` pairs seen |
 | `suites` | Per suite: `records`, `mismatches` |
 | `points` | All 49 catalogue points in catalogue order, each with `records`, `mismatches`, `bound` |
-| `coverage` | `mode`, `missing` (points with zero records under the mode) |
+| `coverage` | `mode` (`suite`, `all`, or `none` when `--point` or `--case` is given), `missing` (points with zero records under the mode) |
 | `constants` | `checked` (boolean), `differences` (names) |
 | `mismatches` | At most 64 entries, in input order; `mismatch_total` is exact |
 | `result` | `pass` or `fail` |
 
 A mismatch entry has `file`, `line`, `suite`, `case`, `seed` (when known), `point`, `profile`,
-`kind`, `member`, `offset` (first differing byte), `expected_len`, `actual_len`, `component` and
-`reproduce`. `kind` is `bytes` (a byte member differs), `value` (an integer or token member
+`kind`, `member`, `outcome` (for the kind `outcome`: what the library gave, `completed` for output
+members), `offset` (first differing byte), `expected_len`, `actual_len`, `component` and `reproduce`.
+Members that do not apply are omitted. A record gives at most one entry, for its first differing
+member in catalogue order. `kind` is `bytes` (a byte member differs), `value` (an integer or token member
 differs), `outcome` (a different result class: a rejection, `false`, a fault or a signing path
 other than the expected one) or `unbound`. `reproduce` is a command line: for a
 generated case, `sanguine-spec gen --suite S --seed SEED --count CASE+1 | sanguine-harness check - --case CASE`;
