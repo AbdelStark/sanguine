@@ -1,0 +1,66 @@
+#!/usr/bin/env node
+// Keeps changes to the specification and its golden traces apart from library changes (SL-1 to SL-4 of RFC-0021).
+// Usage: spec-lock [--root DIR] [--paths FILE]    Exit: 0 passed, 1 violation, 2 could not run.
+// Labels come from $GITHUB_EVENT_PATH. Changed paths come from the merge commit that the workflow
+// checks out, compared with its first parent, or from FILE, one per line.
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+
+class CannotRun extends Error {}
+let violations = 0;
+
+function fail(path, message) {
+  console.error(`${path}:0: spec-lock: ${message}`);
+  violations++;
+}
+
+function git(root, ...args) {
+  const r = spawnSync("git", args, { cwd: root, encoding: "utf8" });
+  if (r.error || r.status !== 0) throw new CannotRun(`git ${args[0]}: ${r.error?.message ?? r.stderr.trim()}`);
+  return r.stdout;
+}
+
+function changedPaths(root, head) {
+  const parents = git(root, "rev-list", "--parents", "-n", "1", "HEAD").trim().split(" ").slice(1);
+  if (parents.length !== 2 || parents[1] !== head) throw new CannotRun("HEAD is not the merge commit of the pull request");
+  // Without rename detection a file moved out of spec/ still counts as a change under spec/.
+  return git(root, "diff", "--name-only", "--no-renames", "-z", parents[0], "HEAD").split("\0").filter(Boolean);
+}
+
+function run(root, list) {
+  if (!existsSync(root)) throw new CannotRun(`no directory ${root}`);
+  const file = process.env.GITHUB_EVENT_PATH;
+  const pull = file && JSON.parse(readFileSync(file, "utf8")).pull_request;
+  if (!pull) return console.log("spec-lock: not a pull request, nothing to check");
+
+  if (!Array.isArray(pull.labels)) throw new CannotRun("the event has no list of labels");
+  const labels = pull.labels.map((l) => l.name);
+  const paths = list ? readFileSync(list, "utf8").split("\n").filter(Boolean) : changedPaths(root, pull.head?.sha);
+  const optimization = labels.includes("optimization");
+  const specChange = labels.includes("spec-change");
+  if (optimization && specChange) return fail(".", "SL-4 labels optimization and spec-change are exclusive");
+  for (const path of paths) {
+    const locked = path.startsWith("spec/") || path.startsWith("vectors/golden/");
+    if (locked && optimization) fail(path, "SL-1 optimization pull request modifies the specification");
+    else if (locked && !specChange) fail(path, "SL-2 change needs the label spec-change");
+    else if (specChange && path.startsWith("pkg/") && !path.endsWith("_tests.blood")) fail(path, "SL-3 spec-change pull request modifies library code");
+  }
+}
+
+try {
+  let root = join(dirname(process.argv[1]), "../..");
+  let list;
+  const args = process.argv.slice(2);
+  while (args.length) {
+    const arg = args.shift();
+    if (arg === "--root" && args.length) root = args.shift();
+    else if (arg === "--paths" && args.length) list = args.shift();
+    else throw new CannotRun("usage: spec-lock [--root DIR] [--paths FILE]");
+  }
+  run(root, list);
+} catch (e) {
+  console.error(`spec-lock: ${e.message}`);
+  process.exit(2);
+}
+process.exit(violations ? 1 : 0);
