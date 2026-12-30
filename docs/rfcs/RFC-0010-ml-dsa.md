@@ -239,8 +239,8 @@ pub fn w1_encode(params: sanguine.mldsa.Params, w1: [i32], mut out: [u8])
 `hint_bit_unpack` and `sig_decode` return `bool`, `false` standing for the symbol the standard
 writes for a malformed hint; `h` is then zero. Lengths are the standard's and are asserted under
 DER-1. The functions the map above names and neither listing declares (`rej_ntt_poly`,
-`rej_bounded_poly`, `high_bits`, `low_bits`, the two coefficient helpers) are `priv`. The two
-listings of this section were not compiled.
+`rej_bounded_poly`, `high_bits`, `low_bits`, the two coefficient helpers) are `priv`. The first
+listing of this section was not compiled. The second one is in `encode.blood`.
 
 | Function | Preconditions (lengths in bytes or coefficients) | Postcondition | Failure |
 |---|---|---|---|
