@@ -1,0 +1,2 @@
+1
+pkg/sanguine/dialysis:0: zero-unsafe: ZU-8 scrub has no call of drain in the generated code

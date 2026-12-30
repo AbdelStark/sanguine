@@ -175,6 +175,9 @@ twice, in the Blood harness and in the Lean oracle, and both must reproduce the 
 | KS-6 | Hash directories: a message length, output length, key length or MAC length in bits is not a multiple of 8 | Skipped, reason `bit_length` |
 | KS-7 | Otherwise | In scope |
 
+A group whose parameter set the lock entry does not name is run as well, and `counts_match` is then
+`false`.
+
 Known values: `testType` in `AFT`, `VAL`, `MCT`, `VOT`, `LDT`; `function` in `encapsulation`,
 `decapsulation`, `encapsulationKeyCheck`, `decapsulationKeyCheck`; `signatureInterface` in
 `external`, `internal`; `preHash` in `pure`, `preHash`; `mctVersion` in `alternate`, `standard`.
@@ -330,8 +333,9 @@ node tools/wasm-host/kat.mjs DIR --module sanguine.wasm [--lock FILE] [--subset 
 
 Each runner writes its report to standard output, or to `--report FILE` where that option
 exists. `--subset` defaults to `pr`. `--case ID` reruns one case: `ID` is `tgId/tcId` in an ACVP
-directory and the `case` number in `vectors/shrincs`. Such a run is a reproduction: `partial` is
-`true`, `counts_match` is `true` by definition and the exit code reflects KG-1 only.
+directory and the `case` number in `vectors/shrincs`. Such a run is a reproduction: it ignores the
+parameter sets of `--subset`, an unknown case is exit 2, `partial` is `true`, `counts_match` is
+`true` by definition and the exit code reflects KG-1 only.
 
 `DIR` is one directory of `vectors/cache/` or `vectors/shrincs`. The lock defaults to
 `vectors/acvp.lock.json`, or to the SHRINCS manifest for that directory. On `vectors/shrincs`
@@ -360,7 +364,7 @@ Report `sanguine.kat-report/v1` (one document per directory):
 | `totals` | `passed`, `failed`, `skipped_by_scope` |
 | `by_parameter_set` | Per parameter set: `profile` (the standard name), `passed`, `failed`, `skipped` by reason, and `expected` copied from the lock |
 | `counts_match` | `true` when, for every parameter set that was run, `passed + failed` equals `in_scope` and each skip count equals the lock's. On `vectors/shrincs` a `pr` run is compared with `pull_request`, and every trace file that was read must have the record count of its `files` entry |
-| `failures` | Per failed case: `tg_id` and `tc_id` (ACVP directories) or `case` (SHRINCS files), `parameter_set`, `reason` (`mismatch`, `rejected`, `fault`, `marrow`, `leftover_draws`, `unknown_group`, `missing_field`), `member`, `offset`, `component`, the draw log shape for `marrow`, and `reproduce`, the command line that reruns this one case with `--case` (OB-5) |
+| `failures` | Per failed case: `tg_id` and `tc_id` (ACVP directories) or `case` (SHRINCS files), `parameter_set`, `reason` (`mismatch`, `rejected`, `fault`, `marrow`, `leftover_draws`, `unknown_group`, `missing_field`), `member`, `offset` (absent for a verdict), `component`, `draws` for `marrow` and `leftover_draws` (per draw `purpose`, `len` and `offset`), and `reproduce`, the command line that reruns this one case with `--case` (OB-5) |
 | `result` | `pass` or `fail` |
 
 | Gate rule | Statement |
@@ -506,6 +510,7 @@ fixtures (VP-2); the `vectors.*` tests are Node tests in `tools/vectors.test.mjs
 | `harness.cli.usage`, `harness.cli.no_runner`, `harness.cli.exit_codes` | Every command with missing, unknown, repeated and out-of-range arguments and with an absent path; a command whose runner is not built; one outcome of each kind | Exit 2 with the argument named and nothing on standard output; exit 2; exits 0, 1 and 2 |
 | `harness.report.bytes` | One report to standard output and through `--report` | Equal bytes, members in the order in which they were added |
 | `harness.kat.profile_without_vectors` | Full run on a SHRINCS manifest fixture whose `expected` has no entry for `ShrincsPlusRef`; on one whose entry has `in_scope` 0 | `result` `fail` in both cases (KG-3) |
+| `harness.kat.pass`, `harness.kat.reproduce`, `harness.kat.reasons`, `harness.kat.no_mapping` | Synthetic fixtures with a mapping of the test: all answers equal; one answer changed, then its `reproduce` line; one result per failure reason; a directory without a mapping | The exact report; the same failure with `partial` `true`; the reason, member and offset; exit 2, the directory named and no report |
 | `harness.kat.corrupted_expected` | Synthetic ML-KEM keyGen fixture with one hexadecimal digit of `ek` changed | One failure with `reason` `mismatch`, `member` `ek` and the offset of the changed byte; exit 1 |
 | `harness.kat.unknown_group` | Fixture whose group has `testType` `XYZ` | Every case of the group failed with `unknown_group`; exit 1; nothing skipped |
 | `harness.kat.missing_field` | Fixture case without `z` | Failed with `missing_field` |

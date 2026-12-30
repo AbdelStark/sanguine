@@ -1,0 +1,198 @@
+namespace sanguine.assay.harness
+
+// Synthetic files in ACVP shape (VP-2). The mapping of these tests copies an input to the output.
+fn copy_case(c: Case) -> Result<CaseResult, MissingField> {
+    try { CaseResult { outcome: .Completed, members: [("ek", Computed.Bytes(bytes_of(c.prompt, "d")?))] } }
+}
+
+fn copy_digest(c: Case) -> Result<CaseResult, MissingField> {
+    try { CaseResult { outcome: .Completed, members: [("md", Computed.Bytes(bytes_of(c.prompt, "msg")?))] } }
+}
+
+const KEYGEN: str = r#""algorithm":"ML-KEM","mode":"keyGen","revision":"FIPS203""#
+const SIGGEN: str = r#""algorithm":"ML-DSA","mode":"sigGen","revision":"FIPS204""#
+const SHA3: str = r#""algorithm":"SHA3-256","revision":"2.0""#
+
+// Counts of the lock file: in scope, then the four reasons.
+fn counts(set: str, n: [u64; 5]) -> str {
+    let (a, b, c, d, e) = (n[0], n[1], n[2], n[3], n[4])
+    "{\"parameter_set\":\"$set\",\"in_scope\":$a,\"skipped\":{\"prehash\":$b,\"external_mu\":$c,\"large_data\":$d,\"bit_length\":$e}}"
+}
+
+fn setup(head: str, expected: str, pull_request: str, prompt: str, answer: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("c/T")?
+    std.sys.write_text("l", "{\"schema\":\"sanguine.vectors/v1\",\"kind\":\"acvp\",\"source\":{\"tag\":\"v1\",\"commit\":\"c0\"},\"sets\":[{\"name\":\"T\",$head,\"expected\":[$expected],\"pull_request\":[$pull_request]}]}")?
+    std.sys.write_text("c/T/prompt.json", "{$head,\"testGroups\":[$prompt]}")?
+    std.sys.write_text("c/T/expectedResults.json", "{$head,\"testGroups\":[$answer]}")?
+}
+
+fn go(line: str, run: fn(Case) -> Result<CaseResult, MissingField>) -> (bool, std.json.Value) needs { std.sys.Fs, std.sys.Stdio } fails { CannotRun, std.json.Bad } {
+    let .Kat(a) = parse(line.split(" "))? else { fail CannotRun { message: "not a kat command" } }
+    let checked = run_kat(a, LockEntry.read(a)?, Mapping { run })?
+    (checked.passed, std.json.Value.parse(checked.report.finish())?)
+}
+
+// The totals and `counts_match` of a report.
+fn summary(r: std.json.Value) -> (u64, u64, u64, bool) fails { MissingField } {
+    let .Some(t) = r.get_view("totals") else { fail MissingField { member: "totals" } }
+    (number_of(t, "passed")?, number_of(t, "failed")?, number_of(t, "skipped_by_scope")?, flag_of(r, "counts_match")?)
+}
+
+const TWO_CASES: str = r#"{"tgId":1,"testType":"AFT","parameterSet":"ML-KEM-512","tests":[{"tcId":1,"d":"00FF"},{"tcId":2,"d":"0102"}]}"#
+
+test "harness.kat.pass: matching answers and equal counts pass, and the report has the members of the RFC" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        // The answers stand in another order than the prompts.
+        setup(KEYGEN, counts("ML-KEM-512", [2, 0, 0, 0, 0]), "\"ML-KEM-512\"", TWO_CASES, r#"{"tgId":1,"tests":[{"tcId":2,"ek":"0102"},{"tcId":1,"ek":"00ff"}]}"#)?
+        let .Kat(a) = parse("kat c/T/ --lock l".split(" "))? else { fail std.Malformed { at: 0 } }
+        let checked = run_kat(a, LockEntry.read(a)?, Mapping { run: copy_case })?
+        assert checked.passed
+        assert checked.report.finish() == "{\"schema\":\"sanguine.kat-report/v1\",\"implementation\":\"blood-native\",\"set\":\"T\",\"source\":{\"tag\":\"v1\",\"commit\":\"c0\"},\"subset\":\"pr\",\"partial\":false,\"totals\":{\"passed\":2,\"failed\":0,\"skipped_by_scope\":0},\"by_parameter_set\":[{\"profile\":\"ML-KEM-512\",\"passed\":2,\"failed\":0,\"skipped\":{\"prehash\":0,\"external_mu\":0,\"large_data\":0,\"bit_length\":0},\"expected\":{\"in_scope\":2,\"skipped\":{\"prehash\":0,\"external_mu\":0,\"large_data\":0,\"bit_length\":0}}}],\"counts_match\":true,\"failures\":[],\"result\":\"pass\"}"
+        assert std.sys.Stdio.Capture.stderr_text()? == "sanguine-harness: T: passed 2, failed 0, skipped 0, result pass\n"
+    }
+}
+
+test "harness.kat.reproduce: a failure names its case, and its command line gives the same failure" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        setup(KEYGEN, counts("ML-KEM-512", [2, 0, 0, 0, 0]), "\"ML-KEM-512\"", TWO_CASES, r#"{"tgId":1,"tests":[{"tcId":1,"ek":"00ff"},{"tcId":2,"ek":"0103"}]}"#)?
+        let (passed, first) = go("kat c/T --lock l --subset full", copy_case)?
+        assert !passed && summary(first)? == (1, 1, 0, true)
+        let failures = items_of(first, "failures")?
+        assert failures.len() == 1
+        assert text_of(failures[0], "reason")? == "mismatch" && text_of(failures[0], "member")? == "ek" && number_of(failures[0], "offset")? == 1
+        assert number_of(failures[0], "tg_id")? == 1 && number_of(failures[0], "tc_id")? == 2 && text_of(failures[0], "parameter_set")? == "ML-KEM-512"
+        let line = text_of(failures[0], "reproduce")?
+        assert line == "sanguine-harness kat c/T --lock l --subset full --case 1/2"
+        let (again, second) = go(line.replace("sanguine-harness ", ""), copy_case)?
+        assert !again && flag_of(second, "partial")? && summary(second)? == (0, 1, 0, true)
+        assert second.get("failures")? == first.get("failures")?
+        let (good, third) = go("kat c/T --lock l --case 1/1", copy_case)?
+        assert good && summary(third)? == (1, 0, 0, true)
+        assert message_of("kat c/T --lock l --case 1/3")?.contains("1/3")
+    }
+}
+
+test "harness.kat.unknown_group: every case of a group of an unknown shape fails" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        setup(KEYGEN, counts("ML-KEM-512", [2, 0, 0, 0, 0]), "\"ML-KEM-512\"", TWO_CASES.replace("AFT", "XYZ"), r#"{"tgId":1,"tests":[{"tcId":1,"ek":"00ff"},{"tcId":2,"ek":"0102"}]}"#)?
+        let (passed, r) = go("kat c/T --lock l", copy_case)?
+        assert !passed && summary(r)? == (0, 2, 0, true)
+        for f in items_of(r, "failures")? { assert text_of(f, "reason")? == "unknown_group" && text_of(f, "member")? == "testType" }
+    }
+}
+
+// The mapping of the next tests fails, so a call would show in the totals.
+fn no_call(_c: Case) -> Result<CaseResult, MissingField> { .Ok(CaseResult { outcome: .Fault, members: [] }) }
+
+test "harness.kat.prehash_skipped: pre-hash and external-mu groups are counted and not run" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let prompt = r#"{"tgId":1,"testType":"AFT","parameterSet":"ML-DSA-44","deterministic":true,"signatureInterface":"external","preHash":"preHash","tests":[{"tcId":1},{"tcId":2}]},{"tgId":2,"testType":"AFT","parameterSet":"ML-DSA-44","signatureInterface":"internal","externalMu":true,"tests":[{"tcId":3}]}"#
+        setup(SIGGEN, counts("ML-DSA-44", [0, 2, 1, 0, 0]), "\"ML-DSA-44\"", prompt, "")?
+        let (passed, r) = go("kat c/T --lock l", no_call)?
+        assert passed && summary(r)? == (0, 0, 3, true)
+        // KG-3: in a full run a parameter set without a case in scope cannot pass.
+        assert !go("kat c/T --lock l --subset full", no_call)?.0
+    }
+}
+
+test "harness.kat.bit_length_skipped: lengths that are no whole bytes and large messages are counted and not run" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let prompt = r#"{"tgId":1,"testType":"AFT","tests":[{"tcId":1,"msg":"00","len":5},{"tcId":2,"msg":"ab","len":8}]},{"tgId":2,"testType":"LDT","tests":[{"tcId":3}]}"#
+        setup(SHA3, counts("SHA3-256", [1, 0, 0, 1, 1]), "\"SHA3-256\"", prompt, r#"{"tgId":1,"tests":[{"tcId":1,"md":"00"},{"tcId":2,"md":"ab"}]}"#)?
+        let (passed, r) = go("kat c/T --lock l --subset full", copy_digest)?
+        assert passed && summary(r)? == (1, 0, 2, true)
+        let skipped = items_of(r, "by_parameter_set")?[0].get("skipped") ?? .Null
+        assert std.json.encode(skipped) == "{\"prehash\":0,\"external_mu\":0,\"large_data\":1,\"bit_length\":1}"
+    }
+}
+
+test "harness.kat.count_gate: a count that differs from the lock file fails without a failed case" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let answer = r#"{"tgId":1,"tests":[{"tcId":1,"ek":"00ff"},{"tcId":2,"ek":"0102"}]}"#
+        let two = counts("ML-KEM-512", [2, 0, 0, 0, 0])
+        for expected in [counts("ML-KEM-512", [2, 1, 0, 0, 0]), counts("ML-KEM-512", [3, 0, 0, 0, 0])] {
+            setup(KEYGEN, expected, "\"ML-KEM-512\"", TWO_CASES, answer)?
+            let (passed, r) = go("kat c/T --lock l", copy_case)?
+            assert !passed && summary(r)? == (2, 0, 0, false)
+        }
+        // A parameter set that has no case, and one that the lock file does not name.
+        setup(KEYGEN, "$two,${counts("ML-KEM-768", [1, 0, 0, 0, 0])}", "\"ML-KEM-512\"", TWO_CASES, answer)?
+        assert go("kat c/T --lock l", copy_case)?.0
+        assert !go("kat c/T --lock l --subset full", copy_case)?.0
+        let (one, r) = go("kat c/T --lock l --subset full --parameter-set ML-KEM-512", copy_case)?
+        assert one && flag_of(r, "partial")?
+        let other = TWO_CASES.replace("ML-KEM-512", "ML-KEM-513").replace("\"tgId\":1", "\"tgId\":2")
+        setup(KEYGEN, two, "\"ML-KEM-512\"", "$TWO_CASES,$other", "$answer,${answer.replace("\"tgId\":1", "\"tgId\":2")}")?
+        assert summary(go("kat c/T --lock l", copy_case)?.1)? == (4, 0, 0, false)
+    }
+}
+
+test "harness.kat.malformed_json: an unusable input exits 2 and is named" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let answer = r#"{"tgId":1,"tests":[{"tcId":1,"ek":"00ff"},{"tcId":2,"ek":"0102"}]}"#
+        let good = counts("ML-KEM-512", [2, 0, 0, 0, 0])
+        setup(KEYGEN, good, "\"ML-KEM-512\"", TWO_CASES, answer)?
+        std.sys.write_text("c/T/prompt.json", "{\"algorithm\":\"ML-KEM\",\"testGr")?
+        assert message_of("kat c/T --lock l")?.contains("c/T/prompt.json")
+        setup(KEYGEN, good, "\"ML-KEM-512\"", TWO_CASES, answer)?
+        assert message_of("kat c/T --lock l --parameter-set ML-KEM-1024")?.contains("ML-KEM-1024")
+        std.sys.Fs.make_dir_all("c/U")?
+        assert message_of("kat c/U --lock l")?.contains("does not name the directory U")
+        std.sys.write_text("l", std.sys.Fs.read_text("l")?.replace("\"expected\"", "\"counts\""))?
+        assert message_of("kat c/T --lock l")?.contains("expected")
+    }
+}
+
+// The message of a run that must not be carried out.
+fn message_of(line: str) -> str needs { std.sys.Fs, std.sys.Stdio } fails { std.json.Bad, std.Malformed } {
+    try { let _ = go(line, copy_case)? } catch {
+        CannotRun { message } => return message.clone(),
+        _ => ?,
+    }
+    fail std.Malformed { at: 0 }
+}
+
+fn no_call_marrow(_c: Case) -> Result<CaseResult, MissingField> {
+    .Ok(CaseResult { outcome: .Marrow, members: [], draws: [Drawn { purpose: "MlKemD", len: 32, offset: 0 }] })
+}
+fn rejected(_c: Case) -> Result<CaseResult, MissingField> { .Ok(CaseResult { outcome: .Rejected, members: [] }) }
+fn leftover(c: Case) -> Result<CaseResult, MissingField> {
+    let r = copy_case(c)?
+    .Ok(CaseResult { leftover: 1, ..r })
+}
+fn short(_c: Case) -> Result<CaseResult, MissingField> { .Ok(CaseResult { outcome: .Completed, members: [("ek", Computed.Bytes([0]))] }) }
+fn needs_z(c: Case) -> Result<CaseResult, MissingField> { try { CaseResult { outcome: .Completed, members: [("ek", Computed.Bytes(bytes_of(c.prompt, "z")?))] } } }
+fn verdict(_c: Case) -> Result<CaseResult, MissingField> { .Ok(CaseResult { outcome: .Completed, members: [("ok", Computed.Verdict(true))] }) }
+
+test "harness.kat.reasons: each way to fail has its reason" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        setup(KEYGEN, counts("ML-KEM-512", [2, 0, 0, 0, 0]), "\"ML-KEM-512\"", TWO_CASES, r#"{"tgId":1,"tests":[{"tcId":1,"ek":"00ff","ok":false},{"tcId":2,"ek":"0102","ok":true}]}"#)?
+        assert failure_of(no_call)? == "{\"reason\":\"fault\"}"
+        assert failure_of(rejected)? == "{\"reason\":\"rejected\"}"
+        assert failure_of(no_call_marrow)? == "{\"reason\":\"marrow\",\"draws\":[{\"purpose\":\"MlKemD\",\"len\":32,\"offset\":0}]}"
+        assert failure_of(leftover)? == "{\"reason\":\"leftover_draws\"}"
+        assert failure_of(short)? == "{\"reason\":\"mismatch\",\"member\":\"ek\",\"offset\":1}"
+        assert failure_of(needs_z)? == "{\"reason\":\"missing_field\",\"member\":\"z\"}"
+        assert failure_of(verdict)? == "{\"reason\":\"mismatch\",\"member\":\"ok\"}"
+        // A file of another algorithm (KS-1), and a case without an answer.
+        std.sys.write_text("c/T/prompt.json", std.sys.Fs.read_text("c/T/prompt.json")?.replace("FIPS203", "FIPS203-tr1"))?
+        assert failure_of(copy_case)? == "{\"reason\":\"missing_field\",\"member\":\"revision\"}"
+        setup(KEYGEN, counts("ML-KEM-512", [2, 0, 0, 0, 0]), "\"ML-KEM-512\"", TWO_CASES, r#"{"tgId":1,"tests":[{"tcId":2,"ek":"0102"}]}"#)?
+        assert failure_of(copy_case)? == "{\"reason\":\"missing_field\",\"member\":\"tcId\"}"
+    }
+}
+
+// The first failure of a run from `reason` to `reproduce`.
+fn failure_of(run: fn(Case) -> Result<CaseResult, MissingField>) -> str needs { std.sys.Fs, std.sys.Stdio } fails { CannotRun, MissingField, std.json.Bad, std.NotFound } {
+    let text = std.json.encode(items_of(go("kat c/T --lock l", run)?.1, "failures")?[0])
+    "{${text[text.find("\"reason\"")?..text.find(",\"reproduce\"")?]}}"
+}
+
+test "harness.kat.no_mapping: a directory without a mapping exits 2, is named and has no report" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        setup(KEYGEN, counts("ML-KEM-512", [2, 0, 0, 0, 0]), "\"ML-KEM-512\"", TWO_CASES, "")?
+        assert execute("kat c/T --lock l --report r".split(" ")) == 2
+        assert std.sys.Stdio.Capture.stderr_text()? == "sanguine-harness: T has no mapping in this build\n"
+        assert std.sys.Stdio.Capture.stdout_text()? == "" && !std.sys.Fs.exists("r")?
+    }
+}

@@ -1,0 +1,28 @@
+namespace sanguine.assay.harness.witness
+
+// The scrub witness (ZU-8 of RFC-0002): calls every sink on non-zero data. The gate runs it and looks for a
+// volatile store in the code generated for each sink. Exit status 0 only if every byte that can be read is zero.
+pub fn main() -> u8 {
+    let bytes = Vec.filled<u8>(48, 0xa5u8)
+    sanguine.dialysis.scrub_bytes(mut bytes)
+    let words = Vec.filled<u16>(256, 0xa5a5u16)
+    sanguine.dialysis.scrub_u16(mut words)
+    let coefficients = Vec.filled<i32>(256, -1i32)
+    sanguine.dialysis.scrub_i32(mut coefficients)
+    let state: [u32; 8] = [0xa5a5a5a5u32; 8]
+    sanguine.dialysis.scrub_u32(mut state)
+    let lanes: [u64; 25] = [0xa5a5a5a5u64; 25]
+    sanguine.dialysis.scrub_u64(mut lanes)
+
+    // The cell of `scrub` is gone afterwards; `dialysis.scrub_observed` reads it through `drain`.
+    let secret = sanguine.dialysis.WholeBlood.from_bytes(Vec.filled<u8>(48, 0xa5u8))
+    sanguine.dialysis.scrub(move secret)
+
+    let clean = true
+    for x in bytes { clean = clean && x == 0u8 }
+    for x in words { clean = clean && x == 0u16 }
+    for x in coefficients { clean = clean && x == 0i32 }
+    for x in state { clean = clean && x == 0u32 }
+    for x in lanes { clean = clean && x == 0u64 }
+    if clean { 0 } else { 1 }
+}

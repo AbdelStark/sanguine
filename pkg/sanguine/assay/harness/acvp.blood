@@ -1,0 +1,76 @@
+namespace sanguine.assay.harness
+
+// A member is absent or does not have the expected type.
+@derive(Eq, Show)
+pub struct MissingField { member: str }
+
+// A group carries a value that RFC-0017 does not list.
+@derive(Eq, Show)
+pub struct UnknownGroup { member: str }
+
+pub fn text_of(v: std.json.Value, member: str) -> str fails { MissingField } {
+    let .Some(found) = v.get_view(member) else { fail MissingField { member: member.clone() } }
+    found.as_str() ?? fail MissingField { member: member.clone() }
+}
+
+pub fn number_of(v: std.json.Value, member: str) -> u64 fails { MissingField } {
+    let .Some(found) = v.get_view(member) else { fail MissingField { member: member.clone() } }
+    found.as_u64() ?? fail MissingField { member: member.clone() }
+}
+
+pub fn flag_of(v: std.json.Value, member: str) -> bool fails { MissingField } {
+    let .Some(found) = v.get_view(member) else { fail MissingField { member: member.clone() } }
+    found.as_bool() ?? fail MissingField { member: member.clone() }
+}
+
+// A hexadecimal member, decoded.
+pub fn bytes_of(v: std.json.Value, member: str) -> Vec<u8> fails { MissingField } {
+    try { std.enc.hex_decode_vec(text_of(v, member)?)? } catch {
+        std.Malformed { .. } => fail MissingField { member: member.clone() },
+        _ => ?,
+    }
+}
+
+// The reasons for a skip, in the order of the counts of a report and of the lock file.
+pub const SKIPS: [str; 4] = ["prehash", "external_mu", "large_data", "bit_length"]
+
+@derive(Copy, Eq, Show)
+pub enum Class { InScope, Skipped { reason: u64 } }
+
+// Rules KS-2 to KS-7 of RFC-0017. It reads the metadata of the group and of the test and nothing else (KS-8).
+// A hash directory has no mode.
+pub fn classify(algorithm: str, mode: Option<str>, group: std.json.Value, t: std.json.Value) -> Class fails { MissingField, UnknownGroup } {
+    known(group, "testType", ["AFT", "VAL", "MCT", "VOT", "LDT"])?
+    known(group, "function", ["encapsulation", "decapsulation", "encapsulationKeyCheck", "decapsulationKeyCheck"])?
+    known(group, "signatureInterface", ["external", "internal"])?
+    known(group, "preHash", ["pure", "preHash"])?
+    known(group, "mctVersion", ["alternate", "standard"])?
+    let kind = text_of(group, "testType")?
+    let .Some(operation) = mode else { return classify_hash(algorithm, kind, group, t)? }
+    let _ = text_of(group, "parameterSet")?
+    if operation == "encapDecap" { let _ = text_of(group, "function")? }
+    if operation != "sigGen" && operation != "sigVer" { return .InScope }
+    if text_of(group, "signatureInterface")? == "external" {
+        if text_of(group, "preHash")? == "preHash" { return .Skipped(0) }
+    } else if algorithm == "ML-DSA" && flag_of(group, "externalMu")? { return .Skipped(1) }
+    .InScope
+}
+
+priv fn classify_hash(algorithm: str, kind: str, group: std.json.Value, t: std.json.Value) -> Class fails { MissingField } {
+    if kind == "LDT" { return .Skipped(2) }
+    if kind == "MCT" { let _ = text_of(group, "mctVersion")? }
+    let bits: Vec<u64> = []
+    if algorithm.starts_with("HMAC") {
+        for member in ["keyLen", "msgLen", "macLen"] { bits.push(number_of(group, member)?) }
+    } else {
+        bits.push(number_of(t, "len")?)
+        if algorithm.starts_with("SHAKE") && kind != "MCT" { bits.push(number_of(t, "outLen")?) }
+    }
+    for n in bits { if n % 8 != 0 { return .Skipped(3) } }
+    .InScope
+}
+
+priv fn known(group: std.json.Value, member: str, values: Vec<str>) fails { MissingField, UnknownGroup } {
+    if group.get_view(member).is_none() { return }
+    if !values.contains(text_of(group, member)?) { fail UnknownGroup { member: member.clone() } }
+}

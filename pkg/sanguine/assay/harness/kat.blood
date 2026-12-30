@@ -1,0 +1,378 @@
+namespace sanguine.assay.harness
+
+// One case: the prompt joined with its answer.
+pub struct Case {
+    parameter_set: str
+    group: view std.json.Value
+    prompt: view std.json.Value
+    answer: view std.json.Value
+}
+
+// How the calls of a case ended. A rejection that is the verdict of a verification is `Completed` (KAT-4).
+@derive(Copy, Eq, Show)
+pub enum Outcome { Completed, Rejected, Fault, Marrow }
+
+pub enum Computed { Bytes { value: Vec<u8> }, Verdict { value: bool } }
+
+// An entry of the draw log. It holds no bytes (OB-1).
+pub struct Drawn { purpose: str, len: u64, offset: u64 }
+
+// What a mapping returns. The runner compares `members` with the members of the same names in the answer.
+pub struct CaseResult {
+    outcome: Outcome
+    members: Vec<(str, Computed)>
+    draws: Vec<Drawn> = []
+    leftover: u64 = 0
+}
+
+// The field mapping of a directory: runs one case.
+@derive(Copy)
+pub struct Mapping { run: fn(Case) -> Result<CaseResult, MissingField> }
+
+// The mapping of a directory, once its issue has added it.
+priv fn mapping_of(_set: str) -> Option<Mapping> { .None }
+
+pub fn kat(a: Kat) -> Checked needs { std.sys.Fs, std.sys.Stdio } fails { CannotRun } {
+    require_path(a.dir)?
+    let set = LockEntry.read(a)?
+    let .Some(mapping) = mapping_of(set.name) else { fail CannotRun { message: "${set.name} has no mapping in this build" } }
+    run_kat(a, set, mapping)?
+}
+
+// An entry of the lock file.
+pub struct LockEntry {
+    name: str
+    tag: str
+    commit: str
+    algorithm: str
+    mode: Option<str>
+    revision: str
+    expected: Vec<Expected>
+    pull_request: Vec<str>
+}
+
+@derive(Eq)
+pub struct Expected { parameter_set: str, in_scope: u64, skipped: [u64; 4] }
+
+pub fn LockEntry.read(a: Kat) -> LockEntry needs { std.sys.Fs, std.sys.Stdio } fails { CannotRun } {
+    let path = a.lock ?? "vectors/acvp.lock.json"
+    let parts = a.dir.split("/").filter { part => !part.is_empty() }
+    let name = parts.get(parts.len() - 1) ?? fail CannotRun { message: "${a.dir}: not a vector directory" }
+    let lock = read_json(path)?
+    let entry = try { lock_entry(lock, name)? } catch {
+        MissingField { member } => fail CannotRun { message: "$path: the entry $name has no usable member $member" },
+    }
+    entry ?? fail CannotRun { message: "$path does not name the directory $name" }
+}
+
+priv fn lock_entry(lock: std.json.Value, name: str) -> Option<LockEntry> fails { MissingField } {
+    if text_of(lock, "schema")? != "sanguine.vectors/v1" || text_of(lock, "kind")? != "acvp" { fail MissingField { member: "schema" } }
+    let source = member_of(lock, "source")?
+    for entry in items_of(lock, "sets")? {
+        if text_of(entry, "name")? != name { continue }
+        let expected: Vec<Expected> = []
+        for e in items_of(entry, "expected")? {
+            let counts = member_of(e, "skipped")?
+            let skipped = [0u64; 4]
+            for i in 0..4 { skipped[i] = number_of(counts, SKIPS[i])? }
+            expected.push(Expected { parameter_set: text_of(e, "parameter_set")?, in_scope: number_of(e, "in_scope")?, skipped })
+        }
+        let pull_request: Vec<str> = []
+        for p in items_of(entry, "pull_request")? {
+            let set = p.as_str() ?? fail MissingField { member: "pull_request" }
+            if expected_of(expected, set).is_none() { fail MissingField { member: "expected" } }
+            pull_request.push(set)
+        }
+        return .Some(LockEntry {
+            name: name.clone()
+            tag: text_of(source, "tag")?
+            commit: text_of(source, "commit")?
+            algorithm: text_of(entry, "algorithm")?
+            mode: if entry.get_view("mode").is_some() { .Some(text_of(entry, "mode")?) } else { .None }
+            revision: text_of(entry, "revision")?
+            expected
+            pull_request
+        })
+    }
+    .None
+}
+
+priv fn read_json(path: str) -> std.json.Value needs { std.sys.Fs, std.sys.Stdio } fails { CannotRun } {
+    let bytes = read_input(path)?
+    try { std.json.Value.parse_bytes(bytes)? } catch { std.json.Bad { at, .. } => fail CannotRun { message: "$path: malformed JSON at byte $at" } }
+}
+
+priv fn member_of(v: std.json.Value, member: str) -> view std.json.Value from { v } fails { MissingField } {
+    v.get_view(member) ?? fail MissingField { member: member.clone() }
+}
+
+priv fn items_of(v: std.json.Value, member: str) -> [std.json.Value] from { v } fails { MissingField } {
+    match member_of(v, member)? {
+        .List { items } => std.buf.view_of(items),
+        _ => fail MissingField { member: member.clone() },
+    }
+}
+
+priv fn expected_of(all: Vec<Expected>, name: str) -> Option<u64> { all.find_index { e => e.parameter_set == name } }
+
+// The counts of one parameter set.
+priv struct Tally { parameter_set: str, passed: u64 = 0, failed: u64 = 0, skipped: [u64; 4] = [0; 4] }
+
+priv struct Failure {
+    reason: str
+    member: Option<str> = .None
+    offset: Option<u64> = .None
+    draws: Vec<Drawn> = []
+}
+
+priv struct FailedCase { tg_id: u64, tc_id: u64, parameter_set: str, failure: Failure }
+
+pub fn run_kat(a: Kat, set: LockEntry, mapping: Mapping) -> Checked needs { std.sys.Fs, std.sys.Stdio } fails { CannotRun } {
+    let run = select(a, set)?
+    let prompt = read_json("${a.dir}/prompt.json")?
+    let answer = read_json("${a.dir}/expectedResults.json")?
+    try { run_groups(a, set, mapping, prompt, answer, mut run)? } catch {
+        MissingField { member } => fail CannotRun { message: "${a.dir}: prompt.json or expectedResults.json has no usable member $member" },
+    }
+    if a.case is .Some(id) { if run.tallies.is_empty() { fail CannotRun { message: "--case $id: no such case in ${a.dir}" } } }
+
+    let counts_match = a.case.is_some() || run.tallies.all { t => t.matches(set) }
+    // KG-3: a full run covers every parameter set of the lock entry, and none of them is without cases.
+    let covered = !a.full || a.is_partial() || set.expected.all { e => e.in_scope > 0 }
+    let passed = run.failures.is_empty() && counts_match && covered
+    let report = report(a, set, run, counts_match, passed)
+    std.sys.Stdio.eprintln("sanguine-harness: ${set.name}: passed ${run.totals().passed}, failed ${run.totals().failed}, skipped ${run.totals().skipped}, result ${if passed { "pass" } else { "fail" }}")
+    Checked { passed, report }
+}
+
+priv struct Run { tallies: Vec<Tally>, failures: Vec<FailedCase> = [] }
+
+// The index of the counts of a parameter set, added if there are none.
+priv fn Run.tally(mut run: Run, name: str) -> u64 {
+    if (run.tallies.find_index { t => t.parameter_set == name }) is .Some(i) { return i }
+    run.tallies.push(Tally { parameter_set: name.clone() })
+    run.tallies.len() - 1
+}
+
+@derive(Copy)
+priv struct Totals { passed: u64 = 0, failed: u64 = 0, skipped: u64 = 0 }
+
+priv fn Run.totals(run: Run) -> Totals {
+    let all = Totals {}
+    for t in run.tallies {
+        all.passed += t.passed
+        all.failed += t.failed
+        for n in t.skipped { all.skipped += n }
+    }
+    all
+}
+
+priv fn Kat.is_partial(a: Kat) -> bool { a.parameter_set.is_some() || a.case.is_some() }
+
+// The parameter sets of a run. A case names its own.
+priv fn select(a: Kat, set: LockEntry) -> Run fails { CannotRun } {
+    if a.case.is_some() { return Run { tallies: [] } }
+    if a.parameter_set is .Some(name) {
+        if expected_of(set.expected, name).is_none() { fail CannotRun { message: "--parameter-set $name: not in the lock entry ${set.name}" } }
+    }
+    let tallies: Vec<Tally> = []
+    for e in set.expected { if selected(a, set, e.parameter_set) { tallies.push(Tally { parameter_set: e.parameter_set.clone() }) } }
+    if tallies.is_empty() { fail CannotRun { message: "the lock entry ${set.name} selects no parameter set" } }
+    Run { tallies }
+}
+
+priv fn selected(a: Kat, set: LockEntry, name: str) -> bool {
+    if a.parameter_set is .Some(only) { return only == name }
+    a.full || set.pull_request.contains(name)
+}
+
+priv fn run_groups(a: Kat, set: LockEntry, mapping: Mapping, prompt: std.json.Value, answer: std.json.Value, mut run: Run) fails { MissingField } {
+    let differs = other_algorithm(set, prompt)
+    if differs.is_none() { differs = other_algorithm(set, answer) }
+    let groups = items_of(prompt, "testGroups")?
+    let answer_groups = items_of(answer, "testGroups")?
+    for g in 0..groups.len() {
+        let group = groups[g]
+        let tg_id = number_of(group, "tgId")?
+        let name = set.parameter_set_of(group)
+        // A parameter set that the lock entry does not name is run and makes the counts differ.
+        if a.case.is_none() && !selected(a, set, name) && (a.parameter_set.is_some() || expected_of(set.expected, name).is_some()) { continue }
+        let answers = by_id(answer_groups, "tgId", tg_id, g)
+        let tests = items_of(group, "tests")?
+        for i in 0..tests.len() {
+            let tc_id = number_of(tests[i], "tcId")?
+            if a.case is .Some(id) { if id != "$tg_id/$tc_id" { continue } }
+            let at = run.tally(name)
+            let result = if differs is .Some(member) {
+                CaseEnd.Failed(Failure { reason: "missing_field", member: .Some(member.clone()) })
+            } else {
+                try { run_case(set, mapping, name, group, tests[i], answers, tc_id, i)? } catch {
+                    MissingField { member } => CaseEnd.Failed(Failure { reason: "missing_field", member: .Some(member.clone()) }),
+                    UnknownGroup { member } => CaseEnd.Failed(Failure { reason: "unknown_group", member: .Some(member.clone()) }),
+                }
+            }
+            match move result {
+                .Passed => { run.tallies[at].passed += 1 }
+                .Skipped(reason) => { run.tallies[at].skipped[reason] += 1 }
+                .Failed(failure) => {
+                    run.tallies[at].failed += 1
+                    run.failures.push(FailedCase { tg_id, tc_id, parameter_set: name.clone(), failure })
+                }
+            }
+        }
+    }
+}
+
+priv enum CaseEnd { Passed, Skipped { reason: u64 }, Failed { failure: Failure } }
+
+priv fn run_case(set: LockEntry, mapping: Mapping, name: str, group: std.json.Value, prompt: std.json.Value, answers: Option<view std.json.Value>, tc_id: u64, hint: u64) -> CaseEnd fails { MissingField, UnknownGroup } {
+    if classify(set.algorithm, set.mode, group, prompt)? is .Skipped(reason) { return .Skipped(reason) }
+    let .Some(answer_group) = answers else { fail MissingField { member: "tgId" } }
+    let .Some(answer) = by_id(items_of(answer_group, "tests")?, "tcId", tc_id, hint) else { fail MissingField { member: "tcId" } }
+    // A stored function type cannot state that its result borrows nothing, so the result is copied.
+    let result = match (mapping.run)(Case { parameter_set: name.clone(), group, prompt, answer }) {
+        .Ok(r) => r.clone(),
+        .Err(e) => fail MissingField { member: e.member.clone() },
+    }
+    judge(move result, answer)?
+}
+
+// Compares a result with the answer (KAT-2 to KAT-4, KAT-7).
+priv fn judge(move result: CaseResult, answer: std.json.Value) -> CaseEnd fails { MissingField } {
+    match result.outcome {
+        .Completed => {}
+        .Rejected => return .Failed(Failure { reason: "rejected" }),
+        .Fault => return .Failed(Failure { reason: "fault" }),
+        .Marrow => return .Failed(Failure { reason: "marrow", draws: result.draws }),
+    }
+    if result.leftover > 0 { return .Failed(Failure { reason: "leftover_draws", draws: result.draws }) }
+    for m in result.members {
+        let offset: Option<u64> = match m.1 {
+            .Bytes { value } => first_difference(value, bytes_of(answer, m.0)?),
+            .Verdict { value } => {
+                if value != flag_of(answer, m.0)? { return .Failed(Failure { reason: "mismatch", member: .Some(m.0.clone()) }) }
+                .None
+            }
+        }
+        if offset.is_some() { return .Failed(Failure { reason: "mismatch", member: .Some(m.0.clone()), offset }) }
+    }
+    .Passed
+}
+
+// The first offset at which two byte strings differ; the shorter length if one begins with the other.
+priv fn first_difference(a: [u8], b: [u8]) -> Option<u64> {
+    let n = std.num.min(a.len(), b.len())
+    for i in 0..n { if a[i] != b[i] { return .Some(i) } }
+    if a.len() == b.len() { .None } else { .Some(n) }
+}
+
+// The parameter set of a group. A hash directory has one, named after the function.
+priv fn LockEntry.parameter_set_of(set: LockEntry, group: std.json.Value) -> str { text_of(group, "parameterSet") ?? set.algorithm.clone() }
+
+// The member in which a file differs from its lock entry (KS-1).
+priv fn other_algorithm(set: LockEntry, file: std.json.Value) -> Option<str> {
+    if (try text_of(file, "algorithm")).ok() != .Some(set.algorithm.clone()) { return .Some("algorithm") }
+    if (try text_of(file, "mode")).ok() != set.mode { return .Some("mode") }
+    if (try text_of(file, "revision")).ok() != .Some(set.revision.clone()) { return .Some("revision") }
+    .None
+}
+
+// The item with an identifier. The two files list their items in one order, so `hint` is nearly always right.
+priv fn by_id(items: [std.json.Value], member: str, id: u64, hint: u64) -> Option<view std.json.Value> from { items } {
+    if hint < items.len() && (try number_of(items[hint], member)).ok() == .Some(id) { return .Some(items[hint]) }
+    for item in items { if (try number_of(item, member)).ok() == .Some(id) { return .Some(item) } }
+    .None
+}
+
+// KG-2 for one parameter set.
+priv fn Tally.matches(t: Tally, set: LockEntry) -> bool {
+    let .Some(i) = expected_of(set.expected, t.parameter_set) else { return false }
+    let e = set.expected[i]
+    t.passed + t.failed == e.in_scope && t.skipped == e.skipped
+}
+
+priv fn report(a: Kat, set: LockEntry, run: Run, counts_match: bool, passed: bool) -> std.json.Writer {
+    let w = std.json.Writer.new()
+    let totals = run.totals()
+    w.begin_object()
+    w.field_str("schema", "sanguine.kat-report/v1")
+    w.field_str("implementation", "blood-native")
+    w.field_str("set", set.name)
+    w.key("source")
+    w.begin_object()
+    w.field_str("tag", set.tag)
+    w.field_str("commit", set.commit)
+    w.end_object()
+    w.field_str("subset", if a.full { "full" } else { "pr" })
+    w.field_bool("partial", a.is_partial())
+    w.key("totals")
+    w.begin_object()
+    w.field_u64("passed", totals.passed)
+    w.field_u64("failed", totals.failed)
+    w.field_u64("skipped_by_scope", totals.skipped)
+    w.end_object()
+    w.key("by_parameter_set")
+    w.begin_array()
+    for t in run.tallies {
+        w.begin_object()
+        w.field_str("profile", t.parameter_set)
+        w.field_u64("passed", t.passed)
+        w.field_u64("failed", t.failed)
+        write_skips(mut w, t.skipped)
+        if expected_of(set.expected, t.parameter_set) is .Some(i) {
+            w.key("expected")
+            w.begin_object()
+            w.field_u64("in_scope", set.expected[i].in_scope)
+            write_skips(mut w, set.expected[i].skipped)
+            w.end_object()
+        }
+        w.end_object()
+    }
+    w.end_array()
+    w.field_bool("counts_match", counts_match)
+    w.key("failures")
+    w.begin_array()
+    for f in run.failures {
+        w.begin_object()
+        w.field_u64("tg_id", f.tg_id)
+        w.field_u64("tc_id", f.tc_id)
+        w.field_str("parameter_set", f.parameter_set)
+        w.field_str("reason", f.failure.reason)
+        if f.failure.member is .Some(member) { w.field_str("member", member) }
+        if f.failure.offset is .Some(offset) { w.field_u64("offset", offset) }
+        if !f.failure.draws.is_empty() {
+            w.key("draws")
+            w.begin_array()
+            for d in f.failure.draws {
+                w.begin_object()
+                w.field_str("purpose", d.purpose)
+                w.field_u64("len", d.len)
+                w.field_u64("offset", d.offset)
+                w.end_object()
+            }
+            w.end_array()
+        }
+        w.field_str("reproduce", a.reproduce(f.tg_id, f.tc_id))
+        w.end_object()
+    }
+    w.end_array()
+    w.field_str("result", if passed { "pass" } else { "fail" })
+    w.end_object()
+    w
+}
+
+priv fn write_skips(mut w: std.json.Writer, counts: [u64; 4]) {
+    w.key("skipped")
+    w.begin_object()
+    for i in 0..4 { w.field_u64(SKIPS[i], counts[i]) }
+    w.end_object()
+}
+
+// The command line that runs one case again (OB-5).
+priv fn Kat.reproduce(a: Kat, tg_id: u64, tc_id: u64) -> str {
+    let line = "sanguine-harness kat ${a.dir}"
+    if a.lock is .Some(lock) { line.push(" --lock $lock") }
+    if a.full { line.push(" --subset full") }
+    line.push(" --case $tg_id/$tc_id")
+    line
+}
