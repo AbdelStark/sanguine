@@ -1,0 +1,23 @@
+namespace sanguine.pulse
+
+test "dispatch.from_code: exactly the 20 codes of the profile table name a profile" {
+    let codes: [u32; 20] = [
+        0x0101, 0x0102, 0x0103, 0x0201, 0x0202, 0x0203,
+        0x0301, 0x0302, 0x0303, 0x0304, 0x0305, 0x0306, 0x0307, 0x0308, 0x0309, 0x030a, 0x030b, 0x030c,
+        0x0401, 0x04f1,
+    ]
+    for code in codes { assert ProfileId.from_code(code) == .Some(ProfileId { code }) }
+    let known = 0u64
+    for code in 0u32..0x10000 { if ProfileId.from_code(code).is_some() { known += 1 } }
+    assert known == 20
+    for code in [0u32, 0x0104, 0x0204, 0x030d, 0x0402, 0x04f0, 0x04f2, 0x10101, 0xffffffff] { assert ProfileId.from_code(code).is_none() }
+}
+
+// Accepts any profile, as a facade function does before a trait restricts it.
+fn copies<P: Copy>(p: P) -> (P, P) { (p, p) }
+
+test "dispatch.profile_type: a profile is a type argument without a field" {
+    let p = Profile<TypeA, RhNeg, MlKem> {}
+    let _ = copies<Profile<TypeA, RhNeg, MlKem>>(p)
+    assert std.mem.size_of<Profile<TypeA, RhNeg, MlKem>>() == 0
+}
