@@ -225,3 +225,4 @@ Each has an owner and a resolution path. None blocks filing or starting work.
   resolution. `OPEN QUESTION` refers to the table above.
 - "Blood" always means the pinned toolchain version. "Lean" means the pinned Lean 4 release.
 - `docs/spec/` is this specification. `spec/` is the Lean package. They are different directories.
+
