@@ -1,0 +1,8 @@
+name = "fixture"
+defaultTargets = ["Sanguine", "Sanguine.Proofs"]
+
+[[lean_lib]]
+name = "Sanguine"
+
+[[lean_lib]]
+name = "Sanguine.Proofs"

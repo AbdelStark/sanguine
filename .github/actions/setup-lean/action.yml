@@ -1,0 +1,27 @@
+name: Set up Lean
+description: Installs elan after checking its archive against tools/pins/elan.sha256, then the toolchain named in spec/lean-toolchain.
+runs:
+  using: composite
+  steps:
+    - name: Install elan and the pinned toolchain
+      shell: bash
+      env:
+        ELAN: v4.5.0
+      run: |
+        archive=elan-x86_64-unknown-linux-gnu.tar.gz
+        digests="$PWD/tools/pins/elan.sha256"
+        toolchain=$(cat spec/lean-toolchain)
+        # A restored cache already holds both.
+        if [ ! -x "$HOME/.elan/bin/elan" ]; then
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 2 --retry-all-errors -o "$archive" "https://github.com/leanprover/elan/releases/download/$ELAN/$archive"
+          sha256sum -c "$digests" || { rm -f "$archive"; exit 1; }
+          tar -xzf "$archive"
+          ./elan-init -y --no-modify-path --default-toolchain none
+          rm "$archive" elan-init
+        fi
+        "$HOME/.elan/bin/elan" toolchain list | grep -qF "$toolchain" || "$HOME/.elan/bin/elan" toolchain install "$toolchain"
+        echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+    - name: Compare the installed version with the pin
+      shell: bash
+      run: tools/pins/check lean
