@@ -1,0 +1,88 @@
+namespace sanguine.clot
+
+test "clot.bind_message: a zero byte, the length of the context, the context and the message" {
+    let bytes = std.rand.stream_bytes(20, 255)
+    assert bind_message(Context.empty(), []) == [0, 0]
+    assert bind_message(Context.empty(), [7, 8]) == [0, 0, 7, 8]
+    assert bind_message(Context { bytes: [1, 2, 3] }, [4, 5]) == [0, 3, 1, 2, 3, 4, 5]
+    let long = bind_message(Context { bytes: bytes.clone() }, [9])
+    assert long.len() == 258 && long[1] == 255 && long[2..257] == bytes[..] && long[257] == 9
+}
+
+// The key pair of the engine, as typed values.
+fn typed_keys<P: sanguine.pulse.Encoding + SigProfile>() -> (sanguine.pulse.SecretKey<P>, sanguine.pulse.PublicKey<P>)
+    needs { sanguine.assay.Assay } fails { sanguine.assay.Rejected, sanguine.Fault } {
+    let s = sanguine.pulse.Encoding.sizes<P>()
+    let (sk, pk) = (Vec.filled<u8>(s.secret_key, 0u8), Vec.filled<u8>(s.public_key, 0u8))
+    match SigProfile.sig<P>() {
+        .MlDsa { params } => sanguine.mldsa.derand.keygen(params, std.rand.stream_bytes(21, 32), mut pk, mut sk)?,
+        .SlhDsa { params } => {
+            let n = sanguine.slhdsa.Params.n(params)
+            sanguine.slhdsa.derand.keygen(params, std.rand.stream_bytes(21, n), std.rand.stream_bytes(26, n), std.rand.stream_bytes(27, n), mut sk, mut pk)
+        },
+    }
+    let public = sanguine.pulse.PublicKey.from_bytes<P>(pk)?
+    (sanguine.pulse.SecretKey.from_bytes<P>(sk)?, public)
+}
+
+// The engine called directly, with the message bound by hand. The context is `[1, 2, 3]`.
+fn engine_signature<P: sanguine.pulse.Encoding + SigProfile>(sk: [u8], message: [u8], rnd: Option<[u8]>) -> Vec<u8> fails { sanguine.Fault } {
+    let (out, bound) = (Vec.filled<u8>(sanguine.pulse.Encoding.sizes<P>().signature_max, 0u8), Vec.filled<u8>(5, 0u8))
+    for i in 0u64..4 { bound[i + 1] = [3u8, 1, 2, 3][i] }
+    for b in message { bound.push(b) }
+    let zeros = Vec.filled<u8>(32, 0u8)
+    match SigProfile.sig<P>() {
+        .MlDsa { params } => sanguine.mldsa.derand.sign(params, sk, bound, rnd ?? zeros, mut out)?,
+        .SlhDsa { params } => sanguine.slhdsa.derand.sign(params, bound, sk, rnd, mut out),
+    }
+    out
+}
+
+fn check_deterministic<P: sanguine.pulse.Encoding + SigProfile + VerifyProfile>() needs { std.test.Asserts, sanguine.assay.Assay, sanguine.marrow.Marrow.ReplayControl } fails { sanguine.assay.Rejected, sanguine.Fault } {
+    let (sk, vk) = typed_keys<P>()?
+    defer { sanguine.pulse.SecretKey.retire(move sk) }
+    let (message, ctx) = (std.rand.stream_bytes(22, 60), Context.from_bytes([1, 2, 3])?)
+    let sig = seal_deterministic(sk, message, ctx)?
+    assert Signature.to_bytes(sig) == engine_signature<P>(sanguine.pulse.SecretKey.expose(sk), message, .None)?
+    assert Signature.to_bytes(seal_deterministic(sk, message, ctx)?) == Signature.to_bytes(sig)
+    assert sanguine.marrow.Marrow.ReplayControl.log().is_empty()
+    assert verify(vk, message, ctx, sig)
+    assert !verify(vk, message, Context.empty(), sig) && !verify(vk, message[1..], ctx, sig)
+    for at in [0u64, sig.bytes.len() / 2, sig.bytes.len() - 1] {
+        let bad = Signature.to_bytes(sig)
+        bad[at] = bad[at] ^ 1
+        assert !verify(vk, message, ctx, Signature.from_bytes<P>(bad)?)
+    }
+}
+
+test "clot.seal.deterministic: the signature of the engine, which verifies until one bit changes" {
+    provide { sanguine.assay.Assay.Audit, sanguine.marrow.Marrow.KatReplay } {
+        check_deterministic<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>()?
+        check_deterministic<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F>>()?
+    }
+}
+
+fn check_hedged<P: sanguine.pulse.Encoding + SigProfile + VerifyProfile>(purpose: sanguine.marrow.Purpose, len: u64) needs { std.test.Asserts, sanguine.assay.Assay, sanguine.marrow.Marrow, sanguine.marrow.Marrow.ReplayControl } fails { sanguine.assay.Rejected, sanguine.marrow.Error, sanguine.Fault } {
+    let (sk, vk) = typed_keys<P>()?
+    defer { sanguine.pulse.SecretKey.retire(move sk) }
+    let (message, ctx) = (std.rand.stream_bytes(23, 60), Context.from_bytes([1, 2, 3])?)
+    let (a, b) = (std.rand.stream_bytes(24, len), std.rand.stream_bytes(25, len))
+    sanguine.marrow.Marrow.ReplayControl.feed(purpose, a)
+    sanguine.marrow.Marrow.ReplayControl.feed(purpose, b)
+    let (first, second) = (seal(sk, message, ctx)?, seal(sk, message, ctx)?)
+    assert sanguine.marrow.Marrow.ReplayControl.log() == [sanguine.marrow.Draw { purpose, len, offset: 0 }, sanguine.marrow.Draw { purpose, len, offset: len }]
+    assert Signature.to_bytes(first) == engine_signature<P>(sanguine.pulse.SecretKey.expose(sk), message, .Some(a))?
+    assert Signature.to_bytes(first) != Signature.to_bytes(second)
+    assert verify(vk, message, ctx, first) && verify(vk, message, ctx, second)
+    // The script is used up, so the next call fails and gives no signature.
+    let third: Option<Signature<P>> = try seal(sk, message, ctx)
+    assert third is .None && sanguine.marrow.Marrow.ReplayControl.log().len() == 2
+}
+
+test "clot.seal.hedged: each call takes one draw of its scheme, and the engine signs with it" {
+    provide { sanguine.assay.Assay.Audit } {
+        provide { sanguine.marrow.Marrow.KatReplay } { check_hedged<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(.MlDsaRnd, 32)? }
+        provide { sanguine.marrow.Marrow.KatReplay } { check_hedged<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F>>(.SlhAddRnd, 16)? }
+        provide { sanguine.marrow.Marrow.KatReplay } { check_hedged<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF>>(.SlhAddRnd, 24)? }
+    }
+}
