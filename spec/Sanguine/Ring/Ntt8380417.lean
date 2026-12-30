@@ -30,6 +30,6 @@ def scalarVectorNTT (c : Poly8380417) (v : Array Poly8380417) : Array Poly838041
 
 /-- Algorithm 48, for a matrix given by its rows, each as long as the vector. -/
 def matrixVectorNTT (m : Array (Array Poly8380417)) (v : Array Poly8380417) : Array Poly8380417 :=
-  m.map fun row => (row.zipWith multiplyNTT v).foldl addNTT (Blk.ofFn 8 fun _ => 0)
+  m.map fun row => (row.zipWith multiplyNTT v).foldl addNTT (Blk.zero 8)
 
 end Sanguine.Ring
