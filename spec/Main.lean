@@ -60,11 +60,33 @@ def parseGen (args : List String) : Except String GenRequest := do
     | some n => return .suite suite seed n
     | none => throw "--count takes a decimal number"
 
-def gen (args : List String) : IO UInt32 :=
+/-- Writes cases 0 to `count - 1`. Exit code 1 if a model returns a fault. -/
+def writeCases (out : IO.FS.Stream) (suite : String) (seed : ByteArray) (count : Nat) : IO UInt32 := do
+  for case in [0:count] do
+    match Sanguine.Trace.genCase suite seed case with
+    | .ok lines => for line in lines do out.putStrLn line
+    | .error message =>
+      IO.eprintln s!"sanguine-spec: gen: {message}"
+      return 1
+  return 0
+
+def gen (args : List String) : IO UInt32 := do
   match parseGen args with
   | .error message => refuse message
-  | .ok (.suite name _ _) => refuse s!"suite {name} is not implemented yet"
-  | .ok (.plan ..) => refuse "gen --plan is not implemented yet"
+  | .ok (.suite name seed count) =>
+    if (Sanguine.Trace.script name 0).isNone then return ← refuse s!"suite {name} is not implemented yet"
+    writeCases (← IO.getStdout) name seed count
+  | .ok (.plan file tier out fresh) =>
+    match Sanguine.Trace.Plan.jobs (← IO.FS.readFile file) tier fresh with
+    | .error message => refuse s!"{file}: {message}"
+    | .ok jobs =>
+      IO.FS.createDirAll out
+      for job in jobs do
+        let code ← IO.FS.withFile (System.FilePath.mk out / job.file) .write fun handle =>
+          writeCases (.ofHandle handle) job.suite job.seed job.count
+        if code ≠ 0 then return code
+        IO.println s!"{job.file}: {job.count} cases"
+      return 0
 
 def golden (args : List String) : IO UInt32 :=
   match parseOptions ["--out"] args >>= (required · "--out") with

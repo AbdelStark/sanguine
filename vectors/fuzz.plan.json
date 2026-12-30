@@ -1,0 +1,39 @@
+{
+  "schema": "sanguine.vectors/v1",
+  "kind": "fuzz",
+  "fresh": {"pr": 1, "nightly": 4},
+  "suites": [
+    {
+      "suite": "hash",
+      "seeds": [
+        "4bc7473c50b9e8f864157b1a3ae48e08764f64bbdcbd4b8f1cfa757b367a7177",
+        "a8aebbd26bc59885671934684df69367807dce9a0140a2aea5539017d2f17df4"
+      ],
+      "cases": {"pr": 256, "nightly": 4096}
+    },
+    {
+      "suite": "ntt",
+      "seeds": [
+        "a0b14744a764b768192ffc3c083ed2f661795e05b8a1e0dfef188afded26d606",
+        "7f73a26f8079f1a6da86fbf7ef599f7f1ac232dab2aba175f5a636cb4e7bbb78"
+      ],
+      "cases": {"pr": 256, "nightly": 4096}
+    },
+    {
+      "suite": "mlkem",
+      "seeds": [
+        "6ff3503ed1bce5157e60a90a5b4192fb17a2210bf58c43463b472e37b9f0ef4a",
+        "6e6f0a38de8bf0ff6dcabd62352176efe5c9499af49245789be4fc846b6e21f8"
+      ],
+      "cases": {"pr": 48, "nightly": 768}
+    },
+    {
+      "suite": "signer",
+      "seeds": [
+        "5193180fb5ab0d96d7a053269f319f2ce887f71ed1169d9bb6ad10192d33e988",
+        "2ad95fa8f0c8836aeba3aa55893e545535ace22fc71d386b1a8ecf92038ee5d5"
+      ],
+      "cases": {"pr": 16, "nightly": 256}
+    }
+  ]
+}
