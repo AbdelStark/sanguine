@@ -1,4 +1,9 @@
-# sanguine
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="branding/logo/lockup-dark.svg">
+    <img src="branding/logo/lockup-light.svg" alt="sanguine" height="64">
+  </picture>
+</h1>
 
 A clean-room reference library for post-quantum cryptography in [Blood](https://github.com/anomalyco/blood), with no unsafe code and no foreign bindings, paired with a Lean 4 package that serves as executable specification, proof carrier and test oracle.
 
