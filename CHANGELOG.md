@@ -8,5 +8,5 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 - Apache License 2.0, which replaces the proposal `MIT OR Apache-2.0`.
 - Website with a landing page, guides and the specification, published from `main`.
-- Wasm module `sanguine.wasm`, Wasm ABI version 1, with `sg_abi_version`, `sg_session_new`, `sg_session_free` and `sg_marrow_mode`.
+- Wasm module `sanguine.wasm`, Wasm ABI version 1, with `sg_abi_version`, `sg_session_new`, `sg_session_free`, `sg_marrow_mode`, `sg_hash`, `sg_ntt` and `sg_trace_point`.
 - Lock file of the NIST ACVP vectors, tag `v1.1.0.44`, with `tools/vectors` to fetch and verify them.

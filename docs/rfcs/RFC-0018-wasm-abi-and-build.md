@@ -289,6 +289,9 @@ fails the export returns `-67`, no kernel runs and no buffer is written (WA-3, W
 | Polynomial modulo 8380417 | `sg_ntt` ring 2; the `in` fields of ids 204 and 205; `t`, `r` and `z` of ids 405 to 408 | `sanguine.ntt.is_canonical_8380417` on each polynomial |
 | Member of a fixed set or bound | Integer fields and restricted bytes: `bits`, `first` and `total` of id 104; `eta` of id 302; `kappa` of id 403; the hint bytes of id 408; the integer fields of ids 501 to 605 (a SHRINCS record names its parameter record by `profile`, and `counter` of id 605 is an 8-byte big-endian field, not an integer field) | Compared with the set or bound that the function's contract states |
 
+`total` of id 104 is at most `2^32 - 5`, so that `written` can count the framed output, and it is compared
+with the capacity of `out` before any byte is produced: a host value never sizes an allocation.
+
 The checks are made on public data and read every element, so they add no secret-dependent
 branch. `is_canonical_*` returns `false` for a window that contains `q`.
 
