@@ -143,9 +143,10 @@ test "mldsa.workspace.wiped.sign: signing leaves nothing in the workspace after 
         let after = zero_fields(w)
         destroy(move w)
         assert made is .Ok(_)
-        // Signing uses every field but `t1`.
-        let want = Vec.filled<bool>(20, false)
+        // Signing uses every field but `t1` and the last one.
+        let want = Vec.filled<bool>(21, false)
         want[4] = true
-        assert before == want && after == Vec.filled<bool>(20, true)
+        want[20] = true
+        assert before == want && after == Vec.filled<bool>(21, true)
     }
 }

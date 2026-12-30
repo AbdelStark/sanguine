@@ -9,7 +9,7 @@ priv linear struct Workspace {
     s2: Vec<i32>
     t0: Vec<i32>
     t1: Vec<i32>
-    // The vector that the matrix multiplies, in the NTT domain: `s1` or `y`.
+    // The vector that the matrix multiplies, in the NTT domain: `s1`, `y` or `z`.
     operand: Vec<i32>
     // The mask `y`, and `z` after the addition of `c s1`.
     z: Vec<i32>
@@ -31,6 +31,8 @@ priv linear struct Workspace {
     rho_pp: Vec<u8>
     w1_bytes: Vec<u8>
     c_tilde: Vec<u8>
+    // The commitment hash that verification computes.
+    c_tilde_check: Vec<u8>
 }
 
 priv fn new_workspace(params: sanguine.mldsa.Params) -> Workspace {
@@ -56,6 +58,7 @@ priv fn new_workspace(params: sanguine.mldsa.Params) -> Workspace {
         rho_pp: Vec.filled<u8>(64, 0u8)
         w1_bytes: Vec.filled<u8>(params.k * 32 * bitlen(w1_bound(params)), 0u8)
         c_tilde: Vec.filled<u8>(params.c_tilde_len, 0u8)
+        c_tilde_check: Vec.filled<u8>(params.c_tilde_len, 0u8)
     }
 }
 
@@ -81,6 +84,7 @@ priv fn wipe(mut w: Workspace) {
     sanguine.dialysis.scrub_bytes(mut w.rho_pp)
     sanguine.dialysis.scrub_bytes(mut w.w1_bytes)
     sanguine.dialysis.scrub_bytes(mut w.c_tilde)
+    sanguine.dialysis.scrub_bytes(mut w.c_tilde_check)
 }
 
 priv fn destroy(move w: Workspace) {
