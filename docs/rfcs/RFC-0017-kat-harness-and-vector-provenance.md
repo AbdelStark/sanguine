@@ -354,7 +354,8 @@ module has no export that runs a constructor alone, so the host runs the two ML-
 groups through the operation that begins with that constructor: `sg_transfuse` with 32 scripted
 bytes for `MlKemM`, and `sg_absorb` with an all-zero ciphertext of the set's length. It compares
 only whether the status is a rejection code (`-1` to `-4`) with `testPassed`, and discards the
-outputs.
+outputs. A case in which the module traps fails with the reason `fault`, and the host goes on with a new
+instance.
 
 Report `sanguine.kat-report/v1` (one document per directory):
 

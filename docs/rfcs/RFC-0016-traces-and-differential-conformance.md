@@ -541,7 +541,9 @@ no entry there; the signer answers `Missing` in both cases. Signer scripts run i
 only, as described under [Signer scripts](#signer-scripts); `--signer layer` is a usage error.
 No export returns the loop-bound constants, so the report has `constants.checked` `false`. This RFC requires of RFC-0018 that
 every export calls the same Blood function as the native binding table. A status that reports an argument outside a
-function's input range is a malformed record (TP-2), as on native. Parity means zero mismatches
+function's input range is a malformed record (TP-2), as on native. Each transform record goes through
+`sg_ntt` as well and is counted once. A trap is a mismatch of kind `outcome` with the outcome `trap`,
+and the host goes on with a new instance. In `reproduce`, the command is that of the Wasm host. Parity means zero mismatches
 and, for every point, a count of replayed records equal to the number of records of that point in
 the inputs. The host counts the input records itself, so the `wasm` job needs no native report.
 
