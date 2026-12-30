@@ -223,6 +223,9 @@ over stand-in records.
 | `check_secret(bytes)` | The same for secret keys. The payload of a returned `Rejection` carries no secret-derived value (AS-4). |
 | `derive(seed, mut secret, mut public)` | Precondition: the three lengths equal `sizes().seed`, `sizes().secret_key` and `sizes().public_key`. The only caller is `marrow.keygen`; a violation is a library defect and traps. Postcondition: both buffers hold the standard's encodings of the key pair determined by `seed`. Fails only with `Fault.LoopBound`; both buffers are zero on failure (LN-4). |
 
+`check_public` and `check_secret` have a default body in the trait: the length check, with the size
+from `sizes`. A profile with further checks writes its own body, which checks the length first.
+
 Implementations of the three `pulse` traits live in `pkg/sanguine/pulse/`; those of the three
 `clot` traits live in `pkg/sanguine/clot/` and name the type in full:
 
@@ -551,10 +554,12 @@ Considered because it removes one branch per call. Rejected: function values wit
    this RFC and to spec 03; add one fixture per operation the profile must not have; extend the
    `dispatch.*` tests. Removing a profile retires its code permanently.
 
-RISK: a trapping body for a function whose result is a typed or linear value was not compiled.
-Resolution: the issue that declares the first entry point records the accepted form in this
-section. If the toolchain accepts none, that entry point is declared together with its engine,
-and the fixtures that call it move to the engine's milestone.
+The accepted form of a stand-in body is `assert false` and nothing else. Blood 0.0.27 compiles it for
+every result type, typed and linear values included, and it stops with `assertion_failed` in debug
+and release builds. `transfuse` and `absorb` have this body themselves until their engine is merged,
+because their real bodies arrive with it. The 18 `Scheme` instances call one private stand-in per
+family, with the parameter record of the profile. While a stand-in exists, `blood lint` advises that
+its `needs` and `fails` rows are unused; the advice ends with the stand-in.
 
 ## Testing Strategy
 

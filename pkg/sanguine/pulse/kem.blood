@@ -1,0 +1,13 @@
+namespace sanguine.pulse
+
+// The two bodies are stand-ins: they trap until the ML-KEM engine exists (RFC-0003, rollout step 2).
+
+/// Makes a shared secret and the ciphertext that carries it to the owner of `ek`. FIPS 203 Algorithm 20. It draws
+/// `(MlKemM, 32)`.
+pub fn transfuse<P: Encoding + KemProfile>(ek: PublicKey<P>) -> (Ciphertext<P>, SharedSecret)
+    needs { sanguine.marrow.Marrow } fails { sanguine.marrow.Error, sanguine.Fault } { assert false }
+
+/// Recovers the shared secret from a ciphertext. FIPS 203 Algorithm 21. A ciphertext that was not made for `dk` gives
+/// 32 other bytes and no failure (MK-1).
+pub fn absorb<P: Encoding + KemProfile>(dk: SecretKey<P>, ct: Ciphertext<P>) -> SharedSecret
+    fails { sanguine.Fault } { assert false }
