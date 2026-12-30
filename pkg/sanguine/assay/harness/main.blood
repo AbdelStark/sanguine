@@ -1,7 +1,50 @@
 namespace sanguine.assay.harness
 
-pub fn main() fails { std.sys.IoError } {
-    provide { std.sys.Host } {
-        std.sys.Stdio.write_out("sanguine.assay.harness 0.1.0\n")?
+pub fn main() -> u8 {
+    provide { std.sys.Host } { execute(std.os.args()) }
+}
+
+pub fn execute(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } { exit_code(try run(args)) }
+
+// `true`: every check passed. `false`: at least one failed.
+pub fn exit_code(outcome: Result<bool, CannotRun>) -> u8 needs { std.sys.Stdio } {
+    match outcome {
+        .Ok(passed) => if passed { 0 } else { 1 },
+        .Err(e) => {
+            std.sys.Stdio.eprintln("sanguine-harness: ${e.message}")
+            2
+        }
     }
 }
+
+// What a runner returns when it has checked everything.
+pub struct Checked { passed: bool, report: std.json.Writer }
+
+priv fn run(args: Vec<str>) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { CannotRun } {
+    let command = parse(args)?
+    let Checked { passed, report } = match command {
+        .Kat(a) => kat(a)?,
+        .Check(a) => check(a)?,
+        .Golf(a) => golf(a)?,
+    }
+    publish(move report, command.report())?
+    passed
+}
+
+priv fn kat(a: Kat) -> Checked needs { std.sys.Fs } fails { CannotRun } {
+    require_path(a.dir)?
+    if a.lock is .Some(lock) { require_path(lock)? }
+    fail no_runner("kat")
+}
+
+priv fn check(a: Check) -> Checked needs { std.sys.Fs } fails { CannotRun } {
+    for input in a.inputs { require_path(input)? }
+    fail no_runner("check")
+}
+
+priv fn golf(a: Golf) -> Checked needs { std.sys.Fs, std.sys.Stdio } fails { CannotRun } {
+    let _ = read_input(a.file)?
+    fail no_runner("golf")
+}
+
+priv fn no_runner(command: str) -> CannotRun { CannotRun { message: "the command $command has no runner in this build" } }

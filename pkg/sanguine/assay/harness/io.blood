@@ -1,0 +1,30 @@
+namespace sanguine.assay.harness
+
+pub fn CannotRun.file(path: str, kind: std.sys.IoKind) -> CannotRun {
+    CannotRun { message: "$path: $kind" }
+}
+
+// Fails if nothing stands at `path`. `-` is standard input.
+pub fn require_path(path: str) needs { std.sys.Fs } fails { CannotRun } {
+    if path == "-" { return }
+    let found = try { std.sys.Fs.exists(path)? } catch { std.sys.IoError { kind, .. } => fail CannotRun.file(path, kind) }
+    if !found { fail CannotRun.file(path, .NotFound) }
+}
+
+// The bytes of a file, or of standard input for `-`.
+pub fn read_input(path: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Stdio } fails { CannotRun } {
+    try {
+        if path == "-" { std.bytes.Bytes.into_vec(std.sys.Stdio.read_all_bytes(std.u64.MAX)?) } else { std.sys.Fs.read(path)? }
+    } catch { std.sys.IoError { kind, .. } => fail CannotRun.file(path, kind) }
+}
+
+// Writes a report to the file of `--report`, or to standard output. `std.json.Writer` keeps the order in which
+// the members were added; hashes go through `std.enc.hex_str`, which is lower-case.
+pub fn publish(move report: std.json.Writer, file: Option<str>) needs { std.sys.Fs, std.sys.Stdio } fails { CannotRun } {
+    let text = report.finish()
+    text.push("\n")
+    let path = file ?? "<stdout>"
+    try {
+        if file.is_some() { std.sys.write_text(path, text)? } else { std.sys.Stdio.write_out(text)? }
+    } catch { std.sys.IoError { kind, .. } => fail CannotRun.file(path, kind) }
+}

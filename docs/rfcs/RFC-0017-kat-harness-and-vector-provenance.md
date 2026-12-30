@@ -500,6 +500,8 @@ fixtures (VP-2); the `vectors.*` tests are Node tests in `tools/vectors.test.mjs
 |---|---|---|
 | `oracle.kat.same_counts` | `sanguine-spec kat --classify` and `sanguine-harness kat` on each directory of the lock file | The classifier's counts equal the lock's `expected` and the Blood report has `counts_match` true: both implementations put every case in the same class (KG-2) |
 | `wasm.parity.kat` | The pull-request subset of the 14 directories the module can run and of `vectors/shrincs`, through `kat.mjs` | KG-1 to KG-3 hold against the lock file, as they do for the native run; the two runs are tied by the lock, and no job compares two reports |
+| `harness.cli.usage`, `harness.cli.no_runner`, `harness.cli.exit_codes` | Every command with missing, unknown, repeated and out-of-range arguments and with an absent path; a command whose runner is not built; one outcome of each kind | Exit 2 with the argument named and nothing on standard output; exit 2; exits 0, 1 and 2 |
+| `harness.report.bytes` | One report to standard output and through `--report` | Equal bytes, members in the order in which they were added |
 | `harness.kat.profile_without_vectors` | Full run on a SHRINCS manifest fixture whose `expected` has no entry for `ShrincsPlusRef`; on one whose entry has `in_scope` 0 | `result` `fail` in both cases (KG-3) |
 | `harness.kat.corrupted_expected` | Synthetic ML-KEM keyGen fixture with one hexadecimal digit of `ek` changed | One failure with `reason` `mismatch`, `member` `ek` and the offset of the changed byte; exit 1 |
 | `harness.kat.unknown_group` | Fixture whose group has `testType` `XYZ` | Every case of the group failed with `unknown_group`; exit 1; nothing skipped |
