@@ -54,9 +54,60 @@ pub fn slh_dsa_shake_256f() -> Params { set(.Shake, 32, 68, 17, 4, 9, 35, 49) }
 /// The stateless component of SHRINCS. It is not a set of FIPS 205.
 pub fn shrincs_stateless() -> Params { set(.Sha2, 16, 45, 5, 9, 13, 10, 24) }
 
+/// A record that has no constructor of its own, or `.None` unless rule SLH-1 holds. It computes `h`, `m`, `len1` and
+/// `len2`.
+pub fn Params.checked(family: Family, n: u64, d: u64, hp: u64, a: u64, k: u64, lg_w: u64) -> Option<Params> {
+    if n != 16 && n != 24 && n != 32 { return .None }
+    if lg_w != 4 && lg_w != 6 { return .None }
+    if hp < 1 || hp > 16 || a < 1 || a > 16 || k < 1 || k > 64 { return .None }
+    // The first two bounds on `d` keep the product small.
+    if d < 2 || d > 65 || (d - 1) * hp > 64 { return .None }
+    let len1 = 2 * n
+    // The digits of `lg_w` bits that cover `8 n` bits.
+    while (len1 - 1) * lg_w >= 8 * n { len1 = len1 - 1 }
+    // FIPS 205 Algorithm 1: the digits of the largest checksum.
+    let (len2, capacity) = (1u64, 1u64 << lg_w)
+    while capacity <= len1 * ((1u64 << lg_w) - 1) {
+        len2 = len2 + 1
+        capacity = capacity << lg_w
+    }
+    let m = ceil_bytes((d - 1) * hp) + ceil_bytes(hp) + ceil_bytes(k * a)
+    .Some(Params { family, n, h: d * hp, d, hp, a, k, lg_w, m, len1, len2 })
+}
+
+priv fn ceil_bytes(bits: u64) -> u64 { (bits + 7) >> 3 }
+
 pub fn Params.family(p: Params) -> Family { p.family }
 
 pub fn Params.n(p: Params) -> u64 { p.n }
+
+/// The height of the hypertree.
+pub fn Params.h(p: Params) -> u64 { p.h }
+
+/// The layers of the hypertree.
+pub fn Params.d(p: Params) -> u64 { p.d }
+
+/// The height of one XMSS tree.
+pub fn Params.hp(p: Params) -> u64 { p.hp }
+
+/// The height of one FORS tree.
+pub fn Params.a(p: Params) -> u64 { p.a }
+
+/// The number of FORS trees.
+pub fn Params.k(p: Params) -> u64 { p.k }
+
+/// Bits of a WOTS+ digit.
+pub fn Params.lg_w(p: Params) -> u64 { p.lg_w }
+
+/// Bytes of the message digest.
+pub fn Params.m(p: Params) -> u64 { p.m }
+
+pub fn Params.len1(p: Params) -> u64 { p.len1 }
+
+pub fn Params.len2(p: Params) -> u64 { p.len2 }
+
+/// The chains of a WOTS+ key.
+pub fn Params.len(p: Params) -> u64 { p.len1 + p.len2 }
 
 /// Bytes of a public key.
 pub fn Params.pk_len(p: Params) -> u64 { 2 * p.n }
@@ -65,4 +116,4 @@ pub fn Params.pk_len(p: Params) -> u64 { 2 * p.n }
 pub fn Params.sk_len(p: Params) -> u64 { 4 * p.n }
 
 /// Bytes of a signature: the randomizer, the FORS signature and the hypertree signature.
-pub fn Params.sig_len(p: Params) -> u64 { p.n * (1 + p.k * (p.a + 1) + p.h + p.d * (p.len1 + p.len2)) }
+pub fn Params.sig_len(p: Params) -> u64 { p.n * (1 + p.k * (p.a + 1) + p.h + p.d * Params.len(p)) }
