@@ -1,0 +1,8 @@
+// expect: trait_impl
+namespace neg.verify_on_kem_profile
+
+pub fn main() {}
+
+fn call(vk: sanguine.pulse.PublicKey<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlKem>>, ctx: sanguine.clot.Context, sig: sanguine.clot.Signature<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlKem>>) -> bool {
+    sanguine.clot.verify(vk, [], ctx, sig)
+}

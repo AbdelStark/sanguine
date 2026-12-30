@@ -1,0 +1,8 @@
+// expect: trait_impl
+namespace neg.keygen_on_shrincs_profile
+
+pub fn main() {}
+
+fn call() -> (sanguine.pulse.SecretKey<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>>, sanguine.pulse.PublicKey<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>>) needs { sanguine.marrow.Marrow } fails { sanguine.marrow.Error, sanguine.Fault } {
+    sanguine.marrow.keygen<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>>()?
+}

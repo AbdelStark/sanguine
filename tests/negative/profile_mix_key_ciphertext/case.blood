@@ -1,0 +1,8 @@
+// expect: type_mismatch
+namespace neg.profile_mix_key_ciphertext
+
+pub fn main() {}
+
+fn call(dk: sanguine.pulse.SecretKey<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlKem>>, ct: sanguine.pulse.Ciphertext<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.MlKem>>) -> sanguine.pulse.SharedSecret fails { sanguine.Fault } {
+    sanguine.pulse.absorb(dk, ct)?
+}

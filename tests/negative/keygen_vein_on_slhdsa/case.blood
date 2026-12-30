@@ -1,0 +1,8 @@
+// expect: trait_impl
+namespace neg.keygen_vein_on_slhdsa
+
+pub fn main() {}
+
+fn call(structure: sanguine.clot.Structure) -> (sanguine.pulse.SecretKey<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S>>, sanguine.pulse.PublicKey<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S>>) needs { sanguine.marrow.Marrow, sanguine.clot.VeinState } fails { sanguine.marrow.Error } {
+    sanguine.marrow.keygen_vein<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S>>(structure)?
+}

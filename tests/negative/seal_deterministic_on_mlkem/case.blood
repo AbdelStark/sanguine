@@ -1,0 +1,8 @@
+// expect: trait_impl
+namespace neg.seal_deterministic_on_mlkem
+
+pub fn main() {}
+
+fn call(sk: sanguine.pulse.SecretKey<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlKem>>, ctx: sanguine.clot.Context) -> sanguine.clot.Signature<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlKem>> fails { sanguine.Fault } {
+    sanguine.clot.seal_deterministic(sk, [], ctx)?
+}

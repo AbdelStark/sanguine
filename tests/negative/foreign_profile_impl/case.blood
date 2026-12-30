@@ -1,0 +1,9 @@
+// expect: orphan_impl
+namespace neg.foreign_profile_impl
+
+pub fn main() {}
+
+// Another package may implement the trait for a type of its own, and not for a profile of the library.
+impl sanguine.pulse.KemProfile for sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa> {
+    fn kem() -> sanguine.mlkem.Params { sanguine.mlkem.ml_kem_512() }
+}

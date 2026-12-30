@@ -1,0 +1,8 @@
+// expect: trait_impl
+namespace neg.transfuse_on_slhdsa
+
+pub fn main() {}
+
+fn call(ek: sanguine.pulse.PublicKey<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S>>) -> (sanguine.pulse.Ciphertext<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S>>, sanguine.pulse.SharedSecret) needs { sanguine.marrow.Marrow } fails { sanguine.marrow.Error, sanguine.Fault } {
+    sanguine.pulse.transfuse(ek)?
+}

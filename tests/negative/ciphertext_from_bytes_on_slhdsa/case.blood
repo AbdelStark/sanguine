@@ -1,0 +1,8 @@
+// expect: trait_impl
+namespace neg.ciphertext_from_bytes_on_slhdsa
+
+pub fn main() {}
+
+fn call(bytes: [u8]) -> sanguine.pulse.Ciphertext<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S>> needs { sanguine.assay.Assay } fails { sanguine.assay.Rejected } {
+    sanguine.pulse.Ciphertext.from_bytes<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S>>(bytes)?
+}

@@ -1,0 +1,7 @@
+Package {
+    name: "neg.foreign_namespace_forge"
+    version: "0.0.0"
+    entry: "neg.foreign_namespace_forge.main"
+    caps: []
+    deps: [Dep { name: "sanguine" }]
+}
