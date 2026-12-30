@@ -1,0 +1,2 @@
+1
+pkg/sanguine/wasm/abi.blood:3: zero-unsafe: ZU-2 name sg_abi_version is not in the symbols of the manifest

@@ -1,0 +1,2 @@
+1
+pkg/sanguine/package.blood:5: zero-unsafe: ZU-3 key ffi outside the Wasm package

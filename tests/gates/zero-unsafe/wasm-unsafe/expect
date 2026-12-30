@@ -1,0 +1,2 @@
+1
+pkg/sanguine/wasm/abi.blood:3: zero-unsafe: ZU-2 token std.Unsafe

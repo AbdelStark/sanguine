@@ -1,0 +1,2 @@
+1
+pkg/sanguine/wasm/package.blood:6: zero-unsafe: ZU-3 symbol host_entropy does not match sg_[a-z0-9_]+

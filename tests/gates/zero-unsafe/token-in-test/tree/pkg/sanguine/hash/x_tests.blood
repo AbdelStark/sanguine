@@ -1,0 +1,4 @@
+namespace sanguine.hash
+
+@export("sg_x")
+pub fn x() -> u32 { 0 }

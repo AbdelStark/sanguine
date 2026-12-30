@@ -56,6 +56,12 @@ test("a gate without fixtures, or one that passes on a missing root, fails", () 
   assert.equal(run({ "tools/gate/sample": gate.replace("exit 2", "exit 0") }), 1);
 });
 
+test("a gate that accepts --map must refuse a map that is not JSON", () => {
+  const withMap = (code) => gate.replace("[ -d", `[ "$1" = "--map" ] && exit ${code}\n[ -d`);
+  assert.equal(run({ "tools/gate/sample": withMap(2) }), 0);
+  assert.equal(run({ "tools/gate/sample": withMap(0) }), 1);
+});
+
 test("arguments are passed with the case directory filled in", () => {
   const args = "--map\n{case}/map.json\n";
   assert.equal(run({ "tests/gates/sample/bad/args": args }), 1);

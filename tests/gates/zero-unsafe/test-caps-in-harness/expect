@@ -1,0 +1,2 @@
+1
+pkg/sanguine/assay/harness/package.blood:5: zero-unsafe: ZU-5 test_caps is allowed only in the library manifest, as [.Random]

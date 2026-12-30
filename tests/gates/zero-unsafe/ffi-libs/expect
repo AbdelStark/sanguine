@@ -1,0 +1,2 @@
+1
+pkg/sanguine/wasm/package.blood:5: zero-unsafe: ZU-3 ffi has more than symbols and common: Link { ld_flags: ["--allow-undefined"] }

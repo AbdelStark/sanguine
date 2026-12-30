@@ -67,7 +67,7 @@ jobs:
         run: |
           echo "### gates" >> "$GITHUB_STEP_SUMMARY"
           status=0
-          for gate in release; do
+          for gate in zero-unsafe release; do
             if tools/gate/$gate; then result=passed; else result="failed with exit $?"; status=1; fi
             echo "- $gate: $result" | tee -a "$GITHUB_STEP_SUMMARY"
           done

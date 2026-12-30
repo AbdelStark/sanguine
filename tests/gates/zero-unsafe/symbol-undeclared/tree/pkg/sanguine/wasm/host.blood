@@ -1,0 +1,5 @@
+namespace sanguine.wasm
+
+extern service Host {
+    fn entropy(mut out: [u8]) -> i32 = "sg_host_entropy"
+}
