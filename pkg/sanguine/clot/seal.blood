@@ -1,31 +1,54 @@
 namespace sanguine.clot
 
-// Every arm is a stand-in: it traps until the engine of its scheme exists (RFC-0003, rollout step 2).
-
 /// Signs with fresh randomness. ML-DSA: FIPS 204 Algorithm 2, which draws `(MlDsaRnd, 32)`. SLH-DSA: FIPS 205
 /// Algorithm 22, which draws `(SlhAddRnd, n)`.
 pub fn seal<P: sanguine.pulse.Encoding + SigProfile>(sk: sanguine.pulse.SecretKey<P>, message: [u8], ctx: Context) -> Signature<P>
     needs { sanguine.marrow.Marrow } fails { sanguine.marrow.Error, sanguine.Fault } {
-    match SigProfile.sig<P>() {
-        .MlDsa { .. } => { assert false },
-        .SlhDsa { .. } => { assert false },
+    let (purpose, len) = match SigProfile.sig<P>() {
+        .MlDsa { .. } => (sanguine.marrow.Purpose.MlDsaRnd, 32u64),
+        .SlhDsa { params } => (sanguine.marrow.Purpose.SlhAddRnd, sanguine.slhdsa.Params.n(params)),
     }
+    let drawn = Vec.filled<u8>(len, 0u8)
+    // A failed draw leaves the bytes zero (MR-1).
+    sanguine.marrow.Marrow.draw(purpose, mut drawn)?
+    let rnd = sanguine.dialysis.WholeBlood.from_bytes(move drawn)
+    defer { sanguine.dialysis.scrub(move rnd) }
+    seal_with<P>(sk, message, ctx, .Some(rnd.expose()))?
 }
 
 /// The deterministic variant of the same algorithms. Equal inputs give equal signatures.
 pub fn seal_deterministic<P: sanguine.pulse.Encoding + SigProfile>(sk: sanguine.pulse.SecretKey<P>, message: [u8], ctx: Context) -> Signature<P>
     fails { sanguine.Fault } {
-    match SigProfile.sig<P>() {
-        .MlDsa { .. } => { assert false },
-        .SlhDsa { .. } => { assert false },
-    }
+    seal_with<P>(sk, message, ctx, .None)?
 }
 
 /// `false` for every invalid signature, whatever the reason.
 pub fn verify<P: sanguine.pulse.Encoding + VerifyProfile>(vk: sanguine.pulse.PublicKey<P>, message: [u8], ctx: Context, sig: Signature<P>) -> bool {
     match VerifyProfile.verifier<P>() {
-        .MlDsa { .. } => { assert false },
-        .SlhDsa { .. } => { assert false },
+        .MlDsa { params } => sanguine.mldsa.derand.verify(params, sanguine.pulse.PublicKey.as_bytes(vk), bind_message(ctx, message), sig.bytes),
+        .SlhDsa { params } => sanguine.slhdsa.derand.verify(params, bind_message(ctx, message), sig.bytes, sanguine.pulse.PublicKey.as_bytes(vk)),
+        // Stand-in: it traps until the engine exists (RFC-0003, rollout step 2).
         .Shrincs { .. } => { assert false },
     }
+}
+
+// Without `rnd` it is the deterministic variant: ML-DSA takes 32 zero bytes, and SLH-DSA takes `PK.seed` itself.
+priv fn seal_with<P: sanguine.pulse.Encoding + SigProfile>(sk: sanguine.pulse.SecretKey<P>, message: [u8], ctx: Context, rnd: Option<[u8]>) -> Signature<P>
+    fails { sanguine.Fault } {
+    let bytes = Vec.filled<u8>(sanguine.pulse.Encoding.sizes<P>().signature_max, 0u8)
+    let (key, bound, zeros) = (sanguine.pulse.SecretKey.expose(sk), bind_message(ctx, message), Vec.filled<u8>(32, 0u8))
+    match SigProfile.sig<P>() {
+        .MlDsa { params } => sanguine.mldsa.derand.sign(params, key, bound, rnd ?? zeros, mut bytes)?,
+        .SlhDsa { params } => sanguine.slhdsa.derand.sign(params, bound, key, rnd, mut bytes),
+    }
+    Signature { bytes }
+}
+
+// The message with its context in pure mode: FIPS 204 Algorithm 2 line 10 and FIPS 205 Algorithm 22 line 8. A context
+// has at most 255 bytes, so its length fits one byte.
+priv fn bind_message(ctx: Context, message: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = [0, ctx.bytes.len().to_u8()]
+    for b in ctx.bytes { out.push(b) }
+    for b in message { out.push(b) }
+    out
 }
