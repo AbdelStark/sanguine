@@ -1,0 +1,156 @@
+namespace sanguine.hash
+
+test "hash.oracle.random: SHA-3 and SHAKE equal the standard library, one-shot and incremental" {
+    let rng = std.rand.seeded(5)
+    for seed in 0u64..1000 {
+        let data = std.rand.stream_bytes(seed, rng.next() % 1025)
+        let cut = rng.next() % (data.len() + 1)
+        let len = 1 + rng.next() % 400
+        let room: [u8; 400] = [0; 400]
+
+        let digest256 = std.crypto.sha3_256(data)
+        assert sha3_256(data) == digest256
+        sha3_256_into(data, mut room[..32])
+        assert room[..32] == digest256
+        let h256 = Sha3_256.new()
+        Sha3_256.update(mut h256, data[..cut])
+        Sha3_256.update(mut h256, data[cut..])
+        assert Sha3_256.finish(mut h256) == digest256
+        // The hasher is back in its initial state.
+        Sha3_256.update(mut h256, data)
+        assert Sha3_256.finish(mut h256) == digest256
+
+        let digest512 = std.crypto.sha3_512(data)
+        assert sha3_512(data) == digest512
+        sha3_512_into(data, mut room[..64])
+        assert room[..64] == digest512
+        let h512 = Sha3_512.new()
+        Sha3_512.update(mut h512, data[..cut])
+        Sha3_512.update(mut h512, data[cut..])
+        assert Sha3_512.finish(mut h512) == digest512
+        // The hasher is back in its initial state.
+        Sha3_512.update(mut h512, data)
+        assert Sha3_512.finish(mut h512) == digest512
+
+        let xof128 = std.crypto.shake128(data, len)
+        shake128(data, mut room[..len])
+        assert room[..len] == xof128
+        let x128 = Shake128.new()
+        Shake128.absorb(mut x128, data[..cut])
+        Shake128.absorb(mut x128, data[cut..])
+        Shake128.squeeze(mut x128, mut room[..len])
+        assert room[..len] == xof128
+
+        let xof256 = std.crypto.shake256(data, len)
+        shake256(data, mut room[..len])
+        assert room[..len] == xof256
+        let x256 = Shake256.new()
+        Shake256.absorb(mut x256, data[..cut])
+        Shake256.absorb(mut x256, data[cut..])
+        Shake256.squeeze(mut x256, mut room[..len])
+        assert room[..len] == xof256
+    }
+}
+
+test "hash.shake.resqueeze: any split of the output gives the same bytes" {
+    let seed = std.rand.stream_bytes(6, 200)
+    let whole128 = std.crypto.shake128(seed, 300)
+    for first in [7u64, 168, 136, 1] {
+        let x = Shake128.new()
+        Shake128.absorb(mut x, seed)
+        let out: [u8; 300] = [0; 300]
+        // An empty request takes nothing.
+        Shake128.squeeze(mut x, mut out[..0])
+        if first == 1 {
+            for i in 0u64..300 { Shake128.squeeze(mut x, mut out[i..i + 1]) }
+        } else {
+            Shake128.squeeze(mut x, mut out[..first])
+            Shake128.squeeze(mut x, mut out[first..])
+        }
+        assert out[..] == whole128
+    }
+    let whole256 = std.crypto.shake256(seed, 300)
+    for first in [7u64, 168, 136, 1] {
+        let x = Shake256.new()
+        Shake256.absorb(mut x, seed)
+        let out: [u8; 300] = [0; 300]
+        // An empty request takes nothing.
+        Shake256.squeeze(mut x, mut out[..0])
+        if first == 1 {
+            for i in 0u64..300 { Shake256.squeeze(mut x, mut out[i..i + 1]) }
+        } else {
+            Shake256.squeeze(mut x, mut out[..first])
+            Shake256.squeeze(mut x, mut out[first..])
+        }
+        assert out[..] == whole256
+    }
+}
+
+fn is_new(s: Sponge, rate: u64, suffix: u8) -> bool {
+    for lane in s.lanes { if lane != 0 { return false } }
+    s.rate == rate && s.suffix == suffix && s.pos == 0 && !s.squeezing
+}
+
+test "hash.erasure: SHA-3 and SHAKE leave no input in a finished or wiped value" {
+    let ones = Vec.filled<u8>(200, 0xffu8)
+    let out: [u8; 64] = [0; 64]
+    for len in [0u64, 32] {
+        let h = Sha3_256.new()
+        Sha3_256.update(mut h, ones)
+        assert !is_new(h.s, 136, 0x06)
+        Sha3_256.finish_into(mut h, mut out[..len])
+        assert is_new(h.s, 136, 0x06)
+    }
+    let h256 = Sha3_256.new()
+    Sha3_256.update(mut h256, ones)
+    Sha3_256.wipe(mut h256)
+    assert is_new(h256.s, 136, 0x06)
+    for len in [0u64, 64] {
+        let h = Sha3_512.new()
+        Sha3_512.update(mut h, ones)
+        assert !is_new(h.s, 72, 0x06)
+        Sha3_512.finish_into(mut h, mut out[..len])
+        assert is_new(h.s, 72, 0x06)
+    }
+    let h512 = Sha3_512.new()
+    Sha3_512.update(mut h512, ones)
+    Sha3_512.wipe(mut h512)
+    assert is_new(h512.s, 72, 0x06)
+    let x128 = Shake128.new()
+    Shake128.absorb(mut x128, ones)
+    Shake128.squeeze(mut x128, mut out)
+    assert !is_new(x128.s, 168, 0x1f)
+    Shake128.wipe(mut x128)
+    assert is_new(x128.s, 168, 0x1f)
+    let x256 = Shake256.new()
+    Shake256.absorb(mut x256, ones)
+    Shake256.squeeze(mut x256, mut out)
+    assert !is_new(x256.s, 136, 0x1f)
+    Shake256.wipe(mut x256)
+    assert is_new(x256.s, 136, 0x1f)
+}
+
+@budget(max_heap_allocs: 0)
+fn sponges_without_heap(data: [u8], mut out: [u8]) {
+    let h256 = Sha3_256.new()
+    Sha3_256.update(mut h256, data)
+    let _ = Sha3_256.finish(mut h256)
+    Sha3_256.finish_into(mut h256, mut out[..32])
+    let h512 = Sha3_512.new()
+    Sha3_512.update(mut h512, data)
+    let _ = Sha3_512.finish(mut h512)
+    Sha3_512.finish_into(mut h512, mut out[..64])
+    let x128 = Shake128.new()
+    Shake128.absorb(mut x128, data)
+    Shake128.squeeze(mut x128, mut out)
+    let x256 = Shake256.new()
+    Shake256.absorb(mut x256, data)
+    Shake256.squeeze(mut x256, mut out)
+}
+
+test "hash.zero_alloc: SHA-3 and SHAKE do not use the heap" {
+    let data = std.rand.stream_bytes(7, 300)
+    let out: [u8; 300] = [0; 300]
+    sponges_without_heap(data, mut out)
+    assert out[..] == std.crypto.shake256(data, 300)
+}

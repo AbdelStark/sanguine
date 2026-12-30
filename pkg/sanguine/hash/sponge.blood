@@ -1,0 +1,171 @@
+namespace sanguine.hash
+
+// The sponge of FIPS 202 section 4 over whole bytes. Private, so that no caller can build one with a rate and a
+// suffix that no standard defines. `pos` is the next byte of the rate to absorb into or to squeeze from.
+priv struct Sponge { lanes: [u64; 25], rate: u64, suffix: u8, pos: u64, squeezing: bool }
+
+priv fn Sponge.new(rate: u64, suffix: u8) -> Sponge { Sponge { lanes: [0; 25], rate, suffix, pos: 0, squeezing: false } }
+
+priv fn Sponge.absorb(mut s: Sponge, data: [u8]) {
+    assert !s.squeezing
+    let at = 0u64
+    while at < data.len() {
+        if s.pos % 8 == 0 && data.len() - at >= 8 {
+            let lane = 0u64
+            for i in 0u64..8 { lane |= data[at + i].to_u64() << (8 * i) }
+            s.lanes[s.pos / 8] ^= lane
+            s.pos += 8
+            at += 8
+        } else {
+            s.lanes[s.pos / 8] ^= data[at].to_u64() << (8 * (s.pos % 8))
+            s.pos += 1
+            at += 1
+        }
+        if s.pos == s.rate {
+            keccak_f1600(mut s.lanes)
+            s.pos = 0
+        }
+    }
+}
+
+// The first call pads (FIPS 202 section 5.1). Every rate is a multiple of 8, so the last bit of the padding is
+// the highest bit of a lane.
+priv fn Sponge.squeeze(mut s: Sponge, mut out: [u8]) {
+    if !s.squeezing {
+        s.lanes[s.pos / 8] ^= s.suffix.to_u64() << (8 * (s.pos % 8))
+        s.lanes[s.rate / 8 - 1] ^= 0x80u64 << 56
+        keccak_f1600(mut s.lanes)
+        s.pos = 0
+        s.squeezing = true
+    }
+    let at = 0u64
+    while at < out.len() {
+        if s.pos == s.rate {
+            keccak_f1600(mut s.lanes)
+            s.pos = 0
+        }
+        let lane = s.lanes[s.pos / 8]
+        if s.pos % 8 == 0 && out.len() - at >= 8 {
+            for i in 0u64..8 { out[at + i] = (lane >> (8 * i)).to_u8() }
+            s.pos += 8
+            at += 8
+        } else {
+            out[at] = (lane >> (8 * (s.pos % 8))).to_u8()
+            s.pos += 1
+            at += 1
+        }
+    }
+}
+
+// Back to the value of `new`.
+priv fn Sponge.wipe(mut s: Sponge) {
+    sanguine.dialysis.scrub_u64(mut s.lanes)
+    s.pos = 0
+    s.squeezing = false
+}
+
+pub struct Shake128 { priv s: Sponge }
+
+pub fn Shake128.new() -> Shake128 { Shake128 { s: Sponge.new(168, 0x1f) } }
+
+// Only before the first `squeeze`.
+pub fn Shake128.absorb(mut x: Shake128, data: [u8]) { Sponge.absorb(mut x.s, data) }
+
+// The next bytes of the output. Does not erase: the value stays live until `wipe` (HS-3).
+pub fn Shake128.squeeze(mut x: Shake128, mut out: [u8]) { Sponge.squeeze(mut x.s, mut out) }
+
+pub fn Shake128.wipe(mut x: Shake128) { Sponge.wipe(mut x.s) }
+
+pub fn shake128(data: [u8], mut out: [u8]) {
+    let x = Shake128.new()
+    Shake128.absorb(mut x, data)
+    Shake128.squeeze(mut x, mut out)
+    Shake128.wipe(mut x)
+}
+
+pub struct Shake256 { priv s: Sponge }
+
+pub fn Shake256.new() -> Shake256 { Shake256 { s: Sponge.new(136, 0x1f) } }
+
+// Only before the first `squeeze`.
+pub fn Shake256.absorb(mut x: Shake256, data: [u8]) { Sponge.absorb(mut x.s, data) }
+
+// The next bytes of the output. Does not erase: the value stays live until `wipe` (HS-3).
+pub fn Shake256.squeeze(mut x: Shake256, mut out: [u8]) { Sponge.squeeze(mut x.s, mut out) }
+
+pub fn Shake256.wipe(mut x: Shake256) { Sponge.wipe(mut x.s) }
+
+pub fn shake256(data: [u8], mut out: [u8]) {
+    let x = Shake256.new()
+    Shake256.absorb(mut x, data)
+    Shake256.squeeze(mut x, mut out)
+    Shake256.wipe(mut x)
+}
+
+pub struct Sha3_256 { priv s: Sponge }
+
+pub fn Sha3_256.new() -> Sha3_256 { Sha3_256 { s: Sponge.new(136, 0x06) } }
+
+pub fn Sha3_256.update(mut h: Sha3_256, data: [u8]) { Sponge.absorb(mut h.s, data) }
+
+// Public data only: gives no erasure guarantee (HS-4).
+pub fn Sha3_256.finish(mut h: Sha3_256) -> [u8; 32] {
+    let out: [u8; 32] = [0; 32]
+    Sha3_256.finish_into(mut h, mut out)
+    out
+}
+
+// Writes the leading bytes of the digest and erases the hasher (HS-3).
+pub fn Sha3_256.finish_into(mut h: Sha3_256, mut out: [u8]) requires out.len() <= 32 {
+    Sponge.squeeze(mut h.s, mut out)
+    Sponge.wipe(mut h.s)
+}
+
+pub fn Sha3_256.wipe(mut h: Sha3_256) { Sponge.wipe(mut h.s) }
+
+// Public data only.
+pub fn sha3_256(data: [u8]) -> [u8; 32] {
+    let h = Sha3_256.new()
+    Sha3_256.update(mut h, data)
+    Sha3_256.finish(mut h)
+}
+
+pub fn sha3_256_into(data: [u8], mut out: [u8]) requires out.len() <= 32 {
+    let h = Sha3_256.new()
+    Sha3_256.update(mut h, data)
+    Sha3_256.finish_into(mut h, mut out)
+}
+
+pub struct Sha3_512 { priv s: Sponge }
+
+pub fn Sha3_512.new() -> Sha3_512 { Sha3_512 { s: Sponge.new(72, 0x06) } }
+
+pub fn Sha3_512.update(mut h: Sha3_512, data: [u8]) { Sponge.absorb(mut h.s, data) }
+
+// Public data only: gives no erasure guarantee (HS-4).
+pub fn Sha3_512.finish(mut h: Sha3_512) -> [u8; 64] {
+    let out: [u8; 64] = [0; 64]
+    Sha3_512.finish_into(mut h, mut out)
+    out
+}
+
+// Writes the leading bytes of the digest and erases the hasher (HS-3).
+pub fn Sha3_512.finish_into(mut h: Sha3_512, mut out: [u8]) requires out.len() <= 64 {
+    Sponge.squeeze(mut h.s, mut out)
+    Sponge.wipe(mut h.s)
+}
+
+pub fn Sha3_512.wipe(mut h: Sha3_512) { Sponge.wipe(mut h.s) }
+
+// Public data only.
+pub fn sha3_512(data: [u8]) -> [u8; 64] {
+    let h = Sha3_512.new()
+    Sha3_512.update(mut h, data)
+    Sha3_512.finish(mut h)
+}
+
+pub fn sha3_512_into(data: [u8], mut out: [u8]) requires out.len() <= 64 {
+    let h = Sha3_512.new()
+    Sha3_512.update(mut h, data)
+    Sha3_512.finish_into(mut h, mut out)
+}
