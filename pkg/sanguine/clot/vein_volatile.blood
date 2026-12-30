@@ -1,0 +1,97 @@
+namespace sanguine.clot
+
+/// Puts a key of `VeinState.Volatile` into any condition that a signer can meet. Test equipment.
+pub service VeinState.VolatileControl {
+    /// The record is lost: `reserve` answers `Missing` and `enroll` answers `Known`.
+    fn lose(key: KeyId);
+    fn mark_uncertain(key: KeyId);
+    fn exhaust(key: KeyId);
+    /// The next `enroll` or `reserve` that would write fails.
+    fn fail_next_write();
+    /// Moves an active record forward to `counter`, for the replay of vectors. `false` if it did not move.
+    fn seek(key: KeyId, counter: u64) -> bool;
+    /// The next counter of an active record.
+    fn peek(key: KeyId) -> Option<u64>;
+}
+
+// An active record has `next < capacity`. No operation leads from the other three back to it.
+@derive(Copy)
+priv enum VeinRecord { Active { next: u64, capacity: u64 }, Uncertain, Exhausted, Lost }
+
+// A list with a search is enough for the few keys of a test or a demonstration.
+priv struct VeinStore { records: Vec<(KeyId, VeinRecord)>, failing: bool }
+
+priv fn record_at(next: u64, capacity: u64) -> VeinRecord { if next < capacity { .Active { next, capacity } } else { .Exhausted } }
+
+priv fn find(st: VeinStore, key: KeyId) -> Option<VeinRecord> {
+    for (k, record) in st.records { if k == key { return .Some(record) } }
+    .None
+}
+
+// Changes the record of a key. A key without a record stays without one.
+priv fn store(mut st: VeinStore, key: KeyId, to: VeinRecord) {
+    for i in 0..st.records.len() { if st.records[i].0 == key { st.records[i].1 = to } }
+}
+
+/// Keeps the counters in memory. They end with the `provide` block, the process or the Wasm instance, and then every
+/// key answers `Missing`. It is for tests, demonstrations and the playground. A key that has signed here and is
+/// generated again from the same seed in a new store starts at counter 0 again, which reveals one-time keys.
+pub layer VeinState.Volatile: VeinState, VeinState.VolatileControl {
+    let state: std.sync.Shared<std.sync.Mutex<VeinStore>> = std.sync.Shared.new_mutex<VeinStore>(VeinStore { records: [], failing: false })
+
+    fn enroll(key: KeyId, capacity: u64) -> Enrollment {
+        std.sync.Shared.with_mutex<VeinStore, Enrollment>(state) { mut st =>
+            if find(st, key).is_some() {
+                .Known
+            } else if capacity == 0 {
+                .Refused
+            } else if st.failing {
+                st.failing = false
+                .Refused
+            } else {
+                st.records.push((key, .Active { next: 0, capacity }))
+                .Enrolled
+            }
+        }
+    }
+    fn reserve(key: KeyId) -> Reservation {
+        std.sync.Shared.with_mutex<VeinStore, Reservation>(state) { mut st =>
+            match find(st, key) {
+                .None => .Missing,
+                .Some(.Lost) => .Missing,
+                .Some(.Uncertain) => .Uncertain,
+                .Some(.Exhausted) => .Exhausted,
+                .Some(.Active { next, capacity }) => {
+                    if st.failing {
+                        st.failing = false
+                        store(mut st, key, .Uncertain)
+                        .Uncertain
+                    } else {
+                        store(mut st, key, record_at(next + 1, capacity))
+                        .Reserved { counter: next }
+                    }
+                },
+            }
+        }
+    }
+    // A lost record stays. Without it the key could be enrolled again and give out counter 0 twice (SM-1).
+    fn lose(key: KeyId) { std.sync.Shared.with_mutex<VeinStore, ()>(state) { mut st => store(mut st, key, .Lost) } }
+    fn mark_uncertain(key: KeyId) { std.sync.Shared.with_mutex<VeinStore, ()>(state) { mut st => store(mut st, key, .Uncertain) } }
+    fn exhaust(key: KeyId) { std.sync.Shared.with_mutex<VeinStore, ()>(state) { mut st => store(mut st, key, .Exhausted) } }
+    fn fail_next_write() { std.sync.Shared.with_mutex<VeinStore, ()>(state) { mut st => st.failing = true } }
+    fn seek(key: KeyId, counter: u64) -> bool {
+        std.sync.Shared.with_mutex<VeinStore, bool>(state) { mut st =>
+            if find(st, key) is .Some(.Active { next, capacity }) && counter >= next {
+                store(mut st, key, record_at(counter, capacity))
+                true
+            } else {
+                false
+            }
+        }
+    }
+    fn peek(key: KeyId) -> Option<u64> {
+        std.sync.Shared.with_mutex<VeinStore, Option<u64>>(state) { mut st =>
+            if find(st, key) is .Some(.Active { next, .. }) { .Some(next) } else { .None }
+        }
+    }
+}
