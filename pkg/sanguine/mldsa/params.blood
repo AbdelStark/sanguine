@@ -42,3 +42,17 @@ pub fn Params.sk_len(p: Params) -> u64 {
 
 /// Bytes of a signature: the commitment hash, `z` and the hint.
 pub fn Params.sig_len(p: Params) -> u64 { p.c_tilde_len + 32 * p.l * (1 + p.gamma1_bits) + p.omega + p.k }
+
+pub const SEED_BYTES: u64 = 32
+pub const RND_BYTES: u64 = 32
+
+// The least bounds that FIPS 204 Appendix C, Table 3 permits. The Lean model has the same.
+
+/// Bytes of the XOF for one polynomial of the matrix.
+pub const MLDSA_REJ_NTT_POLY_MAX_BYTES: u64 = 894
+/// Bytes of the XOF for one polynomial of `s1` or `s2`.
+pub const MLDSA_REJ_BOUNDED_POLY_MAX_BYTES: u64 = 481
+/// Bytes of the XOF for one challenge, with the 8 bytes of signs.
+pub const MLDSA_SAMPLE_IN_BALL_MAX_BYTES: u64 = 221
+/// Iterations of the signing loop.
+pub const MLDSA_SIGN_MAX_ITERATIONS: u64 = 814
