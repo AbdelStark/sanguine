@@ -31,12 +31,6 @@ priv fn run(args: Vec<str>) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { 
     passed
 }
 
-priv fn kat(a: Kat) -> Checked needs { std.sys.Fs } fails { CannotRun } {
-    require_path(a.dir)?
-    if a.lock is .Some(lock) { require_path(lock)? }
-    fail no_runner("kat")
-}
-
 priv fn check(a: Check) -> Checked needs { std.sys.Fs } fails { CannotRun } {
     for input in a.inputs { require_path(input)? }
     fail no_runner("check")

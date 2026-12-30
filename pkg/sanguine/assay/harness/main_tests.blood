@@ -34,7 +34,7 @@ test "harness.cli.usage: a usage error exits 2, names the argument and prints no
 
 test "harness.cli.no_runner: a command without a runner exits 2" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
-        for line in ["kat d --subset full --case 1/2 --report r", "check d d/f - --tier nightly --coverage all", "golf d/f --report r"] {
+        for line in ["check d d/f - --tier nightly --coverage all", "golf d/f --report r"] {
             assert refused(line)?.contains("no runner in this build")
         }
         assert !std.sys.Fs.exists("r")?
