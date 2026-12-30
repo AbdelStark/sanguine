@@ -1,14 +1,9 @@
 namespace sanguine.wasm
 
-const OK: i32 = 0
-const UNAVAILABLE: i32 = -18
-const NO_SESSION: i32 = -64
-const INVALID: i32 = -67
-
 struct Session { mode: u32, drawn: [u8; 16] }
 
 fn put_back(h: u64, move s: Session) -> i32 {
-    match std.hot.try_box_put<Session>(h, move s) { .Some(_) => NO_SESSION, .None => OK }
+    match std.hot.try_box_put<Session>(h, move s) { .Some(_) => sanguine.wasm.abi.NO_SESSION, .None => sanguine.wasm.abi.OK }
 }
 
 /// Returns the handle of a new session in Live mode, or 0 when none can be allocated.
@@ -19,27 +14,27 @@ pub fn session_new() -> u64 {
 
 @export("sg_session_free")
 pub fn session_free(h: u64) -> i32 {
-    if std.hot.try_box_drop<Session>(h) { OK } else { NO_SESSION }
+    if std.hot.try_box_drop<Session>(h) { sanguine.wasm.abi.OK } else { sanguine.wasm.abi.NO_SESSION }
 }
 
 /// Selects the entropy layer: 0 live, 1 replay. Selecting live draws 16 bytes into the session, which
 /// exercises the import until an operation export draws.
 @export("sg_marrow_mode")
 pub fn marrow_mode(h: u64, mode: u32) -> i32 {
-    let .Some(s) = std.hot.try_box_take<Session>(h) else { return NO_SESSION }
-    let status = OK
+    let .Some(s) = std.hot.try_box_take<Session>(h) else { return sanguine.wasm.abi.NO_SESSION }
+    let status = sanguine.wasm.abi.OK
     if mode > 1u32 {
-        status = INVALID
+        status = sanguine.wasm.abi.INVALID_ARGUMENT
     } else {
         s.mode = mode
         if mode == 0u32 {
             provide { Host } {
                 provide { HostMarrow } {
-                    try { Marrow.draw(mut s.drawn[..])? } catch { Unavailable { .. } => { status = UNAVAILABLE } }
+                    try { Marrow.draw(mut s.drawn[..])? } catch { Unavailable { .. } => { status = sanguine.wasm.abi.UNAVAILABLE } }
                 }
             }
         }
     }
     let put = put_back(h, move s)
-    if put != OK { put } else { status }
+    if put != sanguine.wasm.abi.OK { put } else { status }
 }

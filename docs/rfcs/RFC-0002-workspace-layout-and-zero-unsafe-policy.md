@@ -52,7 +52,7 @@ enforce.
 | # | Decision |
 |---|---|
 | 1 | One workspace; members `["pkg/**", "bench", "site/build"]`; toolchain pin in `workspace.blood` ([RFC-0001](RFC-0001-toolchain-and-language-mapping.md)). |
-| 2 | One library package, `sanguine`, with one folder per namespace. The harness and the Wasm ABI are separate packages nested under it. |
+| 2 | One library package, `sanguine`, with one folder per namespace. The harness and the Wasm ABI are separate packages nested under it, and the parts of the Wasm ABI without an export are a package of their own ([RFC-0018](RFC-0018-wasm-abi-and-build.md#package-and-manifest)). |
 | 3 | Three tiers with an allowlist of folder edges (LAY-1) and no capability below tier 2 (LAY-2). |
 | 4 | Only `pkg/sanguine/wasm/package.blood` has an `ffi` key, and it lists symbols only (ZU-3). |
 | 5 | Every manifest declares `caps` explicitly. No package grants `.Random`, `.Net` or `.Process` in `caps`; the library grants `.Random` to its tests only (CAP-1, CAP-3). |
@@ -76,6 +76,7 @@ pkg/sanguine/
   marrow/  pulse/  clot/                    tier 2, facade
   assay/harness/package.blood   package "sanguine.assay.harness": conformance programs
   wasm/package.blood            package "sanguine.wasm": the only ffi key
+  wasm/abi/package.blood        package "sanguine.wasm.abi": status codes, records, journal
 bench/
   package.blood                 package "sanguine.bench": native fixed-count runner
   host/                         Node runner for the Wasm module
@@ -148,12 +149,19 @@ Package {
     deps: [Dep { name: "sanguine" }]
 }
 
+// pkg/sanguine/wasm/abi/package.blood
+Package {
+    name: "sanguine.wasm.abi"
+    version: "0.1.0"
+    caps: []
+}
+
 // pkg/sanguine/wasm/package.blood
 Package {
     name: "sanguine.wasm"
     version: "0.1.0"
     caps: []
-    deps: [Dep { name: "sanguine" }]
+    deps: [Dep { name: "sanguine" }, Dep { name: "sanguine.wasm.abi" }]
     ffi: Ffi {
         symbols: [
             "sg_abi_version", "sg_profile_sizes", "sg_session_new", "sg_session_free",
@@ -313,6 +321,7 @@ The last row is why ZU-1 exists: the compiler rejects the use at a root, not the
 | `sanguine` | `[]`; tests `[.Random]` | none | tests | The library reaches the host only through services its caller provides; the test capability lets its tests provide `Marrow.Live`, over test layers of the platform service and never over the system source |
 | `sanguine.assay.harness` | `[.Fs, .Stdio, .Env]` | none | `main`; `witness.main` | Reads vector and trace files, prints reports, reads arguments |
 | `sanguine.wasm` | `[]` | symbols only | exports | Entropy arrives through the import `sg_host_entropy` |
+| `sanguine.wasm.abi` | `[]` | none | — | Pure functions and layers of the Wasm ABI |
 | `sanguine.bench` | `[.Fs, .Stdio, .Env, .Clock]` | none | `main` | Writes result documents, reads arguments, measures time |
 | `sanguine.site` | `[.Fs, .Stdio, .Env]` | none | `main` | Reads Markdown, writes HTML |
 

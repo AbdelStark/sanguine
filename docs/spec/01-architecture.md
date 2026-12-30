@@ -49,6 +49,7 @@ Lean package.
 | Library | `pkg/sanguine/` | Blood package `sanguine` | All cryptography, services, typed facade | `caps: []`, no `ffi` |
 | Conformance harness | `pkg/sanguine/assay/harness/` | Blood package `sanguine.assay.harness` | Known-answer runner, trace replay, differential check, shrincspl.us checker | `[.Fs, .Stdio, .Env]`, no `ffi` |
 | Wasm ABI | `pkg/sanguine/wasm/` | Blood package `sanguine.wasm` | Exported `sg_*` functions, sessions, host entropy import | `caps: []`, `ffi` allowlist of symbols only |
+| Wasm ABI without exports | `pkg/sanguine/wasm/abi/` | Blood package `sanguine.wasm.abi` | Status codes, records, selectors, session journal | `caps: []`, no `ffi` |
 | Benchmark runners | `bench/`, `bench/host/` | Blood package `sanguine.bench`; Node ES modules | Fixed-count measurement, JSON emission | `[.Fs, .Stdio, .Env, .Clock]`, no `ffi` |
 | Lean package | `spec/` | Lake package | Executable models, theorems, `sanguine-spec` executable | n/a |
 | Site | `site/` | Static HTML, CSS, ES modules; Blood build program `sanguine.site` | Landing page, documentation, playground | build program `[.Fs, .Stdio, .Env]` |

@@ -1,5 +1,9 @@
 namespace sanguine.wasm
 
+// The exports are the tables of RFC-0018. A change to the export set, a signature, a status code, a selector value, a
+// record layout, a session limit or the calling convention increments ABI_VERSION, with a line in CHANGELOG.md. A host
+// accepts one version, the one it was committed with.
+
 /// Version of the exported interface, returned by `sg_abi_version`.
 pub const ABI_VERSION: u32 = 1
 

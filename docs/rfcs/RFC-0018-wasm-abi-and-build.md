@@ -66,6 +66,12 @@ file that the zero-unsafe gate checks by path, and a consumer who depends on the
 tag receives no foreign binding. The interface package declares no capability, links no C source,
 library, archive or framework, and never holds `std.Unsafe`.
 
+The parts of the interface without an export live in a second package, `sanguine.wasm.abi`, in
+`pkg/sanguine/wasm/abi/`: the status codes and the order of checks, the record encoders, the selector
+tables and the session journal. It has no `ffi` key. The reason is the link step: Blood 0.0.27 passes
+`--allow-undefined` to the linker of every target, a native linker refuses the flag, and so a test in
+`sanguine.wasm` cannot run on native.
+
 Manifest shape (compiled with `blood check`; the real `symbols` list holds the 22 export names of
 this RFC followed by `sg_host_entropy`, written out in full, with no wildcard):
 
@@ -74,7 +80,7 @@ Package {
     name: "sanguine.wasm"
     version: "0.1.0"
     caps: []
-    deps: [Dep { name: "sanguine" }]
+    deps: [Dep { name: "sanguine" }, Dep { name: "sanguine.wasm.abi" }]
     ffi: Ffi {
         symbols: ["sg_abi_version", "sg_session_new", "sg_session_free", "sg_marrow_mode", "sg_marrow_feed", "sg_keygen", "sg_host_entropy"]
         common: Link { ld_flags: ["--allow-undefined"] }
@@ -409,12 +415,12 @@ call; the journal limit bounds it. This design was compiled and run on the nativ
 stand-in store: counters stayed unique across calls and keys, exhaustion, loss, write failure and
 forward-only positioning behaved as in a store driven directly.
 
-`Event`, `Recorder`, `Journal` and `replay` live in `pkg/sanguine/wasm/journal.blood`, the only file
-of this package that calls `VeinState.enroll`: the layer forwards the call that `marrow.keygen_vein`
+`Event`, `Recorder`, `Journal` and `replay` live in `pkg/sanguine/wasm/abi/journal.blood`, the only file
+of the two packages that calls `VeinState.enroll`: the layer forwards the call that `marrow.keygen_vein`
 made, and `replay` repeats a recorded call with the recorded key and capacity. No export enrols a
 key on its own, so rule EN-1 of [RFC-0013](RFC-0013-veinstate-and-safe-fallback.md#enrolment) holds
 for a session as it does for a native caller. The `visibility` gate permits the token in this file,
-through an `enroll` entry of `tools/gate/visibility.allow`, and in no other file of the package
+through an `enroll` entry of `tools/gate/visibility.allow`, and in no other file of the packages
 ([RFC-0021](RFC-0021-ci-gates-and-change-isolation.md#visibility-checks)).
 
 Assumption WA-A1: `VeinState.Volatile` is a deterministic function of its operation history. Test
@@ -467,7 +473,7 @@ file; the site build copies it unchanged.
 | WA-5 | Sessions share no state. A freed handle is never valid again |
 | WA-6 | In Live mode every random byte comes from the import, unmodified; the module has no other entropy source |
 | WA-7 | The counter store seen by a call equals the result of applying, in order, every `enroll`, `reserve` and control operation of that session to an empty `VeinState.Volatile`. VS-1, VS-2 and VS-5 therefore hold across calls of a session |
-| WA-8 | The interface package has `caps: []`, no `std.Unsafe`, and no cryptographic logic: it validates interface arguments, selects layers and calls the facade |
+| WA-8 | Each of the two interface packages has `caps: []`, no `std.Unsafe`, and no cryptographic logic: they validate interface arguments, select layers and call the facade |
 
 ### Failure modes
 
@@ -549,7 +555,7 @@ wrapper accepts exactly one version, the one committed with it.
 ## Testing Strategy
 
 Host tests run under Node 24 with `node --test` in `tools/wasm-host/`; tests named `abi.*` are
-Blood tests in the interface package and run on native. Names shared with
+Blood tests in the package `sanguine.wasm.abi` and run on native. Names shared with
 [07 — Testing strategy](../spec/07-testing-strategy.md#named-tests) keep its meaning. Two parity
 tests are defined elsewhere and run in the `wasm` job: `wasm.parity.kat` in
 [RFC-0017](RFC-0017-kat-harness-and-vector-provenance.md#testing-strategy), through `kat.mjs`, and
