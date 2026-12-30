@@ -377,10 +377,10 @@ That layer must satisfy MR-1 and MR-5: on a nonzero status it zeroes `out` throu
 selects between `HostMarrow` and `Marrow.KatReplay`; `sg_marrow_feed` and `sg_marrow_log` carry
 purposes as the codes of the table above.
 
-RISK (R-1): the host-backed layer was compiled and run on the native target against a stand-in
-service, not linked for wasm32. Resolution: the Wasm link spike in `v0.1-M0 Foundations` links a
-module that imports `sg_host_entropy`; test `wasm.entropy.failure` covers the failure path when
-the Wasm package lands.
+The host-backed layer was compiled and run over a stand-in service on the native target and, by the
+Wasm link spike, in a module that imports `sg_host_entropy`: a draw reached the session record,
+and a failing import gave `-18`. Test `wasm.entropy.failure` covers the zeroed output buffers when
+the operation exports land.
 
 ### Failure modes
 

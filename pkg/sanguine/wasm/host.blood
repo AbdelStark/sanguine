@@ -5,6 +5,7 @@ extern service Host {
     fn entropy(mut out: [u8]) -> i32 = "sg_host_entropy"
 }
 
+@derive(Copy)
 struct Unavailable { code: i32 }
 
 // Stands in for `sanguine.marrow.Marrow` until that service exists.

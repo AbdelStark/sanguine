@@ -12,9 +12,8 @@
 and caller-allocated byte buffers. This RFC fixes the package that holds the interface, the build
 command, the calling convention, every export with its parameters and status codes, the session
 model that carries layer state from one call to the next, the contract of the host import, the
-rules after a trap, and the versioning of the interface. It also fixes the first implementation
-step, a spike that proves the parts taken from toolchain documentation, and the fallback design if
-the spike fails.
+rules after a trap, and the versioning of the interface. The first implementation step, a spike,
+linked a module and confirmed the session model; its measurements are part of this RFC.
 
 ## Motivation
 
@@ -91,7 +90,7 @@ BLOOD_CC=clang-18 BLOOD_WASM_LD=wasm-ld-18 \
   --wasm-stack-size 1048576 -o sanguine.wasm
 ```
 
-(from toolchain documentation; not linked on the authoring machine)
+(linked with clang and LLD 18.1.3 on the `ubuntu-24.04` runner image and 23.1.8 on macOS arm64)
 
 | Item | Decision |
 |---|---|
@@ -106,11 +105,15 @@ BLOOD_CC=clang-18 BLOOD_WASM_LD=wasm-ld-18 \
 `--allow-undefined` would turn any accidentally undefined symbol into an import. The artefact
 check is what prevents that: a module with a second import fails the `wasm` job.
 
-RISK (R-1 in [00 — Overview](../spec/00-overview.md#risk-register)): the command, the import
-module name (expected `env`), the names of the runtime exports and the behaviour of `std.hot` on
-this target come from toolchain documentation. Resolution: the spike in
-[Migration / Rollout](#migration--rollout) records the working values and this RFC is amended
-before any export beyond the spike is implemented.
+Measured by the spike of [Migration / Rollout](#migration--rollout), with equal results for both
+tool versions:
+
+| Item | Observed |
+|---|---|
+| Import | `env.sg_host_entropy`, and no other |
+| Runtime exports | `memory`, `__wasm_call_ctors`, `blood_alloc`, `blood_free`, `__blood_last_trap_ptr` |
+| Session storage | A record in a `std.hot` box is read back unchanged by a later call; two sessions do not share it |
+| `--wasm-stack-size` | Sets the shadow stack. It precedes the data in memory: initial memory was 131,072 bytes for a stack of 65,536, 1,114,112 for 1,048,576 and for no flag, 4,259,840 for 4,194,304. Recursion past the stack ended in the trap `memory access out of bounds` |
 
 ### Calling convention
 
@@ -119,7 +122,7 @@ before any export beyond the spike is implemented.
 | `x: [u8]` | pointer `i32`, length `i32` | Read-only input. `(0, 0)` is the empty slice |
 | `mut x: [u8]` | pointer `i32`, length `i32` | Output or in-place buffer; the length is its capacity |
 | `x: u32` | `i32` | Unsigned; JavaScript reads results with `>>> 0` |
-| `x: u64` | `i64` | A `BigInt` in JavaScript |
+| `x: u64` | `i64` | A `BigInt` in JavaScript. A result is signed: `BigInt.asUintN(64, x)` gives the value. Session handles have the top bit set and are accepted in either form |
 | `mut x: u32`, `mut x: u64` | pointer `i32` | Scalar output: 4 or 8 bytes, little-endian, in a block from `blood_alloc` |
 | return `i32` | `i32` | Status code |
 
@@ -134,8 +137,10 @@ before any export beyond the spike is implemented.
 - The generated entry code of every export checks its pointers before module code runs: a null
   pointer with a nonzero length, a null scalar output, or two arguments that overlap when at least
   one is writable is a trap, not a status code. This was observed on a native shared library built
-  from a three-export test package (trap `assertion_failed`, module code not entered);
-  toolchain documentation states the same for Wasm. Host obligation H-1 exists because of it.
+  from a three-export test package (trap `assertion_failed`, module code not entered). On Wasm the
+  spike observed `RuntimeError: unreachable` for a null slice of length 4, for identical and for
+  partly overlapping buffers and for a null scalar output; a null slice of length 0 was accepted.
+  Host obligation H-1 exists because of it.
 
 ### Status codes
 
@@ -310,7 +315,7 @@ layer HostMarrow: sanguine.marrow.Marrow needs { Host } {
 }
 ```
 
-(compiled with `blood check`; not linked on the authoring machine)
+(compiled with `blood check`; the spike linked and ran this layer over a stand-in service)
 
 | Aspect | Contract of `sg_host_entropy(pointer: i32, length: i32) -> i32` |
 |---|---|
@@ -430,7 +435,10 @@ Assumption WA-A1: `VeinState.Volatile` is a deterministic function of its operat
 
 Any exception that leaves an export (`WebAssembly.RuntimeError` or a throw from the import) poisons
 the instance (NT-4): the host discards it and creates a new one; all sessions, keys and counter
-stores are gone. Memory grows on demand, is never shrunk, and has no declared maximum; a refused
+stores are gone. The two cases differ inside the module, and the host does not rely on either. After
+a trap in entry code every export that was tried, `blood_alloc` included, trapped again. After a
+throw from the import the exports kept answering, but the session of that call was lost: its
+record was out of the box, so the handle gives `-64`. Memory grows on demand, is never shrunk, and has no declared maximum; a refused
 growth inside an export is a trap.
 
 | Id | Host obligation |
@@ -452,7 +460,7 @@ file; the site build copies it unchanged.
 
 | Id | Invariant |
 |---|---|
-| WA-1 | The module imports exactly `sg_host_entropy`. Its `sg_*` exports are exactly the 22 of this RFC; the other exports are the toolchain runtime's (`memory`, `blood_alloc`, `blood_free`, and those recorded by the spike) |
+| WA-1 | The module imports exactly `sg_host_entropy`. Its `sg_*` exports are exactly the 22 of this RFC; the other exports are the toolchain runtime's: `memory`, `__wasm_call_ctors`, `blood_alloc`, `blood_free` and `__blood_last_trap_ptr` |
 | WA-2 | Every status is a value of the status table, produced in the stated check order |
 | WA-3 | On `-64` to `-67` no buffer is written and no session state changes, except `written` on `-65`. On every other negative code each output buffer is zero over its required length (LN-4) and scalar outputs are 0 |
 | WA-4 | No byte content and no scalar argument causes a trap (NT-1). `sg_ntt` and `sg_trace_point` call a function only after its preconditions hold, so a `requires` clause of a kernel is never the first check that a host value meets |
@@ -510,7 +518,6 @@ wrapper accepts exactly one version, the one committed with it.
   kernel cost.
 - Vector field mapping is implemented twice, in the harness and in the Node runner. A divergence
   shows as a parity failure, which costs investigation time.
-- Linking has not been exercised (R-1).
 
 ## Migration / Rollout
 
@@ -520,7 +527,8 @@ wrapper accepts exactly one version, the one committed with it.
    call is seen by the next (the `std.hot` box persists); `sg_session_free` returns 0 and then
    `-64`; the import fills module memory. The issue records the compiler and linker versions, the
    import module name, the runtime export names, the effect of `--wasm-stack-size`, and what the
-   instance does on a null or overlapping buffer and on a throwing import.
+   instance does on a null or overlapping buffer and on a throwing import. Result: every item
+   behaved as designed, so the session model stands and step 2 is not needed.
 2. **Fallback, if session storage does not work on this target.** Exports become stateless: each
    call receives the modes, the replay segments and the store journal as input buffers and returns
    the draw records, rejection records and the updated journal in output buffers; SHRINCS secret
@@ -580,8 +588,7 @@ pass, 1 mismatch, 2 could not run
 
 ## Open Questions
 
-None. Behaviour that could not be verified on the authoring machine is recorded as RISK under
-[Build](#build) and resolved by rollout step 1.
+None.
 
 ## References
 

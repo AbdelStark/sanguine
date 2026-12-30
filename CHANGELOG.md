@@ -3,3 +3,7 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [docs/spec/09-release-and-versioning.md](docs/spec/09-release-and-versioning.md).
 
 ## Unreleased
+
+### Added
+
+- Wasm module `sanguine.wasm`, interface version 1, with `sg_abi_version`, `sg_session_new`, `sg_session_free` and `sg_marrow_mode`.
