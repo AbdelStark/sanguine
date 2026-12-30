@@ -59,6 +59,16 @@ jobs:
           spec/.lake/build/bin/sanguine-spec golden --out "$RUNNER_TEMP/golden"
           diff -r "$RUNNER_TEMP/golden" vectors/golden
           node --test 'tests/golden/*.test.mjs'
+      - name: Generated traces
+        # The fixed seeds of the plan. Fresh seeds join with the complete differential run.
+        run: |
+          if [ "$PLAN" = nightly ]; then tier=nightly; else tier=pr; fi
+          time spec/.lake/build/bin/sanguine-spec gen --plan vectors/fuzz.plan.json --tier "$tier" --out traces
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: traces
+          path: traces
+          if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: axioms
@@ -194,6 +204,42 @@ jobs:
           {
             echo "### kat"
             if [ -f kat.log ]; then sed 's/^sanguine-harness: /- /' kat.log; else echo "- not run"; fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # The records of the Lean model on the library (RFC-0016). Only suites whose points are all bound are named:
+  # a record without a binding is a mismatch.
+  differential:
+    needs: lean
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-blood
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: traces
+          path: traces
+      - run: blood --frozen build sanguine.assay.harness.main -o sanguine-harness
+      - name: Replay
+        run: |
+          if [ "$PLAN" = nightly ]; then tier=nightly; else tier=pr; fi
+          time ./sanguine-harness check vectors/golden/hash.ndjson vectors/golden/ntt.ndjson traces/hash.*.ndjson traces/ntt.*.ndjson \
+            --tier "$tier" --coverage suite --report diff-report.json 2>&1 | tee check.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: diff-report
+          path: diff-report.json
+          if-no-files-found: ignore
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### differential"
+            if [ -f check.log ]; then sed -n 's/^sanguine-harness: /- /p' check.log; else echo "- not run"; fi
+            if [ -f diff-report.json ]; then jq -r '.seeds[] | "- seed of \(.suite): `\(.seed)`"' diff-report.json; fi
           } >> "$GITHUB_STEP_SUMMARY"
 
   # Not a required check. The `wasm` job replaces it in M2.
