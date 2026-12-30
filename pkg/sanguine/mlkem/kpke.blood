@@ -1,0 +1,143 @@
+namespace sanguine.mlkem.derand
+
+// K-PKE, FIPS 203 section 5. It is no scheme of its own: only ML-KEM may use it. The matrix is expanded before a body
+// runs, so nothing in a body can fail.
+
+/// FIPS 203 Algorithm 13. After a fault both outputs are zero.
+pub fn kpke_keygen(params: sanguine.mlkem.Params, d: [u8], mut ek_pke: [u8], mut dk_pke: [u8]) fails { sanguine.Fault } {
+    kpke_keygen_core(params, d, mut ek_pke, mut dk_pke, sanguine.mlkem.MLKEM_SAMPLE_NTT_MAX_BYTES)?
+}
+
+/// FIPS 203 Algorithm 14. `r` is the randomness. After a fault the ciphertext is zero.
+pub fn kpke_encrypt(params: sanguine.mlkem.Params, ek_pke: [u8], m: [u8], r: [u8], mut ct: [u8]) fails { sanguine.Fault } {
+    kpke_encrypt_core(params, ek_pke, m, r, mut ct, sanguine.mlkem.MLKEM_SAMPLE_NTT_MAX_BYTES)?
+}
+
+/// FIPS 203 Algorithm 15.
+pub fn kpke_decrypt(params: sanguine.mlkem.Params, dk_pke: [u8], ct: [u8], mut m: [u8])
+    requires dk_pke.len() == 384 * params.k && ct.len() == sanguine.mlkem.Params.ct_len(params) && m.len() == 32
+{
+    let w = new_workspace(params.k, 0)
+    defer { destroy(move w) }
+    decrypt_body(params, dk_pke, ct, mut w.scratch, mut m)
+}
+
+priv fn kpke_keygen_core(params: sanguine.mlkem.Params, d: [u8], mut ek_pke: [u8], mut dk_pke: [u8], limit: u64) fails { sanguine.Fault }
+    requires d.len() == 32 && ek_pke.len() == sanguine.mlkem.Params.ek_len(params) && dk_pke.len() == 384 * params.k
+{
+    let w = new_workspace(params.k, params.k * params.k)
+    defer { destroy(move w) }
+    errdefer {
+        sanguine.dialysis.scrub_bytes(mut ek_pke)
+        sanguine.dialysis.scrub_bytes(mut dk_pke)
+    }
+    expand_seed(params.k, d, mut w.scratch)
+    expand_matrix_core(params.k, w.scratch.seeds[..32], mut w.matrix, limit)?
+    keygen_body(params, w.matrix, mut w.scratch, mut ek_pke, mut dk_pke)
+}
+
+priv fn kpke_encrypt_core(params: sanguine.mlkem.Params, ek_pke: [u8], m: [u8], r: [u8], mut ct: [u8], limit: u64) fails { sanguine.Fault }
+    requires ek_pke.len() == sanguine.mlkem.Params.ek_len(params) && m.len() == 32 && r.len() == 32 && ct.len() == sanguine.mlkem.Params.ct_len(params)
+{
+    let w = new_workspace(params.k, params.k * params.k)
+    defer { destroy(move w) }
+    errdefer { sanguine.dialysis.scrub_bytes(mut ct) }
+    expand_matrix_core(params.k, ek_pke[384 * params.k..], mut w.matrix, limit)?
+    encrypt_body(params, w.matrix, ek_pke, m, r, mut w.scratch, mut ct)
+}
+
+// Algorithm 13 line 1: `rho || sigma = G(d || k)`. The byte `k` keeps the parameter sets apart.
+priv fn expand_seed(k: u64, d: [u8], mut s: Scratch) {
+    for i in 0..32 { s.input[i] = d[i] }
+    s.input[32] = k.to_u8()
+    sanguine.hash.sha3_512_into(s.input, mut s.seeds)
+}
+
+// Algorithm 13 lines 8 to 20. The counter of the PRF runs over `s` and then over `e`.
+priv fn keygen_body(params: sanguine.mlkem.Params, matrix: [u16], mut s: Scratch, mut ek_pke: [u8], mut dk_pke: [u8]) {
+    let k = params.k
+    for i in 0..k {
+        let (at, to) = (256 * i, 256 * (i + 1))
+        sample_noise(params.eta1, s.seeds[32..], i, mut s.input, mut s.prf, mut s.secret[at..to])
+        sanguine.ntt.forward_3329(mut s.secret[at..to])
+        encode_poly(12, s.secret[at..to], mut dk_pke[384 * i..384 * (i + 1)])
+    }
+    for i in 0..k {
+        inner_product(matrix, 256 * k * i, 256, s.secret, mut s.product, mut s.sum)
+        sample_noise(params.eta1, s.seeds[32..], k + i, mut s.input, mut s.prf, mut s.addend)
+        sanguine.ntt.forward_3329(mut s.addend)
+        sanguine.ntt.add_assign_3329(mut s.sum, s.addend)
+        encode_poly(12, s.sum, mut ek_pke[384 * i..384 * (i + 1)])
+    }
+    for i in 0..32 { ek_pke[384 * k + i] = s.seeds[i] }
+}
+
+// Algorithm 14 without the matrix. The counter of the PRF runs over `y`, `e1` and `e2`.
+priv fn encrypt_body(params: sanguine.mlkem.Params, matrix: [u16], ek_pke: [u8], m: [u8], r: [u8], mut s: Scratch, mut ct: [u8]) {
+    let k = params.k
+    for i in 0..k {
+        let (at, to) = (256 * i, 256 * (i + 1))
+        decode_poly(12, ek_pke[384 * i..384 * (i + 1)], mut s.operand[at..to])
+        sample_noise(params.eta1, r, i, mut s.input, mut s.prf, mut s.secret[at..to])
+        sanguine.ntt.forward_3329(mut s.secret[at..to])
+    }
+    let part = 32 * params.du
+    for i in 0..k {
+        // Column i of the matrix: this product takes the transpose.
+        inner_product(matrix, 256 * i, 256 * k, s.secret, mut s.product, mut s.sum)
+        sanguine.ntt.inverse_3329(mut s.sum)
+        sample_noise(params.eta2, r, k + i, mut s.input, mut s.prf, mut s.addend)
+        sanguine.ntt.add_assign_3329(mut s.sum, s.addend)
+        compress_poly(params.du, mut s.sum)
+        encode_poly(params.du, s.sum, mut ct[part * i..part * (i + 1)])
+    }
+    inner_product(s.operand, 0, 256, s.secret, mut s.product, mut s.sum)
+    sanguine.ntt.inverse_3329(mut s.sum)
+    sample_noise(params.eta2, r, 2 * k, mut s.input, mut s.prf, mut s.addend)
+    sanguine.ntt.add_assign_3329(mut s.sum, s.addend)
+    decode_poly(1, m, mut s.addend)
+    decompress_poly(1, mut s.addend)
+    sanguine.ntt.add_assign_3329(mut s.sum, s.addend)
+    compress_poly(params.dv, mut s.sum)
+    encode_poly(params.dv, s.sum, mut ct[part * k..])
+}
+
+// Algorithm 15.
+priv fn decrypt_body(params: sanguine.mlkem.Params, dk_pke: [u8], ct: [u8], mut s: Scratch, mut m: [u8]) {
+    let k = params.k
+    let part = 32 * params.du
+    for i in 0..k {
+        let (at, to) = (256 * i, 256 * (i + 1))
+        decode_poly(params.du, ct[part * i..part * (i + 1)], mut s.operand[at..to])
+        decompress_poly(params.du, mut s.operand[at..to])
+        sanguine.ntt.forward_3329(mut s.operand[at..to])
+        decode_poly(12, dk_pke[384 * i..384 * (i + 1)], mut s.secret[at..to])
+    }
+    inner_product(s.operand, 0, 256, s.secret, mut s.product, mut s.sum)
+    sanguine.ntt.inverse_3329(mut s.sum)
+    decode_poly(params.dv, ct[part * k..], mut s.addend)
+    decompress_poly(params.dv, mut s.addend)
+    sanguine.ntt.sub_assign_3329(mut s.addend, s.sum)
+    compress_poly(1, mut s.addend)
+    encode_poly(1, s.addend, mut m)
+}
+
+// `SamplePolyCBD(PRF(seed, n))`. The seed is secret.
+priv fn sample_noise(eta: u64, seed: [u8], n: u64, mut input: [u8], mut prf: [u8], mut f: [u16]) {
+    for i in 0..32 { input[i] = seed[i] }
+    input[32] = n.to_u8()
+    sanguine.hash.shake256(input, mut prf[..64 * eta])
+    sample_cbd(eta, prf[..64 * eta], mut f)
+}
+
+// The sum of `a[first + step * j] * v[j]` over the polynomials of `v`, in the NTT domain.
+priv fn inner_product(a: [u16], first: u64, step: u64, v: [u16], mut product: [u16], mut sum: [u16]) {
+    for i in 0..256 { sum[i] = 0 }
+    let (at, start) = (first, 0u64)
+    while start < v.len() {
+        sanguine.ntt.multiply_ntts_3329(mut product, a[at..at + 256], v[start..start + 256])
+        sanguine.ntt.add_assign_3329(mut sum, product)
+        at = at + step
+        start = start + 256
+    }
+}

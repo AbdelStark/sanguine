@@ -1,0 +1,140 @@
+namespace sanguine.mlkem.derand
+
+struct KpkeRecord { params: sanguine.mlkem.Params, d: str, m: str, r: str, ek: str, dk: str, ct: str }
+
+// The records `mlkem.kpke.keygen`, `mlkem.kpke.encrypt` and `mlkem.kpke.decrypt` of cases 0 to 2 of the golden file, which
+// `Sanguine.MlKem.KPke` wrote. Keys and ciphertexts are given by their SHA-256.
+fn kpke_records() -> Vec<KpkeRecord> {
+    [
+        KpkeRecord {
+            params: sanguine.mlkem.ml_kem_512()
+            d: "d41fcb074045913ee07750a8b54caa722c7b31a96f691d848785b0efe6e9f47c"
+            m: "b54541325d82db0c7a01a77321a41b2c2806632aef2fbf6d37676637cae9058c"
+            r: "a79437a5e9caee62bf2536562c8b38b115b21e26966ad2ef8694d5d9e205b536"
+            ek: "1cad5fd7f4209d8c9fcb0beb550ba42392748d837580ac6e9900d2da46416b4f"
+            dk: "1e01d4acb36e027c48b270e6aac255d033f94ada2f326340c3e2c1596919a239"
+            ct: "a3ab37a791b8cd95171a6ad1a338ca5f88f7b220b3541d7221d472d1f74f083c"
+        },
+        KpkeRecord {
+            params: sanguine.mlkem.ml_kem_768()
+            d: "5ea0ebe2d26143fcb67105f3c32a741c500cd733c5d1a740e5a576c417e13d62"
+            m: "e2d0d7408958d14be9ad3921ed5c44fd206b1ff4051765dac1952344d9233b1e"
+            r: "64993b754f4272350d5a0a07a5bdb42d7feec231de78f6ef209539b87d73e49f"
+            ek: "b1c8dab0fe01fd78b1c85c471cc329500fd6cfbdbc074aea3d372c2c468e7191"
+            dk: "4ef7369ab6976d0b69b8308bdf7ecd5d80716571121201c55e32cfca80d77721"
+            ct: "1fd6468e6dfe78cde4df14399b0464b35cb02a07bf164af10a0b1fe495774e6b"
+        },
+        KpkeRecord {
+            params: sanguine.mlkem.ml_kem_1024()
+            d: "606141cb4bf4a91728b42f0d30a92c869c48bf37fdf20451347283d02532f84e"
+            m: "049897b6151c1ec0e635174b83e82938b263ce0bec185e6473e94bd21f8041f4"
+            r: "7b6526d4e96963d17cfbb523042f7943c7844271e81227f310bafea2873fbb50"
+            ek: "cac49a1af3a140053bffb9fa1e5fcb9fd8508a441d1e718a330affa2baa57bce"
+            dk: "6f2814189321f1a04bdd4507419b5b837d0e125506ee3f8de1b34991f56e1e68"
+            ct: "937836979d645a0c90712ab73ed54240cf70c281c194a8338bbbccceecf9ef27"
+        },
+    ]
+}
+
+fn unhex(text: str) -> Vec<u8> { std.enc.hex_decode_vec(text) ?? [] }
+
+fn hash_of(bytes: Vec<u8>) -> str { std.enc.hex_str(sanguine.hash.sha256(bytes)) }
+
+fn junk(len: u64) -> Vec<u8> { Vec.filled<u8>(len, 0xaau8) }
+
+fn all_zero(bytes: Vec<u8>) -> bool { bytes == Vec.filled<u8>(bytes.len(), 0u8) }
+
+fn random_bytes(mut t: std.Tape, len: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for _ in 0..len { out.push(t.pick(256).to_u8()) }
+    out
+}
+
+fn kpke_keys(p: sanguine.mlkem.Params, d: Vec<u8>) -> (Vec<u8>, Vec<u8>) fails { sanguine.Fault } {
+    let (ek, dk) = (junk(sanguine.mlkem.Params.ek_len(p)), junk(384 * p.k))
+    kpke_keygen(p, d, mut ek, mut dk)?
+    (ek, dk)
+}
+
+fn kpke_ciphertext(p: sanguine.mlkem.Params, ek: Vec<u8>, m: Vec<u8>, r: Vec<u8>) -> Vec<u8> fails { sanguine.Fault } {
+    let ct = junk(sanguine.mlkem.Params.ct_len(p))
+    kpke_encrypt(p, ek, m, r, mut ct)?
+    ct
+}
+
+fn kpke_message(p: sanguine.mlkem.Params, dk: Vec<u8>, ct: Vec<u8>) -> Vec<u8> {
+    let m = junk(32)
+    kpke_decrypt(p, dk, ct, mut m)
+    m
+}
+
+test "mlkem.kpke.records: the three algorithms give the outputs of the model for each parameter set" {
+    for v in kpke_records() {
+        let (ek, dk) = kpke_keys(v.params, unhex(v.d))?
+        assert hash_of(ek) == v.ek && hash_of(dk) == v.dk
+        let ct = kpke_ciphertext(v.params, ek, unhex(v.m), unhex(v.r))?
+        assert hash_of(ct) == v.ct
+        assert kpke_message(v.params, dk, ct) == unhex(v.m)
+    }
+}
+
+test "mlkem.kpke.roundtrip: decryption gives the message back" {
+    for p in [sanguine.mlkem.ml_kem_512(), sanguine.mlkem.ml_kem_768(), sanguine.mlkem.ml_kem_1024()] {
+        verify.property(seed: 80, trials: 20) { mut t =>
+            let (d, m, r) = (random_bytes(mut t, 32), random_bytes(mut t, 32), random_bytes(mut t, 32))
+            let sent = try {
+                let (ek, dk) = kpke_keys(p, d)?
+                kpke_message(p, dk, kpke_ciphertext(p, ek, m, r)?)
+            }
+            sent is .Ok(got) && got == m
+        }
+    }
+}
+
+test "mlkem.kpke.fault: at the bound the outputs are zero" {
+    let fault = sanguine.Fault.LoopBound { site: .MlKemSampleNtt }
+    for v in kpke_records() {
+        let p = v.params
+        let (ek, dk, ct) = (junk(sanguine.mlkem.Params.ek_len(p)), junk(384 * p.k), junk(sanguine.mlkem.Params.ct_len(p)))
+        assert (try kpke_keygen_core(p, unhex(v.d), mut ek, mut dk, 381)) is .Err(e) && e == fault
+        assert all_zero(ek) && all_zero(dk)
+        let (good, _) = kpke_keys(p, unhex(v.d))?
+        assert (try kpke_encrypt_core(p, good, unhex(v.m), unhex(v.r), mut ct, 381)) is .Err(e) && e == fault
+        assert all_zero(ct)
+    }
+}
+
+// For each field of a workspace, whether it is zero. The pattern names every field, so a new one must be added here.
+fn zero_fields(move matrix: Vec<u16>, move s: Scratch) -> Vec<bool> {
+    let Scratch { secret, operand, sum, addend, product, input, seeds, prf } = move s
+    let out: Vec<bool> = []
+    for v in [matrix, secret, operand, sum, addend, product] { out.push(v == Vec.filled<u16>(v.len(), 0u16)) }
+    for v in [input, seeds, prf] { out.push(all_zero(v)) }
+    out
+}
+
+test "mlkem.workspace.wiped: K-PKE leaves nothing in the workspace after the wipe" {
+    for v in kpke_records() {
+        let p = v.params
+        let (ek, dk) = kpke_keys(p, unhex(v.d))?
+        let ct = kpke_ciphertext(p, ek, unhex(v.m), unhex(v.r))?
+        for body in 0..3 {
+            let w = new_workspace(p.k, p.k * p.k)
+            let (ek_out, dk_out, ct_out, m_out) = (ek.clone(), dk.clone(), ct.clone(), junk(32))
+            expand_seed(p.k, unhex(v.d), mut w.scratch)
+            let expanded = try expand_matrix_core(p.k, w.scratch.seeds[..32], mut w.matrix, LIMIT)
+            match body {
+                0 => keygen_body(p, w.matrix, mut w.scratch, mut ek_out, mut dk_out),
+                1 => encrypt_body(p, w.matrix, ek, unhex(v.m), unhex(v.r), mut w.scratch, mut ct_out),
+                _ => decrypt_body(p, dk, ct, mut w.scratch, mut m_out),
+            }
+            // `true` is a field that the body does not use.
+            let (matrix_before, scratch_before) = (w.matrix.clone(), w.scratch.clone())
+            let before = zero_fields(move matrix_before, move scratch_before)
+            let (matrix, scratch) = drain(move w)
+            assert expanded is .Ok(_)
+            assert before == [false, false, body == 0, false, false, false, false, false, body == 2]
+            assert zero_fields(move matrix, move scratch) == Vec.filled<bool>(9, true)
+        }
+    }
+}
