@@ -1,0 +1,6 @@
+namespace sanguine.pulse
+
+priv fn mint(move cell: u64) -> u64 { cell }
+
+@derive(Copy)
+priv struct Extra { v: u64 }

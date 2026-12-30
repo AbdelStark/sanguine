@@ -1,0 +1,4 @@
+namespace sanguine.pulse
+
+priv fn mint(move cell: u64) -> u64 { cell }
+priv fn melt(move cell: u64) -> u64 { cell }

@@ -371,7 +371,7 @@ must exist and must not be `pub`, rule OT-1), `visibility.allow` (exceptions, ea
 public functions with `sign` in the name that are permitted, and files outside key generation
 that may call `VeinState.enroll`) and `visibility.bridges` (bridge blocks as file, namespace and
 function names). It checks BR-1 and BR-2 by scanning `namespace` lines of library files and OT-1
-over the signature map. The same gate checks EN-1 and CO-1 of
+over the outline of the compiler. The same gate checks EN-1 and CO-1 of
 [RFC-0013](RFC-0013-veinstate-and-safe-fallback.md);
 [RFC-0021](RFC-0021-ci-gates-and-change-isolation.md#visibility-checks) lists the full rule set.
 

@@ -1,0 +1,25 @@
+{
+ "modules": [],
+ "deps": [],
+ "deps_total": 0,
+ "cycles": [],
+ "hotspots": [],
+ "smells": [],
+ "outline": [
+  {
+   "name": "sanguine.marrow.keygen_vein",
+   "file": "pkg/sanguine/marrow/keygen.blood",
+   "module": "pkg/sanguine/marrow",
+   "kind": "fn",
+   "visibility": "pub",
+   "sig": "pub fn keygen_vein()",
+   "exprs": 1,
+   "cc": 1,
+   "callers": 0,
+   "callees": 0,
+   "wrapper": false
+  }
+ ],
+ "sigs": [],
+ "skipped": 0
+}

@@ -217,7 +217,8 @@ without arguments and `lean` runs `tests/gates/run axioms`.
 ### Visibility checks
 
 `tools/gate/visibility` reads the non-test files of the library package (files under
-`pkg/sanguine/` outside `assay/harness/` and `wasm/`) and the listing of `blood --json map --sig`.
+`pkg/sanguine/` outside `assay/harness/` and `wasm/`) and the listing of `blood --json map --outline`,
+which has the private functions too; that of `--sig` has the public ones only.
 For EN-1 it also reads the non-test `.blood` files of the other workspace members. It has three
 rule files in `tools/gate/`.
 
@@ -230,9 +231,9 @@ rule files in `tools/gate/`.
 | Check | What the gate requires | A violation names |
 |---|---|---|
 | Home rule, BR-1 | A `namespace` line for `sanguine.<x>` or one of its sub-namespaces appears only in a file under `pkg/sanguine/<x>/`, and `namespace sanguine` only in `pkg/sanguine/fault.blood`, unless the pair of file and namespace is an entry of `visibility.bridges` | File and line |
-| Bridge blocks, BR-2 | A bridge block runs from its `namespace` line to the next `namespace` line or the end of the file. Every item declared in it is a `priv fn` whose name its entry lists. An entry that matches no block is a violation. That each body is one call or one constructor expression stays a review item | File, line, function |
+| Bridge blocks, BR-2 | A bridge block runs from its `namespace` line to the next `namespace` line or the end of the file. Every item declared in it is a `priv fn` whose name its entry lists, and every listed name is declared. An entry that matches no block is a violation. That each body is one call or one constructor expression stays a review item | File, line, function |
 | Private kernels, OT-1 (a) | Every name in `visibility.private` exists in the listing and is not `pub`. A missing name is a violation, so a rename cannot drop coverage | Name |
-| Signing names, OT-1 (b) | No `pub fn` of `sanguine.slhdsa`, `sanguine.shrincs` or their sub-namespaces has the word `sign` in its name unless `visibility.allow` lists it. Words are the parts of a name between underscores: `sign_stateless` matches, `signature_len` does not | Name and file |
+| Signing names, OT-1 (b) | No `pub fn` of `sanguine.slhdsa`, `sanguine.shrincs` or their sub-namespaces has the word `sign` in its name unless `visibility.allow` lists it; an entry without such a function is a violation. Words are the parts of a name between underscores: `sign_stateless` matches, `signature_len` does not | Name and file |
 | Enrolment call site, EN-1 | In the non-test `.blood` files of every workspace member (`pkg/`, `bench/`, `site/build/`), the token `VeinState.enroll(` occurs in no file other than these: the file that declares `keygen_vein` of `sanguine.marrow`, where it occurs at most once; a file that `visibility.allow` lists under `enroll`. An entry whose file holds no such token is a violation | File and line of each call site in excess; a stale entry |
 | Co-location, CO-1 | A row `sign_stateful` of `sanguine.shrincs` has the file `pkg/sanguine/clot/vein_seal.blood`. `seal_vein` of `sanguine.clot`, when listed, has the same file. The token `sign_stateful(` occurs in no other scanned file. That the name exists and is not `pub` is OT-1 (a): it is an entry of `visibility.private` | Name and file |
 

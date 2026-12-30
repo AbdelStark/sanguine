@@ -1,0 +1,38 @@
+{
+ "modules": [],
+ "deps": [],
+ "deps_total": 0,
+ "cycles": [],
+ "hotspots": [],
+ "smells": [],
+ "outline": [
+  {
+   "name": "sanguine.shrincs.sign_stateful",
+   "file": "pkg/sanguine/shrincs/k.blood",
+   "module": "pkg/sanguine/shrincs",
+   "kind": "fn",
+   "visibility": "priv",
+   "sig": "priv fn sign_stateful()",
+   "exprs": 1,
+   "cc": 1,
+   "callers": 0,
+   "callees": 0,
+   "wrapper": false
+  },
+  {
+   "name": "sanguine.clot.seal_vein",
+   "file": "pkg/sanguine/clot/vein_seal.blood",
+   "module": "pkg/sanguine/clot",
+   "kind": "fn",
+   "visibility": "pub",
+   "sig": "pub fn seal_vein()",
+   "exprs": 1,
+   "cc": 1,
+   "callers": 0,
+   "callees": 0,
+   "wrapper": false
+  }
+ ],
+ "sigs": [],
+ "skipped": 0
+}
