@@ -1,0 +1,73 @@
+namespace sanguine.marrow
+
+// A draw of `MlKemD`, 32 bytes, that must fail with `want` and change nothing but the buffer.
+fn refused(want: Error) needs { std.test.Asserts, Marrow, Marrow.ReplayControl } {
+    let left = Marrow.ReplayControl.remaining()
+    let log = Marrow.ReplayControl.log()
+    let out: [u8; 32] = [0xff; 32]
+    assert (try Marrow.draw(.MlKemD, mut out)) == .Err(want)
+    assert out == [0u8; 32]
+    assert Marrow.ReplayControl.remaining() == left
+    assert Marrow.ReplayControl.log() == log
+}
+
+test "marrow.replay.strict: another purpose, another length or too few bytes fail and change nothing" {
+    let bytes = std.rand.stream_bytes(66, 48)
+    provide { Marrow.KatReplay } {
+        Marrow.ReplayControl.feed(.MlKemZ, bytes[0..32])
+        refused(.Mismatch { wanted: .MlKemD, scripted: .MlKemZ })
+        assert Marrow.ReplayControl.log().is_empty()
+        assert draw_of(.MlKemZ, 32)? == bytes[0..32].to_vec()
+    }
+    // Each block starts with an empty script and an empty log.
+    provide { Marrow.KatReplay } {
+        assert Marrow.ReplayControl.remaining() == 0 && Marrow.ReplayControl.log().is_empty()
+        Marrow.ReplayControl.feed(.MlKemD, bytes)
+        refused(.Mismatch { wanted: .MlKemD, scripted: .MlKemD })
+    }
+    provide { Marrow.KatReplay } {
+        Marrow.ReplayControl.feed(.MlKemD, bytes[0..16])
+        refused(.Exhausted { wanted: 32, left: 16 })
+    }
+    provide { Marrow.KatReplay } { refused(.Exhausted { wanted: 32, left: 0 }) }
+    // A draw does not span two segments.
+    provide { Marrow.KatReplay } {
+        Marrow.ReplayControl.feed(.MlKemD, bytes[0..16])
+        Marrow.ReplayControl.feed(.MlKemD, bytes[16..32])
+        refused(.Mismatch { wanted: .MlKemD, scripted: .MlKemD })
+    }
+}
+
+test "marrow.replay.offsets: the log has the successful draws with their places in the script" {
+    let bytes = std.rand.stream_bytes(67, 48)
+    provide { Marrow.KatReplay } {
+        Marrow.ReplayControl.feed(.SlhSkSeed, bytes[0..16])
+        Marrow.ReplayControl.feed(.SlhSkPrf, bytes[16..32])
+        assert draw_of(.SlhSkSeed, 16)? == bytes[0..16].to_vec()
+        assert (try draw_of(.SlhPkSeed, 16)) == .Err(.Mismatch { wanted: .SlhPkSeed, scripted: .SlhSkPrf })
+        // A script may grow after a draw.
+        Marrow.ReplayControl.feed(.SlhPkSeed, bytes[32..48])
+        assert Marrow.ReplayControl.remaining() == 32
+        assert draw_of(.SlhSkPrf, 16)? == bytes[16..32].to_vec()
+        assert draw_of(.SlhPkSeed, 16)? == bytes[32..48].to_vec()
+        assert Marrow.ReplayControl.remaining() == 0
+        let want: Vec<Draw> = [
+            Draw { purpose: .SlhSkSeed, len: 16, offset: 0 },
+            Draw { purpose: .SlhSkPrf, len: 16, offset: 16 },
+            Draw { purpose: .SlhPkSeed, len: 16, offset: 32 },
+        ]
+        assert Marrow.ReplayControl.log() == want
+        assert Marrow.ReplayControl.log() == want
+    }
+}
+
+test "marrow.replay.zero_length: an empty segment and an empty draw have no effect" {
+    provide { Marrow.KatReplay } {
+        Marrow.ReplayControl.feed(.MlKemD, [])
+        assert draw_of(.MlKemD, 0)?.is_empty()
+        assert Marrow.ReplayControl.remaining() == 0 && Marrow.ReplayControl.log().is_empty()
+        // The empty segment does not stand before the next one.
+        Marrow.ReplayControl.feed(.MlKemZ, [7])
+        assert draw_of(.MlKemZ, 1)? == [7]
+    }
+}
