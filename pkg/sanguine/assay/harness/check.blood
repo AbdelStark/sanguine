@@ -9,7 +9,7 @@ pub enum Found { Members { values: Vec<(str, Field)> }, Outcome { name: str } }
 pub struct Binding { point: str, run: fn(Record) -> Result<Found, BadRecord> }
 
 // The functions behind the trace points, and the Blood counterparts of the constants of a golden manifest (LM-2).
-priv fn bindings() -> Vec<Binding> { [] }
+priv fn bindings() -> Vec<Binding> { kernel_bindings() }
 
 priv fn constants() -> Vec<(str, u64)> { [] }
 

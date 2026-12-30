@@ -1,0 +1,129 @@
+namespace sanguine.assay.harness
+
+// Adapters of the points `hash.*` and `ntt.*`. Each checks lengths and ranges before the call (TP-2), because the
+// kernels trap on a violation.
+pub fn kernel_bindings() -> Vec<Binding> {
+    [
+        Binding { point: "hash.sha256.compress", run: { r => try { sha256_point(r)? } } },
+        Binding { point: "hash.sha512.compress", run: { r => try { sha512_point(r)? } } },
+        Binding { point: "hash.keccak.f1600", run: { r => try { keccak_point(r)? } } },
+        Binding { point: "hash.shake.squeeze", run: { r => try { squeeze_point(r)? } } },
+        Binding { point: "ntt.3329.forward", run: { r => try { transform_3329(r, "f", "f_hat") { mut f => sanguine.ntt.forward_3329(mut f) }? } } },
+        Binding { point: "ntt.3329.inverse", run: { r => try { transform_3329(r, "f_hat", "f") { mut f => sanguine.ntt.inverse_3329(mut f) }? } } },
+        Binding { point: "ntt.3329.multiply", run: { r => try { multiply_3329(r)? } } },
+        Binding { point: "ntt.8380417.forward", run: { r => try { transform_8380417(r, "f", "f_hat") { mut w => sanguine.ntt.forward_8380417(mut w) }? } } },
+        Binding { point: "ntt.8380417.inverse", run: { r => try { transform_8380417(r, "f_hat", "f") { mut w => sanguine.ntt.inverse_8380417(mut w) }? } } },
+    ]
+}
+
+priv fn bytes_at(r: Record, name: str) -> [u8] from { r } fails { BadRecord } {
+    for m in r.input { if m.0 == name { if m.1 is .Bytes(b) { return b } } }
+    fail BadRecord { message: "no input $name" }
+}
+
+priv fn integer_at(r: Record, name: str) -> u64 fails { BadRecord } {
+    for m in r.input { if m.0 == name { if m.1 is .Integer(n) { return n } } }
+    fail BadRecord { message: "no input $name" }
+}
+
+priv fn exactly(r: Record, name: str, len: u64) -> [u8] from { r } fails { BadRecord } {
+    let b = bytes_at(r, name)?
+    if b.len() != len { fail BadRecord { message: "in.$name has ${b.len()} bytes, not $len" } }
+    b
+}
+
+priv fn one_member(name: str, value: Vec<u8>) -> Found { Found.Members([(name.clone(), Field.Bytes(value.clone()))]) }
+
+priv fn sha256_point(r: Record) -> Found fails { BadRecord } {
+    let words = std.bytes.Reader.new(exactly(r, "state", 32)?)
+    let state = [0u32; 8]
+    for i in 0..8 { state[i] = words.u32_be() ?? 0 }
+    sanguine.hash.sha256_compress(mut state, exactly(r, "block", 64)?)
+    let out: Vec<u8> = []
+    for w in state { out.push_u32_be(w) }
+    one_member("state", out)
+}
+
+priv fn sha512_point(r: Record) -> Found fails { BadRecord } {
+    let words = std.bytes.Reader.new(exactly(r, "state", 64)?)
+    let state = [0u64; 8]
+    for i in 0..8 { state[i] = words.u64_be() ?? 0 }
+    sanguine.hash.sha512_compress(mut state, exactly(r, "block", 128)?)
+    let out: Vec<u8> = []
+    for w in state { out.push_u64_be(w) }
+    one_member("state", out)
+}
+
+priv fn keccak_point(r: Record) -> Found fails { BadRecord } {
+    let lanes = std.bytes.Reader.new(exactly(r, "state", 200)?)
+    let state = [0u64; 25]
+    for i in 0..25 { state[i] = lanes.u64_le() ?? 0 }
+    sanguine.hash.keccak_f1600(mut state)
+    let out: Vec<u8> = []
+    for w in state { out.push_u64_le(w) }
+    one_member("state", out)
+}
+
+// Two `squeeze` calls: the position of the split is what the point tests.
+priv fn squeeze_point(r: Record) -> Found fails { BadRecord } {
+    let (bits, total, first) = (integer_at(r, "bits")?, integer_at(r, "total")?, integer_at(r, "first")?)
+    if bits != 128 && bits != 256 { fail BadRecord { message: "in.bits is not 128 or 256" } }
+    if first > total { fail BadRecord { message: "in.first is above in.total" } }
+    // `total` sizes the buffer, so it must be the length of the recorded output.
+    let recorded = Option<u64>.None
+    for m in r.output { if m.1 is .Bytes(b) { recorded = .Some(b.len()) } }
+    if recorded != .Some(total) { fail BadRecord { message: "out.out does not have in.total bytes" } }
+    let data = bytes_at(r, "data")?
+    let out = Vec.filled<u8>(total, 0u8)
+    if bits == 128 {
+        let x = sanguine.hash.Shake128.new()
+        sanguine.hash.Shake128.absorb(mut x, data)
+        sanguine.hash.Shake128.squeeze(mut x, mut out[..first])
+        sanguine.hash.Shake128.squeeze(mut x, mut out[first..])
+    } else {
+        let x = sanguine.hash.Shake256.new()
+        sanguine.hash.Shake256.absorb(mut x, data)
+        sanguine.hash.Shake256.squeeze(mut x, mut out[..first])
+        sanguine.hash.Shake256.squeeze(mut x, mut out[first..])
+    }
+    one_member("out", out)
+}
+
+priv fn poly_3329(r: Record, name: str) -> sanguine.ntt.Poly3329 fails { BadRecord } {
+    let words = std.bytes.Reader.new(exactly(r, name, 512)?)
+    let p = sanguine.ntt.Poly3329.zero()
+    for i in 0..256 { p.c[i] = words.u16_le() ?? 0 }
+    if !sanguine.ntt.is_canonical_3329(p.c) { fail BadRecord { message: "in.$name has a coefficient outside 0 to 3328" } }
+    p
+}
+
+priv fn found_3329(name: str, p: sanguine.ntt.Poly3329) -> Found {
+    if !sanguine.ntt.is_canonical_3329(p.c) { return Found.Outcome("noncanonical") }
+    let out: Vec<u8> = []
+    for x in p.c { out.push_u16_le(x) }
+    one_member(name, out)
+}
+
+priv fn transform_3329(r: Record, from_name: str, to_name: str, kernel: (mut [u16]) -> ()) -> Found fails { BadRecord } {
+    let p = poly_3329(r, from_name)?
+    kernel(mut p.c)
+    found_3329(to_name, p)
+}
+
+priv fn multiply_3329(r: Record) -> Found fails { BadRecord } {
+    let (a, b, h) = (poly_3329(r, "a_hat")?, poly_3329(r, "b_hat")?, sanguine.ntt.Poly3329.zero())
+    sanguine.ntt.multiply_ntts_3329(mut h.c, a.c, b.c)
+    found_3329("c_hat", h)
+}
+
+priv fn transform_8380417(r: Record, from_name: str, to_name: str, kernel: (mut [i32]) -> ()) -> Found fails { BadRecord } {
+    let words = std.bytes.Reader.new(exactly(r, from_name, 1024)?)
+    let p = sanguine.ntt.Poly8380417.zero()
+    for i in 0..256 { p.c[i] = words.i32_le() ?? 0 }
+    if !sanguine.ntt.is_canonical_8380417(p.c) { fail BadRecord { message: "in.$from_name has a coefficient outside 0 to 8380416" } }
+    kernel(mut p.c)
+    if !sanguine.ntt.is_canonical_8380417(p.c) { return Found.Outcome("noncanonical") }
+    let out: Vec<u8> = []
+    for x in p.c { out.push_u32_le(x.to_u32()) }
+    one_member(to_name, out)
+}

@@ -1,0 +1,82 @@
+namespace sanguine.assay.harness
+
+fn zeros(n: u64) -> str { std.enc.hex_str(Vec.filled<u8>(n, 0u8)) }
+
+fn record(suite: str, case: u64, point: str, input: str, output: str) -> str {
+    "{\"v\":1,\"suite\":\"$suite\",\"case\":$case,\"point\":\"$point\",\"in\":{$input},\"out\":{$output}}\n"
+}
+
+// The constant polynomial 1 and its transform modulo 3329: 1 + 0 X in each of the 128 quotients.
+fn one_and_transform() -> (str, str) {
+    let (f, g) = (Vec.filled<u8>(512, 0u8), Vec.filled<u8>(512, 0u8))
+    f[0] = 1
+    for i in 0u64..128 { g[4 * i] = 1 }
+    (std.enc.hex_str(f), std.enc.hex_str(g))
+}
+
+test "harness.check.detects_flip: one changed digit of an output is found at its place" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let (f, g) = one_and_transform()
+        let zero = record("ntt", 0, "ntt.3329.forward", "\"f\":\"${zeros(512)}\"", "\"f_hat\":\"${zeros(512)}\"")
+        std.sys.write_text("good", two(zero, record("ntt", 1, "ntt.3329.forward", "\"f\":\"$f\"", "\"f_hat\":\"$g\"")))?
+        assert replay("good --point ntt.3329.forward", kernel_bindings(), [])?.0
+        // Digit 401 is the low half of byte 200.
+        let flipped = "${g[..401]}7${g[402..]}"
+        std.sys.write_text("t", two(zero, record("ntt", 1, "ntt.3329.forward", "\"f\":\"$f\"", "\"f_hat\":\"$flipped\"")))?
+        let (passed, r) = replay("t --point ntt.3329.forward", kernel_bindings(), [])?
+        assert !passed
+        assert shown(r, "mismatches")? == r#"[{"file":"t","line":2,"suite":"ntt","case":1,"point":"ntt.3329.forward","kind":"bytes","member":"f_hat","offset":200,"expected_len":512,"actual_len":512,"reproduce":"sanguine-harness check t --case 1 --point ntt.3329.forward"}]"#
+        assert execute("check t --point ntt.3329.forward --report r".split(" ")) == 1
+        assert std.json.Value.parse(std.sys.Fs.read_text("r")?)? == r
+    }
+}
+
+test "harness.check.noncanonical: an operand outside the domain of its kernel is malformed input" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        // 3329 is 0x0d01 and 8380417 is 0x7fe001, both little-endian here.
+        let (q1, q2) = ("010d${zeros(510)}", "01e07f00${zeros(1020)}")
+        let good = record("ntt", 0, "ntt.3329.forward", "\"f\":\"${zeros(512)}\"", "\"f_hat\":\"${zeros(512)}\"")
+        for (suite, point, input, output, message) in [
+            ("ntt", "ntt.3329.forward", "\"f\":\"$q1\"", "\"f_hat\":\"\"", "in.f has a coefficient outside 0 to 3328"),
+            ("ntt", "ntt.3329.inverse", "\"f_hat\":\"$q1\"", "\"f\":\"\"", "in.f_hat has a coefficient outside"),
+            ("ntt", "ntt.3329.multiply", "\"a_hat\":\"${zeros(512)}\",\"b_hat\":\"$q1\"", "\"c_hat\":\"\"", "in.b_hat has a coefficient outside"),
+            ("ntt", "ntt.3329.multiply", "\"a_hat\":\"${zeros(510)}\",\"b_hat\":\"${zeros(512)}\"", "\"c_hat\":\"\"", "in.a_hat has 510 bytes, not 512"),
+            ("ntt", "ntt.8380417.forward", "\"f\":\"$q2\"", "\"f_hat\":\"\"", "in.f has a coefficient outside 0 to 8380416"),
+            ("ntt", "ntt.8380417.forward", "\"f\":\"ffffffff${zeros(1020)}\"", "\"f_hat\":\"\"", "in.f has a coefficient outside 0 to 8380416"),
+            ("ntt", "ntt.8380417.inverse", "\"f_hat\":\"${zeros(1023)}\"", "\"f\":\"\"", "in.f_hat has 1023 bytes, not 1024"),
+            ("hash", "hash.sha256.compress", "\"state\":\"${zeros(31)}\",\"block\":\"${zeros(64)}\"", "\"state\":\"\"", "in.state has 31 bytes, not 32"),
+            ("hash", "hash.sha256.compress", "\"state\":\"${zeros(32)}\",\"block\":\"${zeros(65)}\"", "\"state\":\"\"", "in.block has 65 bytes, not 64"),
+            ("hash", "hash.sha512.compress", "\"state\":\"${zeros(64)}\",\"block\":\"${zeros(64)}\"", "\"state\":\"\"", "in.block has 64 bytes, not 128"),
+            ("hash", "hash.sha512.compress", "\"state\":\"${zeros(32)}\",\"block\":\"${zeros(128)}\"", "\"state\":\"\"", "in.state has 32 bytes, not 64"),
+            ("hash", "hash.keccak.f1600", "\"state\":\"${zeros(199)}\"", "\"state\":\"\"", "in.state has 199 bytes, not 200"),
+            ("hash", "hash.shake.squeeze", "\"bits\":512,\"data\":\"\",\"first\":0,\"total\":0", "\"out\":\"\"", "in.bits is not 128 or 256"),
+            ("hash", "hash.shake.squeeze", "\"bits\":128,\"data\":\"\",\"first\":2,\"total\":1", "\"out\":\"00\"", "in.first is above in.total"),
+            ("hash", "hash.shake.squeeze", "\"bits\":128,\"data\":\"\",\"first\":2,\"total\":9007199254740991", "\"out\":\"00\"", "out.out does not have in.total bytes"),
+        ] {
+            std.sys.write_text("t", two(good, record(suite, 1, point, input, output)))?
+            let got = stopped("t", kernel_bindings())
+            assert got.starts_with("t:2: ") && got.contains(message)
+        }
+        assert execute(["check", "t"]) == 2
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+    }
+}
+
+test "harness.check.byte_order: words and message bytes are converted as the catalogue states" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        // The compressions of a padded empty message from the initial values give the digests of the empty message.
+        let (iv256, iv512) = (Vec.new<u8>(), Vec.new<u8>())
+        for w in sanguine.hash.SHA256_INITIAL { iv256.push_u32_be(w) }
+        for w in sanguine.hash.SHA512_INITIAL { iv512.push_u64_be(w) }
+        std.sys.write_text("sha256", record("hash", 0, "hash.sha256.compress", "\"state\":\"${std.enc.hex_str(iv256)}\",\"block\":\"80${zeros(63)}\"", "\"state\":\"${std.enc.hex_str(std.crypto.sha256([]))}\""))?
+        std.sys.write_text("sha512", record("hash", 0, "hash.sha512.compress", "\"state\":\"${std.enc.hex_str(iv512)}\",\"block\":\"80${zeros(127)}\"", "\"state\":\"${std.enc.hex_str(std.crypto.sha512([]))}\""))?
+        // The output does not depend on the split. The rate of SHAKE128 is 168 bytes.
+        for first in [0u64, 1, 167, 168, 169, 400] {
+            let input = "\"bits\":128,\"data\":\"616263\",\"first\":$first,\"total\":400"
+            std.sys.write_text("shake$first", record("hash", 0, "hash.shake.squeeze", input, "\"out\":\"${std.enc.hex_str(std.crypto.shake128(b"abc", 400))}\""))?
+            assert replay("shake$first --case 0", kernel_bindings(), [])?.0
+        }
+        std.sys.write_text("shake256", record("hash", 0, "hash.shake.squeeze", "\"bits\":256,\"data\":\"616263\",\"first\":136,\"total\":300", "\"out\":\"${std.enc.hex_str(std.crypto.shake256(b"abc", 300))}\""))?
+        for file in ["sha256", "sha512", "shake256"] { assert replay("$file --case 0", kernel_bindings(), [])?.0 }
+    }
+}

@@ -66,9 +66,6 @@ test "harness.check.unbound_point: a point without a binding is a mismatch" {
         assert !passed && number_of(r, "mismatch_total")? == 1
         assert shown(r, "mismatches")? == r#"[{"file":"t","line":1,"suite":"ntt","case":0,"point":"ntt.3329.forward","kind":"unbound","reproduce":"sanguine-harness check t --case 0 --point ntt.3329.forward"}]"#
         assert point_of(r, "ntt.3329.forward")? == r#"{"point":"ntt.3329.forward","records":1,"mismatches":1,"bound":false}"#
-        // The library binds nothing yet, so the command itself reports the same.
-        assert execute("check t --case 0 --report r".split(" ")) == 1
-        assert std.json.Value.parse(std.sys.Fs.read_text("r")?)? == r
     }
 }
 
