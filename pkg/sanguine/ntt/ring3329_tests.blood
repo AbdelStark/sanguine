@@ -1,0 +1,43 @@
+namespace sanguine.ntt
+
+fn random_3329(seed: u64) -> Poly3329 {
+    let r = std.rand.seeded(seed)
+    let p = Poly3329.zero()
+    for i in 0..256 { p.c[i] = (r.next() % 3329).to_u16() }
+    p
+}
+
+test "ntt.reduce.exhaustive_3329: residue and quotient of every argument below 2^24" {
+    let wrong = 0u64
+    for x in 0u32..16777216 { if reduce_3329(x).to_u32() != x % 3329 || quotient_3329(x) != x / 3329 { wrong = wrong + 1 } }
+    assert wrong == 0
+}
+
+test "ntt.assign.identities: addition and subtraction modulo 3329" {
+    for seed in 0u64..32 {
+        let (a, b) = (random_3329(seed), random_3329(seed + 1000))
+        let acc = a.c
+        add_assign_3329(mut acc, b.c)
+        for i in 0..256 { assert acc[i].to_u32() == (a.c[i].to_u32() + b.c[i].to_u32()) % 3329 }
+        sub_assign_3329(mut acc, b.c)
+        assert acc == a.c
+        sub_assign_3329(mut acc, a.c)
+        assert acc == Poly3329.zero().c
+    }
+    let top = [3328u16; 256]
+    let acc = top
+    add_assign_3329(mut acc, top)
+    assert acc == [3327u16; 256]
+}
+
+test "ntt.is_canonical: 3328 is the largest residue modulo 3329, at every position" {
+    let f = [3328u16; 256]
+    assert is_canonical_3329(f)
+    for i in 0..256 {
+        for bad in [3329u16, 65535] {
+            f[i] = bad
+            assert !is_canonical_3329(f)
+        }
+        f[i] = 3328
+    }
+}

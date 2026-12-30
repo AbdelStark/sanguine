@@ -1,0 +1,51 @@
+namespace sanguine.ntt
+
+// Arithmetic modulo q = 3329 (FIPS 203). Every coefficient is the canonical residue in [0, q).
+pub const Q_KYBER: u16 = 3329u16
+
+// For public data and tests. Engines keep secret polynomials in their own heap cells.
+pub struct Poly3329 { pub c: [u16; 256] }
+
+pub fn Poly3329.zero() -> Poly3329 { Poly3329 { c: [0; 256] } }
+
+// Canonical residue. `t` is the quotient or one less (lemma barrett_3329), so one masked subtraction is enough.
+@overflow(wrap)
+pub fn reduce_3329(x: u32) -> u16 requires x < 16777216u32 {
+    let t = ((x.to_u64() * 5039u64) >> 24u64).to_u32()
+    let r = x - t * 3329u32
+    let d = r - 3329u32
+    let mask = 0u32 - (d >> 31u32)
+    (d + (3329u32 & mask)).to_u16()
+}
+
+// floor(x / 3329), with the same estimate.
+@overflow(wrap)
+pub fn quotient_3329(x: u32) -> u32 requires x < 16777216u32 {
+    let t = ((x.to_u64() * 5039u64) >> 24u64).to_u32()
+    let d = x - t * 3329u32 - 3329u32
+    t + 1u32 - (d >> 31u32)
+}
+
+@inline
+priv fn mul_3329(a: u16, b: u16) -> u16 { reduce_3329(a.to_u32() * b.to_u32()) }
+
+@inline
+priv fn add_3329(a: u16, b: u16) -> u16 { reduce_3329(a.to_u32() + b.to_u32()) }
+
+@inline
+priv fn sub_3329(a: u16, b: u16) -> u16 { reduce_3329(a.to_u32() + 3329u32 - b.to_u32()) }
+
+pub fn add_assign_3329(mut acc: [u16], a: [u16]) requires acc.len() == 256 && a.len() == 256 {
+    for i in 0..256 { acc[i] = add_3329(acc[i], a[i]) }
+}
+
+pub fn sub_assign_3329(mut acc: [u16], a: [u16]) requires acc.len() == 256 && a.len() == 256 {
+    for i in 0..256 { acc[i] = sub_3329(acc[i], a[i]) }
+}
+
+// For coefficients from outside the library, which are public. It reads every element.
+pub fn is_canonical_3329(f: [u16]) -> bool {
+    let outside = 0u64
+    for x in f { if x >= 3329u16 { outside = outside + 1 } }
+    outside == 0
+}
