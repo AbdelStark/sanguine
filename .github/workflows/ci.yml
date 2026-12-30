@@ -253,7 +253,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
-      BLOOD_WASM_LD: wasm-ld-missing
+      BLOOD_WASM_LD: wasm-ld-18
     outputs:
       clang: ${{ steps.tools.outputs.clang }}
       wasm_ld: ${{ steps.tools.outputs.wasm_ld }}
