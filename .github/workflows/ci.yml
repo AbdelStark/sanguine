@@ -53,12 +53,6 @@ jobs:
         run: |
           tests/gates/run axioms
           node --test 'tests/gates/axioms/*.test.mjs'
-      - name: Golden set
-        # Golden files change only by regeneration (SL-5 of RFC-0021).
-        run: |
-          spec/.lake/build/bin/sanguine-spec golden --out "$RUNNER_TEMP/golden"
-          diff -r "$RUNNER_TEMP/golden" vectors/golden
-          node --test 'tests/golden/*.test.mjs'
       - name: Generated traces
         # The fixed seeds of the plan. Fresh seeds join with the complete differential run.
         run: |
@@ -69,6 +63,12 @@ jobs:
           name: traces
           path: traces
           if-no-files-found: error
+      - name: Golden set
+        # Golden files change only by regeneration (SL-5 of RFC-0021).
+        run: |
+          spec/.lake/build/bin/sanguine-spec golden --out "$RUNNER_TEMP/golden"
+          diff -r "$RUNNER_TEMP/golden" vectors/golden
+          node --test 'tests/golden/*.test.mjs'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: axioms
@@ -210,6 +210,8 @@ jobs:
   # a record without a binding is a mismatch.
   differential:
     needs: lean
+    # A skipped job would count as a passed check. Without traces this job fails.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
