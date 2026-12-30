@@ -868,7 +868,7 @@
           "parameter_set": "SHA3-256",
           "in_scope": 152,
           "skipped": {
-            "bit_length": 1044,
+            "bit_length": 1043,
             "external_mu": 0,
             "large_data": 4,
             "prehash": 0
