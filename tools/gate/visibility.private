@@ -7,3 +7,5 @@ sanguine.slhdsa.derand.prf_msg
 sanguine.slhdsa.derand.wots_sign
 sanguine.slhdsa.derand.xmss_sign
 sanguine.slhdsa.derand.ht_sign
+sanguine.slhdsa.derand.fors_sk_gen
+sanguine.slhdsa.derand.fors_sign

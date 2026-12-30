@@ -1,0 +1,105 @@
+namespace sanguine.slhdsa.derand
+
+// The key pair 6 of the tree 5 of layer 0, with the type `FORS_TREE`.
+fn fors_address() -> sanguine.slhdsa.Adrs { sanguine.slhdsa.Adrs.from_full([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 3, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0, 0]) }
+
+// The bytes of an address below that key pair.
+fn fors_bytes(kind: u8, height: u64, index: u64) -> Vec<u8> { [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, kind, 0, 0, 0, 6, 0, 0, 0, height.to_u8(), 0, 0, (index >> 8).to_u8(), index.to_u8()] }
+
+// Algorithms 14 and 15 by the recursion of the standard, with whole inputs.
+fn fors_by_definition(p: sanguine.slhdsa.Params, sk_seed: Vec<u8>, pk_seed: Vec<u8>, i: u64, z: u64) -> Vec<u8> {
+    if z == 0 { return definition_of(p, pk_seed, fors_bytes(3, 0, i), definition_of(p, pk_seed, fors_bytes(6, 0, i), sk_seed, false), false) }
+    let children = joined([fors_by_definition(p, sk_seed, pk_seed, 2 * i, z - 1), fors_by_definition(p, sk_seed, pk_seed, 2 * i + 1, z - 1)])
+    definition_of(p, pk_seed, fors_bytes(3, z, i), children, true)
+}
+
+test "slhdsa.fors.definition: each node of the forest equals the recursion of the standard" {
+    for p in toys() {
+        let (sk_seed, pk_seed) = (bytes_of(70, p.n), bytes_of(71, p.n))
+        for z in 0u64..5 {
+            for i in 0..4u64 << (4 - z) {
+                let node = zeros(p.n)
+                fors_node(p, sk_seed, i, z, pk_seed, fors_address(), mut node)
+                assert node == fors_by_definition(p, sk_seed, pk_seed, i, z)
+            }
+        }
+    }
+}
+
+test "slhdsa.fors.lengths: the digest and the signature have the lengths of the standard" {
+    // 14 * 12, 35 * 9 and 10 * 13 bits.
+    assert fors_digest_len(sanguine.slhdsa.slh_dsa_sha2_128s()) == 21 && fors_sig_len(sanguine.slhdsa.slh_dsa_sha2_128s()) == 2912
+    assert fors_digest_len(sanguine.slhdsa.slh_dsa_shake_256f()) == 40 && fors_sig_len(sanguine.slhdsa.slh_dsa_shake_256f()) == 11200
+    assert fors_digest_len(sanguine.slhdsa.shrincs_stateless()) == 17 && fors_sig_len(sanguine.slhdsa.shrincs_stateless()) == 2240
+}
+
+fn fors_signature(p: sanguine.slhdsa.Params, md: Vec<u8>, sk_seed: Vec<u8>, pk_seed: Vec<u8>) -> Vec<u8> {
+    let sig = zeros(fors_sig_len(p))
+    let w = new_workspace(p, pk_seed)
+    fors_sign(p, md, sk_seed, fors_address(), mut w, mut sig)
+    destroy(move w)
+    sig
+}
+
+test "slhdsa.fors.identity: the key from a signature is the hash of the roots, and not after a change" {
+    // The last record has indices of 7 bits, which cross the bytes of the digest.
+    let records = toys()
+    if sanguine.slhdsa.Params.checked(.Sha2, 16, 2, 3, 7, 5, 4) is .Some(p) { records.push(p) }
+    assert records.len() == 7
+    for p in records {
+        let n = p.n
+        let (sk_seed, pk_seed) = (bytes_of(72, n), bytes_of(73, n))
+        let roots: Vec<u8> = []
+        for i in 0..p.k {
+            let root = zeros(n)
+            fors_node(p, sk_seed, i, p.a, pk_seed, fors_address(), mut root)
+            for b in root { roots.push(b) }
+        }
+        let want = definition_of(p, pk_seed, fors_bytes(4, 0, 0), roots, true)
+        verify.property(seed: 180, trials: 6) { mut t =>
+            let md = bytes_of(t.pick_any(), fors_digest_len(p))
+            let (sig, pk) = (fors_signature(p, md, sk_seed, pk_seed), zeros(n))
+            fors_pk_from_sig(p, sig, md, pk_seed, fors_address(), mut pk)
+            assert pk == want
+            let bad = sig.clone()
+            let at = t.pick(sig.len())
+            bad[at] = bad[at] ^ 0x10
+            fors_pk_from_sig(p, bad, md, pk_seed, fors_address(), mut pk)
+            assert pk != want
+            // The high bit of the first index.
+            let other = md.clone()
+            other[0] = other[0] ^ 0x80
+            fors_pk_from_sig(p, sig, other, pk_seed, fors_address(), mut pk)
+            pk != want
+        }
+    }
+}
+
+test "slhdsa.fors.secrets: a signature shows the secret values that the digest chooses" {
+    for p in toys() {
+        let n = p.n
+        let (sk_seed, pk_seed) = (bytes_of(74, n), bytes_of(75, n))
+        // The indices 1, 15, 0 and 8 of the four trees.
+        let sig = fors_signature(p, [0x1f, 0x08], sk_seed, pk_seed)
+        let leaves: [u64; 4] = [1, 31, 32, 56]
+        for i in 0u64..4 {
+            let at = 5 * n * i
+            assert sig[at..at + n].to_vec() == definition_of(p, pk_seed, fors_bytes(6, 0, leaves[i]), sk_seed, false)
+            for j in 0u64..4 { assert sig[at + n * (j + 1)..at + n * (j + 2)].to_vec() == fors_by_definition(p, sk_seed, pk_seed, (leaves[i] >> j) ^ 1, j) }
+        }
+    }
+}
+
+@budget(max_heap_allocs: 0)
+fn forest_without_heap(p: sanguine.slhdsa.Params, sk_seed: [u8], mut w: Workspace, mut node: [u8]) { fors_node_core(p, sk_seed, 1, p.a, fors_address(), mut w, mut node) }
+
+test "slhdsa.fors.zero_alloc: the core of a tree allocates nothing" {
+    for p in [toys()[0], toys()[1], sanguine.slhdsa.slh_dsa_shake_128f()] {
+        let (sk_seed, pk_seed, node, want) = (bytes_of(76, p.n), bytes_of(77, p.n), zeros(p.n), zeros(p.n))
+        let w = new_workspace(p, pk_seed)
+        forest_without_heap(p, sk_seed, mut w, mut node)
+        destroy(move w)
+        fors_node(p, sk_seed, 1, p.a, pk_seed, fors_address(), mut want)
+        assert node == want
+    }
+}
