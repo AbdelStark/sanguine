@@ -42,8 +42,8 @@ test "mldsa.keygen.fault: at a bound the fault names the loop and both keys are 
 
 // For each field of a workspace, whether it is zero. The pattern names every field, so a new one must be added here.
 fn zero_fields(w: Workspace) -> Vec<bool> {
-    let Workspace { matrix, s1, s2, t0, t1, operand, z, w: commitment, w1, c, product, sum, h, seeds, key_seed, tr, mu, rho_pp, w1_bytes, c_tilde } = w
-    [is_zero(matrix), is_zero(s1), is_zero(s2), is_zero(t0), is_zero(t1), is_zero(operand), is_zero(z), is_zero(commitment), is_zero(w1), is_zero(c), is_zero(product), is_zero(sum), all_zero(h), all_zero(seeds), all_zero(key_seed), all_zero(tr), all_zero(mu), all_zero(rho_pp), all_zero(w1_bytes), all_zero(c_tilde)]
+    let Workspace { matrix, s1, s2, t0, t1, operand, z, w: commitment, w1, c, product, sum, h, seeds, key_seed, tr, mu, rho_pp, w1_bytes, c_tilde, c_tilde_check } = w
+    [is_zero(matrix), is_zero(s1), is_zero(s2), is_zero(t0), is_zero(t1), is_zero(operand), is_zero(z), is_zero(commitment), is_zero(w1), is_zero(c), is_zero(product), is_zero(sum), all_zero(h), all_zero(seeds), all_zero(key_seed), all_zero(tr), all_zero(mu), all_zero(rho_pp), all_zero(w1_bytes), all_zero(c_tilde), all_zero(c_tilde_check)]
 }
 
 test "mldsa.workspace.wiped.keygen: key generation leaves nothing in the workspace after the wipe" {
@@ -57,7 +57,7 @@ test "mldsa.workspace.wiped.keygen: key generation leaves nothing in the workspa
         destroy(move w)
         assert made is .Ok(_)
         // `true` is a field that key generation does not use.
-        assert before == [false, false, false, false, false, false, true, true, true, true, false, false, true, false, true, false, true, true, true, true]
-        assert after == Vec.filled<bool>(20, true)
+        assert before == [false, false, false, false, false, false, true, true, true, true, false, false, true, false, true, false, true, true, true, true, true]
+        assert after == Vec.filled<bool>(21, true)
     }
 }
