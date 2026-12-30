@@ -1,0 +1,141 @@
+namespace sanguine.pulse
+
+// Refusals that no engine reports yet. The first byte of the input selects one. A row with a real input replaces each
+// of them when the engine of its scheme has the check.
+@derive(Copy)
+priv struct Refusing {}
+
+impl Encoding for Refusing {
+    fn id() -> ProfileId { ProfileId { code: 0 } }
+    fn sizes() -> Sizes { Sizes { public_key: 1, secret_key: 1, ciphertext: 0, signature_min: 0, signature_max: 0, seed: 0 } }
+    fn check_public(bytes: [u8]) -> Option<sanguine.assay.Rejection> { .Some(.EncapsKeyModulus { coefficient: bytes[0].to_u64() }) }
+    fn check_secret(bytes: [u8]) -> Option<sanguine.assay.Rejection> {
+        match bytes[0] {
+            0 => .Some(.DecapsKeyHash),
+            1 => .Some(.SecretKeyInconsistent),
+            shape => .Some(.StructureShape { shape }),
+        }
+    }
+}
+
+fn signature<P: Encoding + sanguine.clot.VerifyProfile>(bytes: [u8]) -> Option<sanguine.assay.Rejected> needs { sanguine.assay.Assay } {
+    match try sanguine.clot.Signature.from_bytes<P>(bytes) { .Ok(_) => .None, .Err(e) => .Some(e) }
+}
+
+fn context(bytes: [u8]) -> Option<sanguine.assay.Rejected> needs { sanguine.assay.Assay } {
+    match try sanguine.clot.Context.from_bytes(bytes) { .Ok(_) => .None, .Err(e) => .Some(e) }
+}
+
+fn unbalanced(depth: u8) -> Option<sanguine.assay.Rejected> needs { sanguine.assay.Assay } {
+    match try sanguine.clot.Structure.unbalanced(depth) { .Ok(_) => .None, .Err(e) => .Some(e) }
+}
+
+fn balanced(depth: u8) -> Option<sanguine.assay.Rejected> needs { sanguine.assay.Assay } {
+    match try sanguine.clot.Structure.balanced(depth) { .Ok(_) => .None, .Err(e) => .Some(e) }
+}
+
+// The rows of RFC-0006 that a length or a constructor of `clot` decides, then one for each check without an engine.
+fn reasons() -> Vec<(sanguine.assay.Class, sanguine.assay.Rejection)> {
+    [
+        (.Length, .PublicKeyLength { got: 1183, want: 1184 }),
+        (.Length, .SecretKeyLength { got: 2561, want: 2560 }),
+        (.Length, .CiphertextLength { got: 767, want: 768 }),
+        (.Length, .SignatureLength { got: 3310, min: 3309, max: 3309 }),
+        (.Length, .SignatureLength { got: 547, min: 548, max: 5777 }),
+        (.Length, .SignatureLength { got: 5778, min: 548, max: 5777 }),
+        (.Range, .ContextLength { got: 256 }),
+        (.Structure, .StructureDepth { shape: 0, depth: 0 }),
+        (.Structure, .StructureDepth { shape: 1, depth: 21 }),
+        (.Encoding, .EncapsKeyModulus { coefficient: 5 }),
+        (.Encoding, .DecapsKeyHash),
+        (.Encoding, .SecretKeyInconsistent),
+        (.Structure, .StructureShape { shape: 2 }),
+    ]
+}
+
+// The answers to the inputs of `reasons`, in its order.
+fn answers() -> Vec<Option<sanguine.assay.Rejected>> needs { std.test.Asserts, sanguine.assay.Assay } {
+    let bytes = std.rand.stream_bytes(73, 5778)
+    [
+        public<Profile<TypeA, RhNeg, MlKem>>(bytes[0..1183]),
+        secret<Profile<TypeO, RhNeg, MlDsa>>(bytes[0..2561]),
+        ciphertext<Profile<TypeO, RhNeg, MlKem>>(bytes[0..767]),
+        signature<Profile<TypeA, RhNeg, MlDsa>>(bytes[0..3310]),
+        signature<Profile<TypeO, RhNeg, Shrincs>>(bytes[0..547]),
+        signature<Profile<TypeO, RhNeg, Shrincs>>(bytes),
+        context(bytes[0..256]),
+        unbalanced(0),
+        balanced(21),
+        public<Refusing>([5]),
+        secret<Refusing>([0]),
+        secret<Refusing>([1]),
+        secret<Refusing>([2]),
+    ]
+}
+
+// A new variant does not compile until it has a number here, and then the test asks for a row.
+fn number(why: sanguine.assay.Rejection) -> u64 {
+    match why {
+        .PublicKeyLength { .. } => 0,
+        .SecretKeyLength { .. } => 1,
+        .CiphertextLength { .. } => 2,
+        .SignatureLength { .. } => 3,
+        .EncapsKeyModulus { .. } => 4,
+        .DecapsKeyHash => 5,
+        .SecretKeyInconsistent => 6,
+        .ContextLength { .. } => 7,
+        .StructureShape { .. } => 8,
+        .StructureDepth { .. } => 9,
+    }
+}
+
+test "assay.strict_vs_audit: both layers give the class, and only the audit layer the reason and a log" {
+    let rows = reasons()
+    provide { sanguine.assay.Assay.Strict } {
+        let got = answers()
+        assert got.len() == rows.len()
+        for i in 0..rows.len() { assert got[i] == .Some(sanguine.assay.Rejected { class: rows[i].0, detail: .None }) }
+    }
+    provide { sanguine.assay.Assay.Audit } {
+        let got = answers()
+        assert got.len() == rows.len()
+        for i in 0..rows.len() { assert got[i] == .Some(sanguine.assay.Rejected { class: rows[i].0, detail: .Some(rows[i].1) }) }
+
+        assert sanguine.assay.Assay.AuditControl.count() == rows.len()
+        let log = sanguine.assay.Assay.AuditControl.drain()
+        assert log.len() == rows.len()
+        let seen: [bool; 10] = [false; 10]
+        for i in 0..log.len() {
+            assert log[i] == rows[i].1
+            seen[number(log[i])] = true
+        }
+        assert seen == [true; 10]
+    }
+}
+
+test "assay.first_failure: a key of the wrong length with a wrong coefficient is refused once, for its length" {
+    let key = Vec.filled<u8>(1183, 0u8)
+    // The first coefficient is 3329, in 12 bits with the low byte first.
+    key[0] = 0x01
+    key[1] = 0x0d
+    provide { sanguine.assay.Assay.Audit } {
+        assert public<Profile<TypeA, RhNeg, MlKem>>(key) == refusal(.Length, .PublicKeyLength { got: 1183, want: 1184 })
+        assert sanguine.assay.Assay.AuditControl.count() == 1
+    }
+}
+
+// ML-DSA keys, because their import checks the length alone for good.
+test "assay.accept_is_silent: accepted inputs leave no entry in the audit log" {
+    let bytes = std.rand.stream_bytes(74, 5777)
+    provide { sanguine.assay.Assay.Audit } {
+        assert public<Profile<TypeO, RhNeg, MlDsa>>(bytes[0..1312]).is_none()
+        assert secret<Profile<TypeO, RhNeg, MlDsa>>(bytes[0..2560]).is_none()
+        assert ciphertext<Profile<TypeO, RhNeg, MlKem>>(bytes[0..768]).is_none()
+        assert signature<Profile<TypeO, RhNeg, Shrincs>>(bytes[0..548]).is_none()
+        assert signature<Profile<TypeO, RhNeg, Shrincs>>(bytes).is_none()
+        assert context(bytes[0..255]).is_none()
+        assert unbalanced(255).is_none()
+        assert balanced(20).is_none()
+        assert sanguine.assay.Assay.AuditControl.count() == 0
+    }
+}
