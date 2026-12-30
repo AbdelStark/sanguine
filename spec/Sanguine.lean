@@ -24,6 +24,14 @@ import Sanguine.Ring.Zeta
 import Sanguine.Shrincs.LeafSelect
 import Sanguine.Shrincs.Params
 import Sanguine.Shrincs.Signer
+import Sanguine.SlhDsa.Address
+import Sanguine.SlhDsa.Fors
+import Sanguine.SlhDsa.Hypertree
+import Sanguine.SlhDsa.Params
+import Sanguine.SlhDsa.Sign
+import Sanguine.SlhDsa.Tweak
+import Sanguine.SlhDsa.Wots
+import Sanguine.SlhDsa.Xmss
 import Sanguine.Trace.Catalogue
 import Sanguine.Trace.Gen
 import Sanguine.Trace.Golden
