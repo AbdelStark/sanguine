@@ -103,6 +103,39 @@ def golden (args : List String) : IO UInt32 :=
         IO.println s!"{name}: {text.utf8ByteSize} bytes"
       return 0
 
+def parseKat (args : List String) : Except String Sanguine.Trace.Kat.Request := do
+  let options ← parseOptions ["--dir", "--lock", "--subset", "--parameter-set", "--case"] (args.erase "--classify")
+  let subset := (options.lookup "--subset").getD "pr"
+  unless ["pr", "full"].contains subset do throw "--subset takes pr or full"
+  return {
+    dir := ← required options "--dir", lock := options.lookup "--lock", full := subset = "full"
+    parameterSet := options.lookup "--parameter-set", case := options.lookup "--case", classify := args.contains "--classify" }
+
+/-- Writes the report. Exit code 1 if a gate rule does not hold. -/
+def kat (args : List String) : IO UInt32 := do
+  let readJson (path : System.FilePath) : IO Lean.Json := do
+    match Lean.Json.parse (← IO.FS.readFile path) with
+    | .ok json => return json
+    | .error message => throw <| .userError s!"{path}: malformed JSON: {message}"
+  match parseKat args with
+  | .error message => refuse message
+  | .ok request =>
+    let dir : System.FilePath := request.dir
+    unless ← dir.isDir do return ← refuse s!"{dir} is not a directory"
+    let lock := request.lock.getD "vectors/acvp.lock.json"
+    let some name := (request.dir.splitOn "/").filter (· ≠ "") |>.getLast? | refuse s!"{dir} is not a vector directory"
+    match Sanguine.Trace.Kat.readEntry (← readJson lock) name (counted := !request.classify) with
+    | .error message => refuse s!"{lock}: {message}"
+    | .ok entry =>
+      let prompt ← readJson (dir / "prompt.json")
+      let answers ← if request.classify then pure none else some <$> readJson (dir / "expectedResults.json")
+      match Sanguine.Trace.Kat.evaluate request entry prompt answers with
+      | .error message => refuse s!"{dir}: {message}"
+      | .ok report =>
+        IO.println report.json.compress
+        IO.eprintln s!"sanguine-spec: kat: {name}: {if report.pass then "pass" else "fail"}"
+        return if report.pass then 0 else 1
+
 def zetas (args : List String) : IO UInt32 := do
   unless args.isEmpty do
     IO.eprintln "usage: sanguine-spec zetas"
@@ -112,7 +145,7 @@ def zetas (args : List String) : IO UInt32 := do
 
 /-- The subcommands of RFC-0015. One without an action is not implemented yet. -/
 def subcommands : List (String × Option (List String → IO UInt32)) :=
-  [("gen", some gen), ("golden", some golden), ("kat", none), ("zetas", some zetas), ("cost", none)]
+  [("gen", some gen), ("golden", some golden), ("kat", some kat), ("zetas", some zetas), ("cost", none)]
 
 def run (args : List String) : IO UInt32 := do
   match args.head?.bind (subcommands.lookup ·) with
