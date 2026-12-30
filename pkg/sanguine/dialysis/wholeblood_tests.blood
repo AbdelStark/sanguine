@@ -1,0 +1,90 @@
+namespace sanguine.dialysis
+
+@derive(Copy)
+struct Boom { at: u64 }
+
+fn is_zero(b: [u8]) -> bool {
+    for x in b { if x != 0u8 { return false } }
+    true
+}
+
+test "dialysis.wholeblood_api: lengths and bytes of both constructors" {
+    let w = WholeBlood.zeroed(48)
+    assert w.len() == 48 && is_zero(w.expose())
+    w.fill { mut b => for i in 0..b.len() { b[i] = 0xa5u8 } }
+    for x in w.expose() { assert x == 0xa5u8 }
+    let v = WholeBlood.from_bytes(Vec.filled<u8>(16, 0x5au8))
+    assert v.len() == 16
+    for x in v.expose() { assert x == 0x5au8 }
+    scrub(move w)
+    scrub(move v)
+    scrub(WholeBlood.zeroed(0))
+}
+
+test "dialysis.scrub_observed: drain returns an all-zero cell of the same length" {
+    let w = WholeBlood.zeroed(48)
+    w.fill { mut b => for i in 0..b.len() { b[i] = 0xa5u8 } }
+    let cell = drain(move w)
+    assert cell.len() == 48 && is_zero(cell)
+}
+
+test "dialysis.scrub_observed: each slice sink leaves every element zero" {
+    let v16 = Vec.filled<u16>(256, 0xa5a5u16)
+    scrub_u16(mut v16)
+    for x in v16 { assert x == 0u16 }
+    let v32 = Vec.filled<i32>(256, -1i32)
+    scrub_i32(mut v32)
+    for x in v32 { assert x == 0i32 }
+    let a16: [u16; 4] = [1; 4]
+    scrub_u16(mut a16)
+    assert a16 == [0u16; 4]
+    let a32: [i32; 4] = [-1; 4]
+    scrub_i32(mut a32)
+    assert a32 == [0i32; 4]
+    let state256: [u32; 8] = [1; 8]
+    scrub_u32(mut state256)
+    assert state256 == [0u32; 8]
+    let lanes: [u64; 25] = [1; 25]
+    scrub_u64(mut lanes)
+    for x in lanes { assert x == 0u64 }
+    let block: [u8; 32] = [1; 32]
+    scrub_bytes(mut block)
+    assert is_zero(block)
+}
+
+// Pattern P4 of RFC-0004: an output that may hold partial data is zeroed on failure.
+fn write_then_fail(mut out: [u8], ok: bool) fails { Boom } {
+    errdefer { scrub_bytes(mut out) }
+    for i in 0..out.len() { out[i] = 0xa5u8 }
+    if !ok { fail Boom { at: 1 } }
+}
+
+fn write_and_wipe(mut out: [u8], ok: bool) fails { Boom } {
+    defer { scrub_bytes(mut out) }
+    for i in 0..out.len() { out[i] = 0xa5u8 }
+    if !ok { fail Boom { at: 1 } }
+}
+
+test "dialysis.errdefer_observed: zeros after a failure, data after a success" {
+    let out: [u8; 8] = [0; 8]
+    assert (try write_then_fail(mut out, false)).is_err()
+    assert is_zero(out)
+    write_then_fail(mut out, true)?
+    assert out == [0xa5u8; 8]
+}
+
+test "dialysis.defer_observed: zeros after a failure and after a success" {
+    let out: [u8; 8] = [1; 8]
+    assert (try write_and_wipe(mut out, false)).is_err()
+    assert is_zero(out)
+    out[0] = 1u8
+    write_and_wipe(mut out, true)?
+    assert is_zero(out)
+}
+
+test "dialysis.write_view: a callee writes through expose_mut, and the value stays live" {
+    let w = WholeBlood.from_bytes(Vec.filled<u8>(8, 0xa5u8))
+    scrub_bytes(mut w.expose_mut())
+    assert w.len() == 8 && is_zero(w.expose())
+    scrub(move w)
+}

@@ -340,10 +340,14 @@ generated code.
    each of the six definitions contained exactly one such call, followed by an
    `asm sideeffect` barrier.
 
-RISK: the shape of the generated code is a toolchain detail and was observed on one platform.
-Resolution: the dialysis issue of this milestone runs the witness on the CI runner and, once the
-Wasm build works, on `wasm32-unknown-unknown`, and records the accepted patterns in the gate. A
-later change of shape is handled by the breakage table of
+   A sink without a definition in the generated code is a violation too: the witness no longer
+   calls it, or it was inlined.
+
+RISK: the shape of the generated code is a toolchain detail. Resolution: the gate accepts one
+pattern, a call of `llvm.memset` whose last argument is `i1 true`. The gate checks it on Linux
+x86-64 in CI. The code for macOS on Apple Silicon and for `wasm32-unknown-unknown` was inspected
+under 0.0.27 and has the same form; the gate does not build the witness for Wasm. A later change of
+shape is handled by the breakage table of
 [RFC-0001](RFC-0001-toolchain-and-language-mapping.md#upstream-breakage-detection-and-response).
 
 ### Failure modes
@@ -441,7 +445,7 @@ Nothing is migrated: no earlier secret-handling code exists.
 | `dialysis.release_mode` | All of the above with `blood test --release` | Same results; no `integer_overflow` trap |
 | `negative.*` | The 16 fixtures of [What the compiler enforces](#what-the-compiler-enforces) | The listed codes |
 | `gate.zero_unsafe.scrub_witness` | The witness program at the current commit | Exit status 0; each sink definition contains a volatile store |
-| `gate.zero_unsafe.scrub_witness_detects` | Gate self-test: a tree in which `scrub_bytes` is a plain loop of zero stores | The gate fails and names `scrub_bytes` |
+| `gate.zero_unsafe.scrub_witness_detects` | Gate self-tests: a tree in which `scrub_bytes` is a plain loop of zero stores; `drain` without its wipe; `scrub` without `drain`; `scrub_u16` with an empty body; a witness that does not call `scrub_u64`; no witness | The gate exits 1 and names `scrub_bytes`; `drain`; `scrub`; the exit status of the witness; `scrub_u64`; the missing witness |
 
 The behaviour in every `dialysis.*` row except `ct_model` was exercised by probe tests in both
 modes; input sizes in the probe differed in places. The typed secrets are covered by

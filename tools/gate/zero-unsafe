@@ -1,7 +1,9 @@
 #!/usr/bin/env node
-// Checks that no package holds unsafe code, foreign bindings or undeclared capabilities (ZU-1 to ZU-7 of RFC-0002).
+// Checks that no package holds unsafe code, foreign bindings or undeclared capabilities (ZU-1 to ZU-8 of RFC-0002).
 // Usage: zero-unsafe [--root DIR]    Exit: 0 passed, 1 violation, 2 could not run.
-import { existsSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { CannotRun, GAP, bare, lineAt, sources, uncommented } from "./source.mjs";
 
@@ -82,6 +84,40 @@ function foreignNames(path, source) {
   return found.map(([name, line]) => ({ path, name, line }));
 }
 
+const WITNESS = "sanguine.assay.harness.witness.main";
+const DIALYSIS = "pkg/sanguine/dialysis";
+
+function build(root, args) {
+  const r = spawnSync("blood", ["--frozen", "build", WITNESS, "--release", ...args], { cwd: root, encoding: "utf8" });
+  if (r.error || r.status !== 0) throw new CannotRun(`blood build ${WITNESS}: ${r.error?.message ?? (r.stderr + r.stdout).trim()}`);
+}
+
+// ZU-8: the witness ends with status 0, and the code generated for each sink holds a volatile store. The
+// accepted form is that of Blood 0.0.27: a call of `llvm.memset` whose last argument is `i1 true`.
+function checkWitness(root) {
+  const scratch = mkdtempSync(join(tmpdir(), "witness-"));
+  try {
+    build(root, ["-o", join(scratch, "witness")]);
+    const r = spawnSync(join(scratch, "witness"), { encoding: "utf8" });
+    if (r.error) throw new CannotRun(`the witness: ${r.error.message}`);
+    if (r.status !== 0) fail(DIALYSIS, 0, `ZU-8 the scrub witness ends with status ${r.status ?? r.signal}`);
+
+    const ir = join(scratch, "ir");
+    build(root, ["--emit", "ir", "-o", ir]);
+    const code = readdirSync(ir).filter((f) => f.endsWith(".ll")).map((f) => readFileSync(join(ir, f), "utf8")).join("\n");
+    const store = /call void @llvm\.memset\.[^\n]*, i1 true\)/;
+    const drain = /call [^\n]*dialysis\.drain\$/;
+    for (const [name, wanted, what] of [["scrub", drain, "call of drain"], ["drain", store, "volatile store"],
+      ...["bytes", "u16", "i32", "u32", "u64"].map((t) => [`scrub_${t}`, store, "volatile store"])]) {
+      const body = new RegExp(`^define [^\\n]*sanguine\\.dialysis\\.${name}\\$[\\s\\S]*?^\\}`, "m").exec(code)?.[0];
+      if (!body) fail(DIALYSIS, 0, `ZU-8 the generated code has no definition of ${name}`);
+      else if (!wanted.test(body)) fail(DIALYSIS, 0, `ZU-8 ${name} has no ${what} in the generated code`);
+    }
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
 function run(root) {
   if (!existsSync(join(root, LIBRARY))) throw new CannotRun(`no ${LIBRARY} under ${root}`);
   const files = sources(root, ["pkg", "bench", "site/build"]);
@@ -106,6 +142,11 @@ function run(root) {
   }
   for (const { path, name, line } of names) if (!symbols.has(name)) fail(path, line, `ZU-2 name ${name ?? "(unreadable)"} is not in the symbols of the manifest`);
   for (const [name, line] of symbols) if (!names.some((n) => n.name === name)) fail(`${WASM}package.blood`, line, `ZU-2 symbol ${name} has no @export or extern service binding`);
+
+  // Fixtures without a workspace cannot be built.
+  if (!existsSync(join(root, "workspace.blood"))) return;
+  if (files.includes("pkg/sanguine/assay/harness/witness/main.blood")) checkWitness(root);
+  else fail(DIALYSIS, 0, "ZU-8 the tree has no scrub witness");
 }
 
 try {
