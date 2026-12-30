@@ -206,7 +206,6 @@ Each has an owner and a resolution path. None blocks filing or starting work.
 
 | Id | Question | Owner | Resolution path |
 |---|---|---|---|
-| OQ-1 | Is `MIT OR Apache-2.0` the licence? The repository has none; the corpus assumes this choice. | AbdelStark | Confirm or change in the licence issue (M0) before any external contribution is merged and before tagging v0.1.0 |
 | OQ-2 | How is peak stack measured on Wasm, and is any native figure reported? | AbdelStark | Decided by the stack-measurement spike (M6); [RFC-0019](../rfcs/RFC-0019-benchmark-harness-and-schema.md) is amended with the method |
 | OQ-3 | Should the ACVP revision with seed-format private keys be supported? | AbdelStark | Revisit when planning v0.2; adopting it needs a new RFC because it changes the secret-key data model |
 | OQ-4 | Should a construction-level shrincspl.us entry (an accepted submission) be admitted to the slot? | AbdelStark | Successor RFC to [RFC-0014](../rfcs/RFC-0014-shrincsplus-profile-slot-and-checker.md) after v0.1.0, once the challenge leaderboard and contract are stable |

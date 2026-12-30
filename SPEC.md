@@ -110,7 +110,7 @@ changing a decision afterwards takes an amendment or a successor RFC.
 | [RFC-0019](docs/rfcs/RFC-0019-benchmark-harness-and-schema.md) | Benchmark Harness and Schema | M6 | A runner owned by the repository with a fixed catalogue and fixed counts on both targets, writing `sanguine.bench/v1`. Sizes are gates; timings can only warn. |
 | [RFC-0020](docs/rfcs/RFC-0020-site-docs-and-playground.md) | Site, Docs and Playground | M6 | A static site with no third-party resource. The playground runs the module built from the same commit in a Worker over the protocol `sanguine.playground/v1`. |
 | [RFC-0021](docs/rfcs/RFC-0021-ci-gates-and-change-isolation.md) | CI Gates and Change Isolation | M0 | Three workflows, nine required jobs, gate scripts that fail closed, label-based separation of optimisation from specification change, and deployment only from a gated commit. |
-| [RFC-0022](docs/rfcs/RFC-0022-versioning-licensing-and-release-policy.md) | Versioning, Licensing and Release Policy | M0 | Semantic Versioning over three stability tiers, licence `MIT OR Apache-2.0`, and release only from a commit on which every gate and the nightly run pass. |
+| [RFC-0022](docs/rfcs/RFC-0022-versioning-licensing-and-release-policy.md) | Versioning, Licensing and Release Policy | M0 | Semantic Versioning over three stability tiers, licence Apache-2.0, and release only from a commit on which every gate and the nightly run pass. |
 
 ## Open questions
 
@@ -119,7 +119,6 @@ authoritative table is in [00 — Overview](docs/spec/00-overview.md#open-questi
 
 | Id | Question | Owner | Resolved by |
 |---|---|---|---|
-| OQ-1 | Is `MIT OR Apache-2.0` the licence? | AbdelStark | The licence issue in `v0.1-M0 Foundations`, before any external contribution is merged |
 | OQ-2 | How is peak stack measured on Wasm? | AbdelStark | The stack-measurement spike in `v0.1-M6 Benchmarks, docs, playground` |
 | OQ-3 | Should the ACVP revision with seed-format private keys be supported? | AbdelStark | Planning of v0.2; needs a new RFC |
 | OQ-4 | Should a construction-level shrincspl.us entry be admitted to the slot? | AbdelStark | A successor to RFC-0014 after v0.1.0 |

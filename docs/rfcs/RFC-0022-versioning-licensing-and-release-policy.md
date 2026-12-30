@@ -8,7 +8,7 @@
 ## Summary
 
 sanguine is versioned with Semantic Versioning over three stability tiers, distributed as git
-tags, dual-licensed `MIT OR Apache-2.0`, and released only from a commit on which every
+tags, licensed under Apache-2.0, and released only from a commit on which every
 correctness gate and the full nightly vector run pass. Interfaces other than the Blood API (the
 Wasm ABI and the file schemas) carry their own version identifiers. External pins change only
 through dedicated pull requests. This RFC fixes those rules and the repository policy files that
@@ -121,18 +121,13 @@ Tier B and experimental profiles are exempt.
 
 ### Licence
 
-The project is licensed `MIT OR Apache-2.0`, at the user's option.
+The project is licensed under Apache-2.0. The repository owner decided this on 2026-12-30, which
+resolves OQ-1.
 
-Reasons: it is the most common dual licence for systems libraries and is compatible with every
-third-party input the project uses (the Blood toolchain is MIT; the BIP-363 text and reference are
-CC0-1.0 OR MIT; the shrincspl.us contract repository is Apache-2.0). The Apache-2.0 option gives
-an explicit patent grant; the MIT option keeps the code usable where Apache-2.0 is not accepted.
-
-OPEN QUESTION (OQ-1, owner AbdelStark): the repository owner has not stated a licence. This RFC
-assumes the choice above so that work can proceed. Resolution: the licence issue in milestone
-`v0.1-M0 Foundations` asks for confirmation; no external contribution is merged and no release is
-tagged before it is closed. If a different licence is chosen, this section and the files below
-change in one pull request and nothing else in the corpus is affected.
+It is compatible with every third-party input the project uses (the Blood toolchain is MIT; the
+BIP-363 text and reference are CC0-1.0 OR MIT; the shrincspl.us contract repository is Apache-2.0),
+and it gives an explicit patent grant. An earlier version of this RFC proposed
+`MIT OR Apache-2.0`.
 
 Contributions are accepted under the same terms, stated in `CONTRIBUTING.md` (inbound equals
 outbound). No contributor licence agreement is used.
@@ -196,7 +191,7 @@ A pin change is a pull request that contains the pin change and its direct conse
 | 3 | REL-1 and REL-3 hold | Gate script `tools/gate/release --release` |
 | 4 | Benchmark documents for both targets exist and validate | CI |
 | 5 | The non-production statement is present in `README.md`, `SECURITY.md`, the site banner and the playground | Manual |
-| 6 | OQ-1 is resolved | Manual |
+| 6 | `LICENSE` and `NOTICE` are present and match the "Licence" and "Third-party material" sections | Manual |
 | 7 | No open issue carries both `type:security` and `priority:p0` | Manual |
 
 The tag is created only after all seven hold. Failure modes:
@@ -211,8 +206,8 @@ The tag is created only after all seven hold. Failure modes:
 
 | File | Must contain |
 |---|---|
-| `LICENSE-MIT`, `LICENSE-APACHE` | The licence texts |
-| `NOTICE` | The third-party table above |
+| `LICENSE` | The text of the Apache License 2.0 |
+| `NOTICE` | The third-party material above that the repository contains, quotes or downloads |
 | `README.md` | Purpose, non-production statement, quick start, links to the site and to `SPEC.md` |
 | `SECURITY.md` | Non-production statement; reporting through GitHub private vulnerability reporting; best-effort response; known issues |
 | `CONTRIBUTING.md` | Build and test commands; the gates; the spec-lock labels; inbound-equals-outbound licensing; the review checklist from [Security](../spec/06-security.md#review-checklist-for-changes) |
@@ -249,10 +244,10 @@ Considered because the workspace has several packages. Rejected: the harness, Wa
 benchmarks are built from the same commit as the library and are meaningless at another version.
 One version removes a class of mismatch.
 
-### Single licence (MIT only, or Apache-2.0 only)
+### MIT only, or `MIT OR Apache-2.0`
 
-MIT only is simpler but has no patent grant. Apache-2.0 only has the grant but is incompatible
-with some downstream licences. The dual licence costs one extra file.
+MIT only is shorter but has no patent grant. The dual licence also serves projects that cannot
+accept Apache-2.0, for example under GPL-2.0-only, at the cost of a second set of terms.
 
 ### Copyleft licence
 
@@ -273,15 +268,14 @@ are not stated, and a hash-locked fetch gives the same integrity
 - REL-2 makes following a changing SHRINCS draft more expensive: each incompatible draft is a new
   profile. The cost is deliberate; the alternative is signatures that stop verifying after an
   upgrade.
-- The licence is assumed, not confirmed (OQ-1). Work done before confirmation is at risk of a
-  licence-header change, which is mechanical.
+- Projects under GPL-2.0-only cannot use the library, because Apache-2.0 is not compatible with it.
 - Manual checklist items (5 to 7) can be skipped by a careless maintainer. They are few and are
   recorded in the release pull request.
 
 ## Migration / Rollout
 
 1. Milestone `v0.1-M0 Foundations`: add the licence files, `NOTICE`, `README.md`, `SECURITY.md`,
-   `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `CHANGELOG.md` and the templates; confirm OQ-1.
+   `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `CHANGELOG.md` and the templates.
 2. Same milestone: all package manifests carry version `0.1.0`; the changelog has only an
    "Unreleased" section; `tools/gate/release` checks that the manifests agree.
 3. Milestone `v0.1-M6 Benchmarks, docs, playground`: add the `--release` mode; rename "Unreleased"
@@ -304,9 +298,6 @@ There is nothing to migrate from: no release exists.
 
 ## Open Questions
 
-- OQ-1, licence choice. Owner: AbdelStark. Resolution: confirm or change in the licence issue of
-  milestone `v0.1-M0 Foundations`, before any external contribution is merged and before
-  `v0.1.0` is tagged.
 - OQ-6, cadence for moving past Blood 0.0.27. Owner: AbdelStark. Resolution: reviewed at each
   milestone exit under the pin-change rules above and
   [RFC-0001](RFC-0001-toolchain-and-language-mapping.md#migration--rollout).
