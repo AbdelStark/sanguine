@@ -1,0 +1,77 @@
+namespace sanguine.pulse
+
+// A profile is the type `Profile<A, R, S>` for one of the 20 triples of RFC-0003. The parameters are the security
+// tier, the hybrid factor and the scheme. No other triple implements a trait, so every entry point refuses it.
+
+/// NIST categories 1 and 2.
+@derive(Copy)
+pub struct TypeO {}
+
+/// NIST category 3.
+@derive(Copy)
+pub struct TypeA {}
+
+/// NIST category 5.
+@derive(Copy)
+pub struct TypeAB {}
+
+/// Post-quantum alone. No hybrid is defined.
+@derive(Copy)
+pub struct RhNeg {}
+
+@derive(Copy)
+pub struct MlKem {}
+
+@derive(Copy)
+pub struct MlDsa {}
+
+@derive(Copy)
+pub struct SlhSha2S {}
+
+@derive(Copy)
+pub struct SlhSha2F {}
+
+@derive(Copy)
+pub struct SlhShakeS {}
+
+@derive(Copy)
+pub struct SlhShakeF {}
+
+@derive(Copy)
+pub struct Shrincs {}
+
+/// Experimental.
+@derive(Copy)
+pub struct ShrincsPlusRef {}
+
+@derive(Copy)
+pub struct Profile<A, R, S> {}
+
+/// The name of a profile at run time. The high byte is the family: 1 ML-KEM, 2 ML-DSA, 3 SLH-DSA, 4 SHRINCS. A code
+/// is never given to another profile. For a number from outside use `from_code`.
+@derive(Copy, Eq, Show)
+pub struct ProfileId { pub code: u32 }
+
+/// `.None` for a code that names no profile.
+pub fn ProfileId.from_code(code: u32) -> Option<ProfileId> {
+    let known = (code >= 0x0101 && code <= 0x0103) || (code >= 0x0201 && code <= 0x0203) || (code >= 0x0301 && code <= 0x030c) || code == 0x0401 || code == 0x04f1
+    if known { .Some(ProfileId { code }) } else { .None }
+}
+
+/// Exact sizes in bytes.
+@derive(Copy, Eq, Show)
+pub struct Sizes {
+    pub public_key: u64
+    pub secret_key: u64
+    /// 0 for a signature profile.
+    pub ciphertext: u64
+    /// 0 for a key-encapsulation profile.
+    pub signature_min: u64
+    /// Equal to `signature_min` for signatures of one size.
+    pub signature_max: u64
+    /// The bytes that key generation draws.
+    pub seed: u64
+}
+
+/// For every ML-KEM profile.
+pub const SHARED_SECRET_BYTES: u64 = 32
