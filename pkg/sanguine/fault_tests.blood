@@ -1,5 +1,13 @@
 namespace sanguine
 
-test "workspace.skeleton_tests: the test runner reaches the library package" {
-    assert true
+fn index(f: Fault) -> u64 {
+    match f {
+        .LoopBound { site } => match site { .MlKemSampleNtt => 0, .MlDsaRejNttPoly => 1, .MlDsaRejBoundedPoly => 2, .MlDsaSampleInBall => 3, .MlDsaSignLoop => 4 },
+        .GrindExhausted => 5,
+    }
+}
+
+test "fault.variants: a fault names one of the five loops or the search for a counter" {
+    let all: Vec<Fault> = [.LoopBound(.MlKemSampleNtt), .LoopBound(.MlDsaRejNttPoly), .LoopBound(.MlDsaRejBoundedPoly), .LoopBound(.MlDsaSampleInBall), .LoopBound(.MlDsaSignLoop), .GrindExhausted]
+    for i in 0..all.len() { assert index(all[i]) == i }
 }

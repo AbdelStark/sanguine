@@ -21,3 +21,9 @@ test "dispatch.profile_type: a profile is a type argument without a field" {
     let _ = copies<Profile<TypeA, RhNeg, MlKem>>(p)
     assert std.mem.size_of<Profile<TypeA, RhNeg, MlKem>>() == 0
 }
+
+fn reaches_its_bound() fails { sanguine.Fault } { fail sanguine.Fault.LoopBound(.MlKemSampleNtt) }
+
+test "fault.other_namespace: a function of the facade fails with sanguine.Fault" {
+    assert (try reaches_its_bound()) == .Err(sanguine.Fault.LoopBound(.MlKemSampleNtt))
+}
