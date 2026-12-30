@@ -4,9 +4,7 @@
 
 ## Licensing
 
-Contributions are accepted under the licence of the project: inbound equals outbound. There is no contributor licence agreement.
-
-The licence itself is not confirmed yet ([#7](https://github.com/AbdelStark/sanguine/issues/7)). Until it is, no external contribution can be merged. Issues and reviews are welcome.
+Contributions are accepted under the licence of the project, the [Apache License 2.0](LICENSE): inbound equals outbound. There is no contributor licence agreement.
 
 ## Build and test
 

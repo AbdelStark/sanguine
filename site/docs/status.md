@@ -22,9 +22,9 @@ As of 2026-12-30. If this page and the [issues](https://github.com/AbdelStark/sa
 | Benchmarks | No speed is claimed until they exist |
 | The playground | The last milestone |
 
-## Decisions that are still open
+## Licence
 
-The licence is not confirmed ([#7](https://github.com/AbdelStark/sanguine/issues/7)). Until it is, external contributions cannot be merged. Issues and reviews are welcome.
+sanguine is under the [Apache License 2.0](../../LICENSE). Contributions are accepted under the same terms. [NOTICE](../../NOTICE) lists the third-party material.
 
 ## What will not change
 
