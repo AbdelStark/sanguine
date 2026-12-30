@@ -1,0 +1,41 @@
+#!/bin/sh
+# Compares the installed toolchains with their pins (TC-1 of RFC-0001).
+# Usage: tools/pins/check [blood] [lean]    Default: both; lean only once spec/lean-toolchain exists.
+# Exit: 0 all agree, 1 a version differs, 2 a tool is not installed or a pin cannot be read.
+set -u
+cd "$(dirname "$0")/../.." || exit 2
+status=0
+raise() { [ "$status" -ge "$1" ] || status=$1; }
+
+# report TOOL PINNED FOUND
+report() {
+    if [ "$2" = "$3" ]; then echo "$1: pinned $2, found $3"
+    else echo "$1: pinned $2, found $3: MISMATCH"; raise 1; fi
+}
+
+check_blood() {
+    pinned=$(sed -n 's/.*toolchain: *"\([^"]*\)".*/\1/p' workspace.blood)
+    [ -n "$pinned" ] || { echo "blood: no toolchain pin in workspace.blood"; raise 2; return; }
+    command -v blood >/dev/null 2>&1 || { echo "blood: pinned $pinned, not installed"; raise 2; return; }
+    found=$(blood --version 2>&1 | sed -n '1s/^blood \([^ ]*\) .*/\1/p')
+    report blood "$pinned" "${found:-unreadable}"
+}
+
+check_lean() {
+    [ -f spec/lean-toolchain ] || { echo "lean: not pinned (no spec/lean-toolchain)"; return; }
+    pinned=$(sed -n '1s/.*:v//p' spec/lean-toolchain)
+    [ -n "$pinned" ] || { echo "lean: no release in spec/lean-toolchain"; raise 2; return; }
+    command -v lean >/dev/null 2>&1 || { echo "lean: pinned $pinned, not installed"; raise 2; return; }
+    found=$(cd spec && lean --version 2>&1 | sed -n '1s/^Lean (version \([^,)]*\).*/\1/p')
+    report lean "$pinned" "${found:-unreadable}"
+}
+
+[ $# -gt 0 ] || set -- blood lean
+for tool in "$@"; do
+    case $tool in
+        blood) check_blood ;;
+        lean) check_lean ;;
+        *) echo "usage: tools/pins/check [blood] [lean]" >&2; exit 2 ;;
+    esac
+done
+exit "$status"
