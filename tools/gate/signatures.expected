@@ -2,6 +2,7 @@
 # function to marrow, pulse, clot, assay or dialysis adds its row here and there.
 # function | type bounds | needs | fails
 # Names are full. `*` stands for any characters. A row with the full name comes before a row with `*`.
+sanguine.marrow.keygen | P: sanguine.pulse.Encoding + sanguine.pulse.Scheme | sanguine.marrow.Marrow | sanguine.marrow.Error, sanguine.Fault
 sanguine.pulse.transfuse | P: sanguine.pulse.Encoding + sanguine.pulse.KemProfile | sanguine.marrow.Marrow | sanguine.marrow.Error, sanguine.Fault
 sanguine.pulse.absorb | P: sanguine.pulse.Encoding + sanguine.pulse.KemProfile | none | sanguine.Fault
 sanguine.clot.seal | P: sanguine.pulse.Encoding + sanguine.clot.SigProfile | sanguine.marrow.Marrow | sanguine.marrow.Error, sanguine.Fault

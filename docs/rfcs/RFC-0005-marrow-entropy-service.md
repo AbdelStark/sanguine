@@ -289,26 +289,32 @@ DP-1 is safe without cleanup between the first two statements because MR-1 guara
 failed draw leaves nothing but zeros in the cell. `clot.seal` selects purpose and length from the
 profile's `SigEngine` variant: `(MlDsaRnd, 32)` for ML-DSA, `(SlhAddRnd, params.n)` for SLH-DSA.
 
-DP-2, key-generation seed with more than one draw into one cell. It exists once, as a private
-function of `sanguine.marrow` that `keygen` calls:
+DP-2, key-generation seed with more than one draw into one cell. It exists once, as two private
+functions of `sanguine.marrow`. `keygen` calls the second. The first writes into the buffer of its
+caller, so that a test can read the cell after a failure (`marrow.seed.partial_failure`):
 
 ```blood
-priv fn draw_keygen_seed(id: sanguine.pulse.ProfileId, len: u64) -> sanguine.dialysis.WholeBlood
+priv fn fill_keygen_seed(id: sanguine.pulse.ProfileId, mut cell: [u8])
     needs { Marrow } fails { Error } {
-    let cell: Vec<u8> = Vec.filled<u8>(len, 0u8)
     errdefer { sanguine.dialysis.scrub_bytes(mut cell) }       // an earlier segment may hold bytes
     let family = id.code >> 8u32
-    if family == 1u32 {                                         // ML-KEM
+    if family == 1 {                                            // ML-KEM
         Marrow.draw(.MlKemD, mut cell[0..32])?
         Marrow.draw(.MlKemZ, mut cell[32..64])?
-    } else if family == 2u32 {                                  // ML-DSA
+    } else if family == 2 {                                     // ML-DSA
         Marrow.draw(.MlDsaXi, mut cell)?
     } else {                                                    // SLH-DSA
-        let n = len / 3
+        let n = cell.len() / 3
         Marrow.draw(.SlhSkSeed, mut cell[0..n])?
         Marrow.draw(.SlhSkPrf, mut cell[n..2 * n])?
-        Marrow.draw(.SlhPkSeed, mut cell[2 * n..len])?
+        Marrow.draw(.SlhPkSeed, mut cell[2 * n..3 * n])?
     }
+}
+
+priv fn draw_keygen_seed(id: sanguine.pulse.ProfileId, len: u64) -> sanguine.dialysis.WholeBlood
+    needs { Marrow } fails { Error } {
+    let cell = Vec.filled<u8>(len, 0u8)
+    fill_keygen_seed(id, mut cell)?
     sanguine.dialysis.WholeBlood.from_bytes(move cell)
 }
 ```
