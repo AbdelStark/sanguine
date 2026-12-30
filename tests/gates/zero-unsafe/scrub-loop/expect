@@ -1,0 +1,2 @@
+1
+pkg/sanguine/dialysis:0: zero-unsafe: ZU-8 scrub_bytes has no volatile store in the generated code
