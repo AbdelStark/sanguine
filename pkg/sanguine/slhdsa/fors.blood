@@ -1,0 +1,68 @@
+namespace sanguine.slhdsa.derand
+
+// FORS, FIPS 205 section 8: `k` trees of `2^a` leaves. An address has the type `FORS_TREE` and names the tree and the key
+// pair of the hypertree that signs the FORS key. The index of a leaf or a node counts across all `k` trees.
+
+/// FIPS 205 Algorithm 15, fors_node: the node `i` at height `z`. The result is public.
+pub fn fors_node(params: sanguine.slhdsa.Params, sk_seed: [u8], i: u64, z: u64, pk_seed: [u8], adrs: sanguine.slhdsa.Adrs, mut node: [u8])
+    requires sk_seed.len() == params.n && pk_seed.len() == params.n && node.len() == params.n && z <= params.a && i < (params.k << (params.a - z))
+{
+    let w = new_workspace(params, pk_seed)
+    defer { destroy(move w) }
+    fors_node_core(params, sk_seed, i, z, adrs, mut w, mut node)
+}
+
+/// FIPS 205 Algorithm 17, fors_pkFromSig. All its operands are public.
+pub fn fors_pk_from_sig(params: sanguine.slhdsa.Params, sig_fors: [u8], md: [u8], pk_seed: [u8], adrs: sanguine.slhdsa.Adrs, mut pk: [u8])
+    requires sig_fors.len() == fors_sig_len(params) && md.len() == fors_digest_len(params) && pk_seed.len() == params.n && pk.len() == params.n
+{
+    let w = new_workspace(params, pk_seed)
+    defer { destroy(move w) }
+    fors_key(params, sig_fors, md, adrs, mut w)
+    copy(w.msg, mut pk)
+}
+
+priv fn fors_sig_len(params: sanguine.slhdsa.Params) -> u64 { params.n * params.k * (params.a + 1) }
+
+// Bytes of the digest that hold the `k` indices.
+priv fn fors_digest_len(params: sanguine.slhdsa.Params) -> u64 { (params.k * params.a + 7) >> 3 }
+
+priv fn fors_node_core(params: sanguine.slhdsa.Params, sk_seed: [u8], i: u64, z: u64, adrs: sanguine.slhdsa.Adrs, mut w: Workspace, mut node: [u8]) {
+    let (n, depth) = (params.n, 0u64)
+    for t in 0..1u64 << z {
+        let leaf = (i << z) + t
+        fors_sk_gen(params, w.seeded, sk_seed, adrs, leaf, mut w.node)
+        hash_f(params, w.seeded, node_address(adrs, 0, leaf), w.node, mut w.stack[n * depth..n * (depth + 1)])
+        depth = merge(params, w.seeded, adrs, leaf, t, depth + 1, mut w.stack, mut w.pair)
+    }
+    copy(w.stack[..n], mut node)
+}
+
+// FIPS 205 Algorithm 14, fors_skGen. It gives a secret value at any index, so it is private (OT-1).
+priv fn fors_sk_gen(params: sanguine.slhdsa.Params, seed: Seeded, sk_seed: [u8], adrs: sanguine.slhdsa.Adrs, idx: u64, mut sk: [u8]) {
+    prf(params, seed, sk_seed, sanguine.slhdsa.Adrs.set_tree_index(with_type(adrs, sanguine.slhdsa.FORS_PRF), idx.to_u32()), mut sk)
+}
+
+// FIPS 205 Algorithm 16, fors_sign. The digest chooses the secret values that it shows, so it is private (OT-1).
+priv fn fors_sign(params: sanguine.slhdsa.Params, md: [u8], sk_seed: [u8], adrs: sanguine.slhdsa.Adrs, mut w: Workspace, mut sig: [u8]) {
+    let (n, step) = (params.n, params.n * (params.a + 1))
+    base_2b(md, params.a, mut w.digits[..params.k])
+    for i in 0..params.k {
+        let leaf = (i << params.a) + w.digits[i].to_u64()
+        fors_sk_gen(params, w.seeded, sk_seed, adrs, leaf, mut sig[step * i..step * i + n])
+        // The neighbour of a node of the tree `i` is in the same tree.
+        for j in 0..params.a { fors_node_core(params, sk_seed, (leaf >> j) ^ 1, j, adrs, mut w, mut sig[step * i + n * (j + 1)..step * i + n * (j + 2)]) }
+    }
+}
+
+// Puts the FORS key that follows from a signature into `msg`, which the lowest layer of the hypertree signs.
+priv fn fors_key(params: sanguine.slhdsa.Params, sig: [u8], md: [u8], adrs: sanguine.slhdsa.Adrs, mut w: Workspace) {
+    let (n, step) = (params.n, params.n * (params.a + 1))
+    base_2b(md, params.a, mut w.digits[..params.k])
+    for i in 0..params.k {
+        let (leaf, at) = ((i << params.a) + w.digits[i].to_u64(), step * i)
+        hash_f(params, w.seeded, node_address(adrs, 0, leaf), sig[at..at + n], mut w.roots[n * i..n * (i + 1)])
+        climb(params, w.seeded, adrs, leaf, sig[at + n..at + step], params.a, mut w.pair, mut w.roots[n * i..n * (i + 1)])
+    }
+    hash_t(params, w.seeded, with_type(adrs, sanguine.slhdsa.FORS_ROOTS), w.roots, mut w.msg)
+}
