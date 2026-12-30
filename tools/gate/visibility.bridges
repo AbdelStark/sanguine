@@ -1,3 +1,4 @@
 # Blocks that open a namespace outside its folder (BR-2): file | namespace | names of its private functions, with commas
 # A further entry needs an amendment to the RFC that owns the namespace.
 pkg/sanguine/marrow/keygen.blood | sanguine.pulse | mint
+pkg/sanguine/clot/vein_seal.blood | sanguine.shrincs | sign_stateful

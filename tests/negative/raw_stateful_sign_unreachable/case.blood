@@ -1,0 +1,9 @@
+// expect: unbound_name
+namespace neg.raw_stateful_sign_unreachable
+
+pub fn main() {}
+
+// A second signature at one leaf reveals its one-time key, so only `seal_vein` reaches the kernel.
+fn sign(sk: [u8], leaf: sanguine.shrincs.Leaf, mut out: [u8]) -> u64 fails { sanguine.Fault } {
+    sanguine.shrincs.sign_stateful(sanguine.shrincs.baseline(), sk, leaf, [], [], mut out)?
+}

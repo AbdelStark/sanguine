@@ -252,11 +252,11 @@ priv fn route(params: sanguine.shrincs.Params, signature_max: u64, sk: [u8], mes
 wraps the result in `Sealed<P>`. The same file holds the bridge block of `sign_stateful`
 ([RFC-0012](RFC-0012-shrincs-baseline.md#placement-and-engine-surface)).
 
-RISK: `route` and the non-generic `stateful` and `stateless` were not compiled, and neither were
-the two M3 forms of [Migration / Rollout](#migration--rollout): a `stateless` that declares
-`Marrow` without drawing, and a `seal_vein` whose body follows a failing assertion. Resolution:
-the M3 issue that adds the file compiles them. If a form is refused, that pull request records
-the accepted one in this section; the public surface and SG-1 to SG-6 do not change.
+These forms compile with Blood 0.0.27, and so do the two M3 forms of
+[Migration / Rollout](#migration--rollout): a `stateless` that declares `Marrow` without drawing,
+and a `seal_vein` whose body follows a failing assertion. `seal_vein` and `keygen_vein` stop with
+exit status 101 in debug and release builds. `stateless` takes no `signature_max`, because
+`signature_len` gives its length.
 
 | Id | Signer invariant | Enforced by |
 |---|---|---|
@@ -563,11 +563,9 @@ from `clot.seal_vein` are listed by
 [RFC-0003](RFC-0003-profile-dispatch.md#compile-time-guarantees): `negative.seal_on_shrincs_profile`
 and its `negative.<operation>_on_<family>` set.
 
-RISK: the five codes were observed inside one probe package, where the two linearity cases were
-copies of `seal_vein`. The forms above, written for a separate package, were not run. Resolution:
-the pull request that adds a fixture runs it under `tools/gate/negative`. If the observed code
-differs, or a second code appears beside it, the same pull request amends the row above together
-with the fixture, so that the row and the marker of the fixture always agree (NEG-1, NEG-3).
+`tools/gate/negative` runs the five fixtures as packages of their own and observes these codes. If
+a later toolchain reports another code, the pull request that adopts it amends the row together with
+the marker of the fixture (NEG-1, NEG-3).
 
 ## Open Questions
 

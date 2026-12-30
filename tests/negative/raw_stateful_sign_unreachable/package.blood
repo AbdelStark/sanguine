@@ -1,0 +1,7 @@
+Package {
+    name: "neg.raw_stateful_sign_unreachable"
+    version: "0.0.0"
+    entry: "neg.raw_stateful_sign_unreachable.main"
+    caps: []
+    deps: [Dep { name: "sanguine" }]
+}
