@@ -123,7 +123,9 @@ summary defined in [05 — Observability](../spec/05-observability.md#ci-job-sum
 | `deploy` | Identity check (below); publish the Pages artefact | Pages artefact | The deployed site | none |
 
 All nine jobs of `ci.yml` are required status checks. `bench` fails on its gates and passes with
-warnings on timing. Blood commands run with the global flag `--frozen` (listed in the toolchain's
+warnings on timing. A job that takes an artefact from another job runs even when that job failed
+(`if: ${{ !cancelled() }}`) and fails if the artefact is missing: GitHub counts a skipped required
+check as passed. Blood commands run with the global flag `--frozen` (listed in the toolchain's
 help text). The CI skeleton issue ran the test `toolchain.lock_frozen` of
 [RFC-0001](RFC-0001-toolchain-and-language-mapping.md#testing-strategy), which confirmed that the flag
 rejects a lock-file change. The flag also refuses to download, so the setup action runs
