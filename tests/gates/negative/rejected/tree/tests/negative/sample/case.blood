@@ -1,0 +1,4 @@
+// expect: type_mismatch
+namespace neg.sample
+
+pub fn two() -> bool { sanguine.one() }

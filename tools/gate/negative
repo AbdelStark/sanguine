@@ -1,0 +1,81 @@
+#!/usr/bin/env node
+// Checks that every program under tests/negative/ is rejected with its expected diagnostic (NEG-1 to NEG-4 of RFC-0002).
+// Usage: negative [--root DIR]    Exit: 0 passed, 1 violation, 2 could not run.
+import { spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
+
+class CannotRun extends Error {}
+let violations = 0;
+
+function fail(path, line, message) {
+  console.error(`${path}:${line}: negative: ${message}`);
+  violations++;
+}
+
+// Returns the diagnostic codes of a package, or [] when it checks.
+function codes(workspace, path) {
+  const r = spawnSync("blood", ["--json", "--frozen", "check", path], { cwd: workspace, encoding: "utf8" });
+  if (r.error) throw new CannotRun(`blood: ${r.error.message}`);
+  let report;
+  try {
+    report = JSON.parse(r.stdout);
+  } catch {
+    throw new CannotRun(`cannot parse the output of blood check ${path}: ${(r.stdout + r.stderr).slice(0, 200)}`);
+  }
+  if (report.ok === true) return [];
+  if (report.ok !== false) throw new CannotRun(`blood check ${path} printed no result`);
+  if (typeof report.error === "string") return [report.error];
+  const found = (report.diagnostics ?? []).map((d) => /^\[[^\]]*\] rejected ([a-z0-9_]+)/.exec(d)?.[1]);
+  if (!found.length || found.includes(undefined)) throw new CannotRun(`cannot parse the diagnostics of blood check ${path}`);
+  return [...new Set(found)];
+}
+
+function run(root) {
+  if (!existsSync(join(root, "pkg/sanguine"))) throw new CannotRun(`no pkg/sanguine under ${root}`);
+  const pin = /toolchain:\s*"([^"]+)"/.exec(readFileSync(join(root, "workspace.blood"), "utf8"))?.[1];
+  if (!pin) throw new CannotRun("no toolchain pin in workspace.blood");
+
+  const scratch = mkdtempSync(join(tmpdir(), "negative-"));
+  try {
+    cpSync(join(root, "pkg"), join(scratch, "pkg"), { recursive: true, filter: (f) => basename(f) !== ".blood" });
+    if (existsSync(join(root, "package.lock"))) cpSync(join(root, "package.lock"), join(scratch, "package.lock"));
+    writeFileSync(join(scratch, "workspace.blood"), `Workspace { members: ["pkg/**", "neg/*"], toolchain: "${pin}" }\n`);
+
+    const control = codes(scratch, "pkg/sanguine");
+    if (control.length) return fail("pkg/sanguine", 0, `control failed: the library is rejected with ${control.join(", ")}`);
+
+    const dir = join(root, "tests/negative");
+    const fixtures = existsSync(dir) ? readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort() : [];
+    for (const name of fixtures) {
+      const source = join(dir, name, "case.blood");
+      const path = `tests/negative/${name}/case.blood`;
+      const expected = existsSync(source) && /^\/\/ expect: ([a-z0-9_]+)\r?\n/.exec(readFileSync(source, "utf8"))?.[1];
+      if (!expected || !existsSync(join(dir, name, "package.blood"))) {
+        fail(path, 1, "NEG-1 malformed fixture: needs package.blood and a first line `// expect: <code>`");
+        continue;
+      }
+      // One fixture at a time: a load error in one is reported for every member of the workspace.
+      cpSync(join(dir, name), join(scratch, "neg", name), { recursive: true });
+      const observed = codes(scratch, `neg/${name}`);
+      rmSync(join(scratch, "neg"), { recursive: true });
+      console.log(`${name}: expected ${expected}, observed ${observed.join(", ") || "nothing"}`);
+      if (!observed.length) fail(path, 1, `NEG-3 misuse accepted: expected ${expected}`);
+      else if (observed.some((c) => c !== expected)) fail(path, 1, `NEG-3 wrong diagnostic: expected ${expected}, observed ${observed.join(", ")}`);
+    }
+    console.log(`negative: ${fixtures.length} fixtures`);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+try {
+  const args = process.argv.slice(2);
+  if (args.length && (args.length !== 2 || args[0] !== "--root")) throw new CannotRun("usage: negative [--root DIR]");
+  run(args[1] ?? join(dirname(process.argv[1]), "../.."));
+} catch (e) {
+  console.error(`negative: ${e.message}`);
+  process.exit(2);
+}
+process.exit(violations ? 1 : 0);
