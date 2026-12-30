@@ -485,7 +485,7 @@ theorem shrincs_leaf_select_injective (p : LeafParams) (s : Structure) (hs : s.V
 | `counters k outs` | The counters of the `stateful` outputs for key `k`, in order |
 | `Usable st k` | No write failure is armed and the record of `k` is active. An active record reached from the empty store has a counter left, `next < cap`, because the write that issues the last counter stores `exhausted` (lemma `run_wellFormed`) |
 | `Sticky st k` | The record of `k` is `lost`, `uncertain` or `exhausted` |
-| `leafSelect p s c` | BIP-363 `shrincs_sf_leaf_select`: the `(index, height)` of the leaf for counter `c`, as tabulated in [03 — Data model](../spec/03-data-model.md#shrincs-encodings) |
+| `leafSelect p s c` | BIP-363 `shrincs_sf_leaf_select`: the `(index, height)` of the leaf for counter `c`, as tabulated in [03 — Data model](../spec/03-data-model.md#shrincs-encodings). It selects none for a structure that is not valid, as `leaf_select` of [RFC-0012](RFC-0012-shrincs-baseline.md) does |
 | `capacity s` | Number of leaves: `depth + 1` for the unbalanced shape, `2^depth` for the balanced shape. It is the capacity `marrow.keygen_vein` enrols with |
 | `s.Valid p` | Depth 1 to `treeHeight` for the unbalanced shape and 1 to `balancedMaxDepth` for the balanced shape: 255 and 32 in the BIP. The narrower policy constant `BXMSS_ACCEPTED_DEPTH` is a facade rule and does not appear in the model |
 | `LeafParams` | The two fields the statements need, `treeHeight` and `balancedMaxDepth`. They are a record of their own, which `Shrincs.Params` extends when the full parameter record arrives in `v0.1-M5` |
