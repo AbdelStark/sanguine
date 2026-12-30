@@ -1,0 +1,7 @@
+Package {
+    name: "neg.absorb_on_shrincs"
+    version: "0.0.0"
+    entry: "neg.absorb_on_shrincs.main"
+    caps: []
+    deps: [Dep { name: "sanguine" }]
+}

@@ -1,0 +1,9 @@
+// expect: type_argument
+namespace neg.keygen_without_profile_argument
+
+pub fn main() {}
+
+fn call() needs { sanguine.marrow.Marrow } fails { sanguine.marrow.Error, sanguine.Fault } {
+    let (sk, _) = sanguine.marrow.keygen()?
+    sanguine.pulse.SecretKey.retire(move sk)
+}

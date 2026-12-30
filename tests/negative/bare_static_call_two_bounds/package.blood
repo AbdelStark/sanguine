@@ -1,0 +1,7 @@
+Package {
+    name: "neg.bare_static_call_two_bounds"
+    version: "0.0.0"
+    entry: "neg.bare_static_call_two_bounds.main"
+    caps: []
+    deps: [Dep { name: "sanguine" }]
+}

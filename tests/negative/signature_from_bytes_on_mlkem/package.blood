@@ -1,0 +1,7 @@
+Package {
+    name: "neg.signature_from_bytes_on_mlkem"
+    version: "0.0.0"
+    entry: "neg.signature_from_bytes_on_mlkem.main"
+    caps: []
+    deps: [Dep { name: "sanguine" }]
+}

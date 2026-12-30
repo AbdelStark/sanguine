@@ -1,0 +1,5 @@
+// expect: unbound_name
+namespace neg.rhpos_reserved
+
+// The name is reserved and not declared.
+pub fn main() { let _ = sanguine.pulse.Encoding.sizes<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhPos, sanguine.pulse.MlKem>>() }

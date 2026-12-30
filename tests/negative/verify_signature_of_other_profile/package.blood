@@ -1,0 +1,7 @@
+Package {
+    name: "neg.verify_signature_of_other_profile"
+    version: "0.0.0"
+    entry: "neg.verify_signature_of_other_profile.main"
+    caps: []
+    deps: [Dep { name: "sanguine" }]
+}

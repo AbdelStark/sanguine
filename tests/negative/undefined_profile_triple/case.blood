@@ -1,0 +1,5 @@
+// expect: trait_impl
+namespace neg.undefined_profile_triple
+
+// SHRINCS has one parameter set, for `TypeO`.
+pub fn main() { let _ = sanguine.pulse.Encoding.sizes<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>>() }

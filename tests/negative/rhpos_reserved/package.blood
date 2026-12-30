@@ -1,0 +1,7 @@
+Package {
+    name: "neg.rhpos_reserved"
+    version: "0.0.0"
+    entry: "neg.rhpos_reserved.main"
+    caps: []
+    deps: [Dep { name: "sanguine" }]
+}

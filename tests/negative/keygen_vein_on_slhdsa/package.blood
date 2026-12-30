@@ -1,0 +1,7 @@
+Package {
+    name: "neg.keygen_vein_on_slhdsa"
+    version: "0.0.0"
+    entry: "neg.keygen_vein_on_slhdsa.main"
+    caps: []
+    deps: [Dep { name: "sanguine" }]
+}

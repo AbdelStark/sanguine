@@ -263,12 +263,11 @@ parameter records have private fields, so a record literal in this position is r
 | PD-5 | A typed value is constructed only by code in its own namespace: by a checked `from_bytes` constructor, by a facade operation, or by `mint`. No public function builds a typed value from unchecked bytes. |
 | PD-6 | Every argument and result of one facade call carries the same `P`. |
 
-RISK: whether a package outside this repository can implement these traits for its own type was
-not tested. If it can, it can run an engine with a non-standard parameter record, which is the
-misuse the conformance surface already permits and
-[spec 06](../spec/06-security.md#not-claimed) excludes from every claim. Resolution: the dispatch
-issue of this milestone adds a fixture recording the compiler's behaviour and this paragraph is
-amended with the result.
+A package outside this repository can implement these traits for a type of its own. It can then run
+an engine with another valid parameter record, which the conformance surface permits already and
+[spec 06](../spec/06-security.md#not-claimed) excludes from every claim. It cannot implement them
+for an instantiation of `Profile`, defined here or not: Blood 0.0.27 reports `orphan_impl`, which
+the fixture `foreign_profile_impl` pins. The first half has no fixture, because it compiles.
 
 ### Entry points and bounds
 
@@ -444,6 +443,7 @@ were run against Blood 0.0.27, and each produced one diagnostic with the listed 
 | A profile must be named where it cannot be inferred | `keygen_without_profile_argument` | `type_argument` |
 | A typed value cannot be written as a literal | `forge_public_key_literal`, `forge_secret_key_literal` | `privacy_violation` |
 | `mint` cannot be called from outside | `mint_outside_bridge` | `unbound_name` |
+| Another package cannot add an operation to a profile of the library | `foreign_profile_impl` | `orphan_impl` |
 | A static call without the trait name under two bounds | `bare_static_call_two_bounds` | `type_argument` |
 
 ### Stability and one-time material

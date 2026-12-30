@@ -1,0 +1,7 @@
+Package {
+    name: "neg.ciphertext_from_bytes_on_slhdsa"
+    version: "0.0.0"
+    entry: "neg.ciphertext_from_bytes_on_slhdsa.main"
+    caps: []
+    deps: [Dep { name: "sanguine" }]
+}

@@ -1,0 +1,8 @@
+// expect: privacy_violation
+namespace neg.forge_public_key_literal
+
+pub fn main() {}
+
+fn call() -> sanguine.pulse.PublicKey<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlKem>> {
+    sanguine.pulse.PublicKey { bytes: [] }
+}

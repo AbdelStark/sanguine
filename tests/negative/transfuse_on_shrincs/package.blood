@@ -1,0 +1,7 @@
+Package {
+    name: "neg.transfuse_on_shrincs"
+    version: "0.0.0"
+    entry: "neg.transfuse_on_shrincs.main"
+    caps: []
+    deps: [Dep { name: "sanguine" }]
+}

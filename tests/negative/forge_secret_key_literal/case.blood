@@ -1,0 +1,8 @@
+// expect: privacy_violation
+namespace neg.forge_secret_key_literal
+
+pub fn main() {}
+
+fn call(move cell: sanguine.dialysis.WholeBlood) -> sanguine.pulse.SecretKey<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlKem>> {
+    sanguine.pulse.SecretKey { cell: move cell }
+}

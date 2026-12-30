@@ -1,0 +1,8 @@
+// expect: trait_impl
+namespace neg.signature_from_bytes_on_mlkem
+
+pub fn main() {}
+
+fn call(bytes: [u8]) -> sanguine.clot.Signature<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlKem>> needs { sanguine.assay.Assay } fails { sanguine.assay.Rejected } {
+    sanguine.clot.Signature.from_bytes<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlKem>>(bytes)?
+}
