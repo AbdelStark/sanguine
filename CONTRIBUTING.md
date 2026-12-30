@@ -19,6 +19,8 @@ blood lint
 blood test
 node --test '.github/scripts/*.test.mjs' 'tools/pins/*.test.mjs' 'tests/gates/*.test.mjs'
 (cd spec && lake build --wfail)     # every warning is an error
+spec/.lake/build/bin/sanguine-spec golden --out vectors/golden   # after a change of the models
+node --test 'tests/golden/*.test.mjs'
 ```
 
 ## Gates
