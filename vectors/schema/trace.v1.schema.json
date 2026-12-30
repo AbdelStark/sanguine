@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "sanguine.trace/v1",
+  "type": "object",
+  "required": ["v", "suite", "case", "point", "in", "out"],
+  "additionalProperties": false,
+  "properties": {
+    "v": {"const": 1},
+    "suite": {"enum": ["hash", "ntt", "mlkem", "mldsa", "slhdsa", "shrincs", "signer"]},
+    "case": {"type": "integer", "minimum": 0},
+    "point": {"type": "string", "pattern": "^[a-z0-9_]+(\\.[a-z0-9_]+)+$"},
+    "profile": {"type": "string"},
+    "in": {"$ref": "#/$defs/members"},
+    "out": {"$ref": "#/$defs/members"},
+    "expect": {"type": "string"},
+    "seed": {"type": "string", "pattern": "^([0-9a-f]{2})+$"}
+  },
+  "$defs": {
+    "members": {
+      "type": "object",
+      "additionalProperties": {
+        "oneOf": [
+          {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
+          {"type": "string"}
+        ]
+      }
+    }
+  }
+}
