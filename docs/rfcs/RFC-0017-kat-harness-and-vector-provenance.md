@@ -152,10 +152,11 @@ For hash directories the single parameter set is named after the function, for e
 |---|---|
 | `tools/vectors fetch [--subset pr\|full] [--base URL]` | For each locked file of the subset: if the cache holds a file of the recorded size and SHA-256, keep it. Otherwise download to `<path>.part`, check size and hash, and rename into place. No file is ever visible in the cache under its final name before it has been verified. `--base` downloads the same paths from another origin (a mirror, or the local server of the tests); sizes and hashes still come from the lock file |
 | `tools/vectors verify [--subset pr\|full]` | Offline. Re-hashes every cache file of the subset, the vendored reference script, the generator, every file listed in the `shrincs` and `golden` manifests, and the checker input named by the `checker` member of the SHRINCS manifest |
-| `tools/vectors lock --tag TAG` | Maintainer command for a pin change: resolves the tag to a commit, downloads the files, writes sizes and hashes, and fills `expected` from `sanguine-spec kat --classify` |
-| `tools/vectors lock --shrincs` | Maintainer command after the SHRINCS vectors or the checker input were regenerated: recomputes `generator`, `files`, `expected` and `checker` of the SHRINCS manifest from the files on disk. It does not touch `source` |
+| `tools/vectors lock --tag TAG [--base URL]` | Maintainer command for a pin change: resolves the tag to a commit with `git ls-remote`, downloads the files, writes sizes and hashes, and fills `expected` from `sanguine-spec kat --classify`, which it takes from `PATH`. The directories and their `pull_request` come from the present lock file. The file is written without `expected` before the classifier runs, so a failure leaves no count of the earlier pin |
+| `tools/vectors lock --shrincs` | Maintainer command after the SHRINCS vectors or the checker input were regenerated: recomputes `generator`, `files`, `expected` and `checker` of the SHRINCS manifest from the files on disk. It does not touch `source`. A file that the manifest lists and that is absent is an error; one that does not exist yet is left out |
 
-Exit codes: 0 success; 1 integrity or network failure; 2 usage error or unreadable lock file.
+A download is tried three times. Exit codes: 0 success; 1 integrity or network failure, or a
+failed classifier; 2 usage error or unreadable manifest.
 CI caches `vectors/cache/` under a key derived from the SHA-256 of the lock file and always runs
 `verify` after restoring it. The 32 files total about 91 MB at the pinned tag.
 
@@ -277,6 +278,8 @@ The four trace files are NDJSON files of `sanguine.trace/v1` records in canonica
 reference's deterministic variant (`opt_rand = None`) is written with `opt_rand` absent, and a
 call without a counter with `counter` absent.
 
+Every `path` in this manifest is relative to the root of the repository.
+
 | Manifest member | Content |
 |---|---|
 | `schema`, `kind` | `sanguine.vectors/v1`, `shrincs` |
@@ -371,9 +374,9 @@ Exit codes follow [04 — Error model](../spec/04-error-model.md#exit-codes-of-c
 unreadable or malformed file. There is no list of expected failures.
 
 With `--classify`, `sanguine-spec kat` runs no case. It writes a report in which every
-`by_parameter_set` entry carries the member `classified`, with `in_scope` and the skip counts by
-reason as counted from the files; `passed` and `failed` are 0, `expected` is absent and
-`counts_match` is `true`. `tools/vectors lock` copies `classified` into the lock's `expected`.
+`by_parameter_set` entry carries the member `classified`, an object with `in_scope` and
+`skipped` in the form of the lock's `expected`, as counted from the files; `passed` and `failed`
+are 0, `expected` is absent and `counts_match` is `true`. `tools/vectors lock` copies `classified` into the lock's `expected`.
 
 The `kat` job also runs the cost checker,
 `sanguine-harness golf vectors/shrincs/golf.ndjson --report golf-report.json`. The command, its

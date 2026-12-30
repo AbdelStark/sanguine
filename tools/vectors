@@ -1,0 +1,236 @@
+#!/usr/bin/env node
+// Fetches the pinned test vectors, checks every vector file against its manifest, and rewrites the manifests (RFC-0017).
+// Usage: vectors fetch [--subset pr|full] [--base URL]
+//        vectors verify [--subset pr|full]
+//        vectors lock --tag TAG [--base URL]    needs git, and sanguine-spec on PATH
+//        vectors lock --shrincs
+// Exit: 0 done, 1 integrity or network failure, 2 usage error or unreadable manifest.
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { parseArgs } from "node:util";
+
+const root = join(dirname(process.argv[1]), "..");
+const LOCK = "vectors/acvp.lock.json";
+const CACHE = "vectors/cache";
+const GOLDEN = "vectors/golden";
+const SHRINCS = "vectors/shrincs";
+const HOST = "https://raw.githubusercontent.com/usnistgov/ACVP-Server/";
+const ATTEMPTS = 3;
+const ATTEMPT_MS = 300_000;
+const TRACES = [["baseline", "pr"], ["baseline-slow", "nightly"], ["plusref", "nightly"], ["checker", "nightly"]];
+
+class Unusable extends Error {} // exit code 2
+
+const at = (path) => join(root, path);
+const digest = (data) => ({ bytes: data.length, sha256: createHash("sha256").update(data).digest("hex") });
+const isDigest = (entry) => /^[0-9a-f]{64}$/.test(entry?.sha256);
+const write = (path, value) => writeFileSync(at(path), `${JSON.stringify(value, null, 2)}\n`);
+
+function readManifest(path, kind) {
+  let value;
+  try {
+    value = JSON.parse(readFileSync(at(path), "utf8"));
+  } catch (e) {
+    throw new Unusable(`${path}: ${e.message}`);
+  }
+  if (value?.schema !== "sanguine.vectors/v1" || value.kind !== kind) throw new Unusable(`${path}: not a manifest of kind ${kind}`);
+  return value;
+}
+
+function readLock() {
+  const lock = readManifest(LOCK, "acvp");
+  if (!/^[0-9a-f]{40}$/.test(lock.source?.commit) || !Array.isArray(lock.sets)) throw new Unusable(`${LOCK}: no commit or no sets`);
+  for (const { name, files, pull_request } of lock.sets) {
+    if (!/^[A-Za-z0-9.-]*[A-Za-z0-9]$/.test(name) || files?.length !== 2 || !Array.isArray(pull_request)) throw new Unusable(`${LOCK}: malformed set ${name}`);
+    for (const f of files) {
+      if (![`${name}/prompt.json`, `${name}/expectedResults.json`].includes(f.path) || !Number.isSafeInteger(f.bytes) || !isDigest(f))
+        throw new Unusable(`${LOCK}: malformed file ${f.path}`);
+      if (!f.url?.startsWith(`${HOST}${lock.source.commit}/`)) throw new Unusable(`${LOCK}: VP-3 the URL of ${f.path} is not at the pinned commit`);
+    }
+  }
+  return lock;
+}
+
+const cached = (lock, subset) => lock.sets.filter((s) => subset === "full" || s.pull_request.length).flatMap((s) => s.files);
+
+// What is wrong with a file, or undefined.
+function problem(path, entry) {
+  if (!existsSync(at(path))) return "missing";
+  const found = digest(readFileSync(at(path)));
+  if (entry.bytes !== undefined && found.bytes !== entry.bytes) return `${found.bytes} bytes, expected ${entry.bytes}`;
+  return found.sha256 === entry.sha256 ? undefined : "SHA-256 differs";
+}
+
+// Downloads a URL, from another origin if a base is given. `check` returns what is wrong with the data.
+async function download(url, base, check = () => undefined) {
+  const source = base ? base.replace(/\/$/, "") + new URL(url).pathname : url;
+  for (let attempt = 1; ; attempt++) {
+    let error;
+    try {
+      const response = await fetch(source, { signal: AbortSignal.timeout(ATTEMPT_MS) });
+      if (response.ok) {
+        const data = Buffer.from(await response.arrayBuffer());
+        error = check(data);
+        if (!error) return data;
+      } else error = `HTTP status ${response.status}`;
+    } catch (e) {
+      error = e.cause?.message || e.message;
+    }
+    if (attempt === ATTEMPTS) throw new Error(`${source}: ${error} (${ATTEMPTS} attempts)`);
+    await sleep(500 * attempt);
+  }
+}
+
+// The final name appears only once the whole file is written.
+function store(path, data) {
+  const target = at(`${CACHE}/${path}`);
+  mkdirSync(dirname(target), { recursive: true });
+  writeFileSync(`${target}.part`, data);
+  renameSync(`${target}.part`, target);
+}
+
+async function fetchAll(subset, base) {
+  let fetched = 0;
+  const files = cached(readLock(), subset);
+  for (const f of files) {
+    if (!problem(`${CACHE}/${f.path}`, f)) continue;
+    store(f.path, await download(f.url, base, (data) => {
+      const found = digest(data);
+      return found.bytes === f.bytes && found.sha256 === f.sha256 ? undefined : "size or SHA-256 differs from the lock file";
+    }));
+    fetched++;
+  }
+  console.log(`vectors: ${files.length} files, ${fetched} downloaded`);
+}
+
+// The files that a committed manifest vouches for, with paths from the root.
+function committed() {
+  const golden = readManifest(`${GOLDEN}/manifest.json`, "golden");
+  const files = (golden.files ?? []).map((f) => ({ ...f, path: `${GOLDEN}/${f.path}` }));
+  if (existsSync(at(SHRINCS))) {
+    const m = readManifest(`${SHRINCS}/manifest.json`, "shrincs");
+    files.push(m.source?.reference, m.generator, ...(m.files ?? []));
+    if (m.checker) files.push(m.checker);
+  }
+  for (const f of files)
+    if (!isDigest(f) || !/^vectors\/(golden|shrincs)\/[\w./-]+$/.test(f.path) || f.path.includes("..")) throw new Unusable(`malformed manifest entry ${JSON.stringify(f)}`);
+  return files;
+}
+
+function verify(subset) {
+  const files = [...cached(readLock(), subset).map((f) => ({ ...f, path: `${CACHE}/${f.path}` })), ...committed()];
+  const wrong = files.flatMap((f) => problem(f.path, f)?.replace(/^/, `${f.path}: `) ?? []);
+  if (wrong.length) throw new Error(wrong.join("\nvectors: "));
+  console.log(`vectors: ${files.length} files verified`);
+}
+
+function output(command, args) {
+  const r = spawnSync(command, args, { cwd: root, encoding: "utf8", maxBuffer: 2 ** 28 });
+  if (r.error || r.status !== 0) throw new Error(`${command} ${args.join(" ")}: ${r.error?.message ?? `exit ${r.status}: ${r.stderr.trim()}`}`);
+  return r.stdout;
+}
+
+async function lockAcvp(tag, base) {
+  const lock = readLock();
+  // An annotated tag has a second line, which names the commit.
+  const refs = output("git", ["ls-remote", lock.source.repository, `refs/tags/${tag}`, `refs/tags/${tag}^{}`]).trim().split("\n");
+  const commit = refs.at(-1).split("\t")[0];
+  if (!/^[0-9a-f]{40}$/.test(commit)) throw new Error(`${lock.source.repository} has no tag ${tag}`);
+  lock.source = { ...lock.source, tag, commit };
+  const data = new Map();
+  for (const [i, { name, pull_request }] of lock.sets.entries()) {
+    const files = [];
+    let meta;
+    for (const [role, file] of [["prompt", "prompt.json"], ["expected", "expectedResults.json"]]) {
+      const path = `${name}/${file}`;
+      const url = `${HOST}${commit}/${lock.source.root}${path}`;
+      data.set(path, await download(url, base));
+      files.push({ role, path, url, ...digest(data.get(path)) });
+      const { algorithm, mode, revision } = JSON.parse(data.get(path));
+      if (meta && JSON.stringify(meta) !== JSON.stringify({ algorithm, mode, revision })) throw new Error(`${name}: the two files name different algorithms`);
+      meta = { algorithm, mode, revision };
+    }
+    lock.sets[i] = { name, ...meta, files, pull_request };
+  }
+  // Written without counts first: the classifier reads the lock file, and no count of an earlier pin may survive its failure.
+  for (const [path, bytes] of data) store(path, bytes);
+  write(LOCK, lock);
+  const sets = lock.sets.map(({ pull_request, ...set }) => {
+    const args = ["kat", "--dir", `${CACHE}/${set.name}`, "--lock", LOCK, "--subset", "full", "--classify"];
+    const expected = JSON.parse(output("sanguine-spec", args)).by_parameter_set?.map((p) => {
+      const { in_scope, skipped } = p.classified ?? {};
+      if (!p.profile || !Number.isSafeInteger(in_scope) || !skipped) throw new Error(`${set.name}: the report has no counts`);
+      return { parameter_set: p.profile, in_scope, skipped };
+    });
+    if (!expected?.length) throw new Error(`${set.name}: the report has no parameter set`);
+    return { ...set, expected, pull_request };
+  });
+  write(LOCK, { ...lock, sets });
+  console.log(`vectors: ${LOCK} is at ${tag}, commit ${commit}`);
+}
+
+function lockShrincs() {
+  const manifest = readManifest(`${SHRINCS}/manifest.json`, "shrincs");
+  const entry = (path) => ({ path, ...digest(readFileSync(at(path))) });
+  const records = (path) => readFileSync(at(path), "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
+  const present = (path) => {
+    if (existsSync(at(path))) return true;
+    if ([...(manifest.files ?? []), manifest.checker].some((f) => f?.path === path)) throw new Error(`${path}: missing`);
+    return false;
+  };
+  const counts = new Map();
+  const files = [];
+  for (const [name, tier] of TRACES) {
+    const path = `${SHRINCS}/${name}.ndjson`;
+    if (!present(path)) continue;
+    const all = records(path);
+    for (const { profile } of all) {
+      const count = counts.get(profile) ?? { parameter_set: profile, in_scope: 0, pull_request: 0 };
+      count.in_scope++;
+      if (tier === "pr") count.pull_request++;
+      counts.set(profile, count);
+    }
+    const { bytes, sha256 } = entry(path);
+    files.push({ path, tier, records: all.length, bytes, sha256 });
+  }
+  const { path, sha256 } = entry(`${SHRINCS}/generate.py`);
+  const next = { schema: manifest.schema, kind: manifest.kind, source: manifest.source, generator: { path, sha256 }, files, expected: [...counts.values()] };
+  const golf = `${SHRINCS}/golf.ndjson`;
+  if (present(golf)) {
+    const { bytes, sha256 } = entry(golf);
+    next.checker = { path: golf, records: records(golf).length, bytes, sha256 };
+  }
+  write(`${SHRINCS}/manifest.json`, next);
+  console.log(`vectors: ${SHRINCS}/manifest.json has ${files.length} trace files`);
+}
+
+function parse(args, options) {
+  try {
+    const { values } = parseArgs({ args, options: Object.fromEntries(options.map((o) => [o, { type: o === "shrincs" ? "boolean" : "string" }])) });
+    if (values.subset && !["pr", "full"].includes(values.subset)) throw new Error(`--subset ${values.subset}: expected pr or full`);
+    if (values.base && !URL.canParse(values.base)) throw new Error(`--base ${values.base}: not a URL`);
+    return values;
+  } catch (e) {
+    throw new Unusable(e.message);
+  }
+}
+
+try {
+  const [command, ...args] = process.argv.slice(2);
+  if (command === "fetch") {
+    const { subset, base } = parse(args, ["subset", "base"]);
+    await fetchAll(subset, base);
+  } else if (command === "verify") verify(parse(args, ["subset"]).subset);
+  else if (command === "lock") {
+    const { tag, shrincs, base } = parse(args, ["tag", "shrincs", "base"]);
+    if (!tag === !shrincs || (shrincs && base)) throw new Unusable("lock takes --tag TAG or --shrincs");
+    if (tag) await lockAcvp(tag, base);
+    else lockShrincs();
+  } else throw new Unusable("usage: vectors fetch|verify [--subset pr|full] | lock --tag TAG | lock --shrincs");
+} catch (e) {
+  console.error(`vectors: ${e.message}`);
+  process.exitCode = e instanceof Unusable ? 2 : 1;
+}
