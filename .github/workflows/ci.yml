@@ -233,11 +233,16 @@ jobs:
           if [ "$PLAN" = nightly ]; then tier=nightly; else tier=pr; fi
           time ./sanguine-harness check vectors/golden/hash.ndjson vectors/golden/ntt.ndjson traces/hash.*.ndjson traces/ntt.*.ndjson \
             --tier "$tier" --coverage suite --report diff-report.json 2>&1 | tee check.log
+      - name: Replay the signer scripts on the state layer
+        run: |
+          if [ "$PLAN" = nightly ]; then tier=nightly; else tier=pr; fi
+          ./sanguine-harness check vectors/golden/signer.ndjson traces/signer.*.ndjson --signer layer \
+            --tier "$tier" --coverage suite --report diff-report-signer.json 2>&1 | tee -a check.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: diff-report
-          path: diff-report.json
+          path: diff-report*.json
           if-no-files-found: ignore
       - name: Summary
         if: always()
@@ -245,7 +250,9 @@ jobs:
           {
             echo "### differential"
             if [ -f check.log ]; then sed -n 's/^sanguine-harness: /- /p' check.log; else echo "- not run"; fi
-            if [ -f diff-report.json ]; then jq -r '.seeds[] | "- seed of \(.suite): `\(.seed)`"' diff-report.json; fi
+            for report in diff-report*.json; do
+              if [ -f "$report" ]; then jq -r '.seeds[] | "- seed of \(.suite): `\(.seed)`"' "$report"; fi
+            done
           } >> "$GITHUB_STEP_SUMMARY"
 
   # The Wasm module: build, surface, and the vectors and traces of the native jobs (RFC-0018). Later jobs take the

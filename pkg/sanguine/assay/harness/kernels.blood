@@ -4,15 +4,15 @@ namespace sanguine.assay.harness
 // kernels trap on a violation.
 pub fn kernel_bindings() -> Vec<Binding> {
     [
-        Binding { point: "hash.sha256.compress", run: { r => try { sha256_point(r)? } } },
-        Binding { point: "hash.sha512.compress", run: { r => try { sha512_point(r)? } } },
-        Binding { point: "hash.keccak.f1600", run: { r => try { keccak_point(r)? } } },
-        Binding { point: "hash.shake.squeeze", run: { r => try { squeeze_point(r)? } } },
-        Binding { point: "ntt.3329.forward", run: { r => try { transform_3329(r, "f", "f_hat") { mut f => sanguine.ntt.forward_3329(mut f) }? } } },
-        Binding { point: "ntt.3329.inverse", run: { r => try { transform_3329(r, "f_hat", "f") { mut f => sanguine.ntt.inverse_3329(mut f) }? } } },
-        Binding { point: "ntt.3329.multiply", run: { r => try { multiply_3329(r)? } } },
-        Binding { point: "ntt.8380417.forward", run: { r => try { transform_8380417(r, "f", "f_hat") { mut w => sanguine.ntt.forward_8380417(mut w) }? } } },
-        Binding { point: "ntt.8380417.inverse", run: { r => try { transform_8380417(r, "f_hat", "f") { mut w => sanguine.ntt.inverse_8380417(mut w) }? } } },
+        Binding { point: "hash.sha256.compress", run: .Record({ r => try { sha256_point(r)? } }) },
+        Binding { point: "hash.sha512.compress", run: .Record({ r => try { sha512_point(r)? } }) },
+        Binding { point: "hash.keccak.f1600", run: .Record({ r => try { keccak_point(r)? } }) },
+        Binding { point: "hash.shake.squeeze", run: .Record({ r => try { squeeze_point(r)? } }) },
+        Binding { point: "ntt.3329.forward", run: .Record({ r => try { transform_3329(r, "f", "f_hat") { mut f => sanguine.ntt.forward_3329(mut f) }? } }) },
+        Binding { point: "ntt.3329.inverse", run: .Record({ r => try { transform_3329(r, "f_hat", "f") { mut f => sanguine.ntt.inverse_3329(mut f) }? } }) },
+        Binding { point: "ntt.3329.multiply", run: .Record({ r => try { multiply_3329(r)? } }) },
+        Binding { point: "ntt.8380417.forward", run: .Record({ r => try { transform_8380417(r, "f", "f_hat") { mut w => sanguine.ntt.forward_8380417(mut w) }? } }) },
+        Binding { point: "ntt.8380417.inverse", run: .Record({ r => try { transform_8380417(r, "f_hat", "f") { mut w => sanguine.ntt.inverse_8380417(mut w) }? } }) },
     ]
 }
 
