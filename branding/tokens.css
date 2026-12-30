@@ -1,0 +1,41 @@
+/* sanguine brand tokens. Red (--live) marks the one live thing on a page. */
+@font-face {
+  font-family: "Archivo";
+  src: url("fonts/archivo-latin.woff2") format("woff2");
+  font-weight: 100 900;
+  font-stretch: 62% 125%;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("fonts/jetbrains-mono-latin.woff2") format("woff2");
+  font-weight: 100 800;
+  font-display: swap;
+}
+
+:root {
+  --ink: #090909;
+  --paper: #F3EEE6;
+  --ground: var(--paper);
+  --text: var(--ink);
+  --structure: #A8432D;
+  --live: #C20F25;
+  --font-display: "Archivo", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+/* The default ground is paper. Set data-ground on an element to use the other one. */
+[data-ground="ink"] {
+  --ground: var(--ink);
+  --text: var(--paper);
+  --structure: #D9735A;
+  --live: #EC2239;
+}
+
+[data-ground="paper"] {
+  --ground: var(--paper);
+  --text: var(--ink);
+  --structure: #A8432D;
+  --live: #C20F25;
+}
