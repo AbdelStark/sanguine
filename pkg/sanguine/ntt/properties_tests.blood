@@ -1,0 +1,136 @@
+namespace sanguine.ntt
+
+// Properties of the kernels of both rings (RFC-0008). A transform with another order of its roots has them too:
+// that error is for `ntt.zeta_tables` and the trace replay.
+
+// All zero, all q - 1, each polynomial with one coefficient 1, and random ones.
+fn inputs_3329(random: u64) -> Vec<Poly3329> {
+    let all: Vec<Poly3329> = [Poly3329.zero(), Poly3329 { c: [3328; 256] }]
+    for i in 0..256 {
+        let unit = Poly3329.zero()
+        unit.c[i] = 1
+        all.push(unit)
+    }
+    for seed in 0..random { all.push(random_3329(seed)) }
+    all
+}
+
+fn inputs_8380417(random: u64) -> Vec<Poly8380417> {
+    let all: Vec<Poly8380417> = [Poly8380417.zero(), Poly8380417 { c: [8380416; 256] }]
+    for i in 0..256 {
+        let unit = Poly8380417.zero()
+        unit.c[i] = 1
+        all.push(unit)
+    }
+    for seed in 0..random { all.push(random_8380417(seed)) }
+    all
+}
+
+test "ntt.roundtrip.3329: the inverse undoes the forward transform" {
+    for f in inputs_3329(1000) {
+        let work = f.c
+        forward_3329(mut work)
+        inverse_3329(mut work)
+        assert work == f.c
+    }
+}
+
+test "ntt.roundtrip.8380417: the inverse undoes the forward transform" {
+    for f in inputs_8380417(1000) {
+        let work = f.c
+        forward_8380417(mut work)
+        inverse_8380417(mut work)
+        assert work == f.c
+    }
+}
+
+fn in_range_3329(f: [u16]) -> bool { is_canonical_3329(f) && f.all { x => x < 3329 } }
+
+fn in_range_8380417(w: [i32]) -> bool { is_canonical_8380417(w) && w.all { x => x >= 0 && x < 8380417 } }
+
+test "ntt.canonical: every output modulo 3329 is in the range of the residues" {
+    let all = inputs_3329(1000)
+    for i in 0..all.len() {
+        let (f, g) = (all[i].c, all[(i + 1) % all.len()].c)
+        let (sum, difference, product) = (f, f, [0u16; 256])
+        add_assign_3329(mut sum, g)
+        sub_assign_3329(mut difference, g)
+        assert in_range_3329(sum) && in_range_3329(difference)
+        forward_3329(mut f)
+        forward_3329(mut g)
+        assert in_range_3329(f) && in_range_3329(g)
+        multiply_ntts_3329(mut product, f, g)
+        assert in_range_3329(product)
+        inverse_3329(mut product)
+        inverse_3329(mut f)
+        assert in_range_3329(product) && in_range_3329(f)
+        f[i % 256] = 3329
+        assert !is_canonical_3329(f)
+    }
+}
+
+test "ntt.canonical: every output modulo 8380417 is in the range of the residues" {
+    let all = inputs_8380417(1000)
+    for i in 0..all.len() {
+        let (f, g) = (all[i].c, all[(i + 1) % all.len()].c)
+        let (sum, difference, product) = (f, f, [0i32; 256])
+        add_assign_8380417(mut sum, g)
+        sub_assign_8380417(mut difference, g)
+        assert in_range_8380417(sum) && in_range_8380417(difference)
+        forward_8380417(mut f)
+        forward_8380417(mut g)
+        assert in_range_8380417(f) && in_range_8380417(g)
+        multiply_ntt_8380417(mut product, f, g)
+        assert in_range_8380417(product)
+        inverse_8380417(mut product)
+        inverse_8380417(mut f)
+        assert in_range_8380417(product) && in_range_8380417(f)
+        f[i % 256] = 8380417
+        assert !is_canonical_8380417(f)
+    }
+}
+
+test "ntt.windows.isolation: a transform changes nothing outside its window" {
+    let (before, f): (Vec<u16>, Vec<u16>) = ([], [])
+    for seed in 0u64..3 { for x in random_3329(seed).c { before.push(x) } }
+    f = before.clone()
+    forward_3329(mut f[256..512])
+    assert f[..256] == before[..256] && f[512..] == before[512..] && f[256..512] != before[256..512]
+    inverse_3329(mut f[256..512])
+    assert f == before
+
+    let (start, w): (Vec<i32>, Vec<i32>) = ([], [])
+    for seed in 0u64..3 { for x in random_8380417(seed).c { start.push(x) } }
+    w = start.clone()
+    forward_8380417(mut w[256..512])
+    assert w[..256] == start[..256] && w[512..] == start[512..] && w[256..512] != start[256..512]
+    inverse_8380417(mut w[256..512])
+    assert w == start
+}
+
+@budget(max_heap_allocs: 0)
+fn without_heap_3329(mut f: [u16; 256], g: [u16; 256], mut h: [u16; 256]) -> u32 {
+    forward_3329(mut f)
+    multiply_ntts_3329(mut h, f, g)
+    inverse_3329(mut h)
+    add_assign_3329(mut h, g)
+    sub_assign_3329(mut h, g)
+    reduce_3329(16777215).to_u32() + quotient_3329(16777215)
+}
+
+@budget(max_heap_allocs: 0)
+fn without_heap_8380417(mut f: [i32; 256], g: [i32; 256], mut h: [i32; 256]) -> i32 {
+    forward_8380417(mut f)
+    multiply_ntt_8380417(mut h, f, g)
+    inverse_8380417(mut h)
+    add_assign_8380417(mut h, g)
+    sub_assign_8380417(mut h, g)
+    reduce_8380417(70368744177663) + residue_8380417(-1) + center_8380417(8380416)
+}
+
+test "ntt.zero_alloc: no kernel and no scalar function uses the heap" {
+    let (f, g, h) = (random_3329(1).c, random_3329(2).c, [0u16; 256])
+    assert without_heap_3329(mut f, g, mut h) == 16777215 % 3329 + 16777215 / 3329
+    let (u, v, w) = (random_8380417(1).c, random_8380417(2).c, [0i32; 256])
+    assert without_heap_8380417(mut u, v, mut w) == (70368744177663u64 % 8380417).to_i32() + 8380416 - 1
+}
