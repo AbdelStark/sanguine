@@ -14,7 +14,7 @@ Pinned tools: Blood 0.0.27 (`workspace.blood`), Lean 4.37.0 (`spec/lean-toolchai
 blood pkg fetch     # locked packages; needed once
 blood check
 blood lint
-blood test
+blood test --skip-tag slow   # the slow tests take minutes and want --release
 node --test '.github/scripts/*.test.mjs' 'tools/pins/*.test.mjs' 'tests/gates/*.test.mjs'
 (cd spec && lake build --wfail)     # every warning is an error
 spec/.lake/build/bin/sanguine-spec golden --out vectors/golden   # after a change of the models

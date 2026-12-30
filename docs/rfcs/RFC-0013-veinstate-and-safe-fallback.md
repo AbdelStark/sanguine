@@ -376,26 +376,23 @@ operation table above.
 |---|---|
 | Reference model | State: for each of two keys, absent or `{ next, capacity, status }` with the four statuses, plus the write-failure flag. Steps: the operation table of `VeinState.Volatile` |
 | Action alphabet | `enroll(k, c)` and `seek(k, c)` with `c` in 0 to 3; `reserve(k)`; `lose(k)`; `mark_uncertain(k)`; `exhaust(k)`; `fail_next_write` |
-| Exhaustive part | Every action sequence of length at most 6, each run from an empty store in a fresh `provide` block; every answer and every `peek` result equals the model's |
+| Exhaustive part | Every action sequence of length at most 6, each run from an empty store in a fresh `provide` block; every answer and every `peek` result equals the model's. The ordinary test run has length 4. The full length carries the tag `slow`, and the pull-request job runs it in a release build |
+| Obligations | VS-1, VS-2 and VS-4 to VS-6, judged by the answers alone, without the model |
 | Sampled part | Seeded sequences of length up to 64, with shrinking of failures |
 | Interface-only part | The subset that uses `enroll` and `reserve` alone. It runs against every layer, including `VeinState.Absent`, whose expected answers are `Refused` and `Missing` |
-| Mutants | Five deliberately wrong layers declared in the test file, each of which the kit must reject: `ResetOnEnroll` (VS-6), `ReserveAfterUncertain` (VS-5), `RepeatAfterFailedWrite` (VS-2, VS-4), `IgnoreCapacity` (issues `counter >= capacity`), `ForgetOnLose` (deletes the record; SM-1) |
+| Mutants | Five deliberately wrong layers, each of which the kit must reject. They are one layer in the test file that runs the model with a flaw; without a flaw the kit accepts it: `ResetOnEnroll` (VS-6), `ReserveAfterUncertain` (VS-5), `RepeatAfterFailedWrite` (VS-2, VS-4), `IgnoreCapacity` (issues `counter >= capacity`), `ForgetOnLose` (deletes the record; SM-1) |
 
-RISK: in the `verify` package of Blood 0.0.27 the methods of the `Sut` trait declare no `needs`
-clause (read from the package source, not compiled against a service), so an adapter cannot call
-`VeinState` from inside `Sut.apply`. Resolution: the kit issue of milestone M3 starts with a
-spike on this point and records the result here. The exhaustive
-part is written as plain loops over the alphabet inside `provide` blocks, which needs nothing from
-`verify`; the sampled part and the mutation report use `verify` if the spike shows that its tape
-properties can contain a `provide` block, and the test runner's own seeded tape otherwise. The
-table is the contract in either case. A future layer must pass the interface-only part unchanged
-and supply its own fault driver for the rest (OQ-7).
+The body of a `verify` property can contain a `provide` block in Blood 0.0.27, so the sampled part
+uses the tape of `verify.property`, which shrinks a failing sequence, and the mutants are also run
+under `verify.check`. The `Sut` trait of the package is not used: its methods declare no `needs`
+clause, so an adapter could not call `VeinState`. The exhaustive part is plain loops over the
+alphabet. A future layer must pass the interface-only part unchanged and supply its own fault
+driver for the rest (OQ-7).
 
-RISK: the exhaustive part has about 2.5 × 10^8 sequences (25 actions, length at most 6), and its
-run time under `blood test` is not measured. Resolution: the kit issue measures it. If it exceeds
-the pull-request budget of [spec 08](../spec/08-performance-budget.md#ci-time-budgets), pull
-requests run length 5 (about 10^7 sequences), the full length carries the tag `slow`, and that
-pull request amends the row above.
+The exhaustive part has about 2.5 × 10^8 sequences (25 actions, length 6; shorter sequences are
+their prefixes). It took 50 seconds in a release build on an Apple laptop, within the pull-request
+budget of [spec 08](../spec/08-performance-budget.md#ci-time-budgets). A debug build took 30
+seconds for length 5 and was not run for length 6.
 
 ### Lean model
 
@@ -524,7 +521,7 @@ structures of the baseline profile; `signer.burn_on_fault` alone needs another r
 
 | Test | Input | Expected |
 |---|---|---|
-| `vein.kit.monotonic` | Exhaustive part of the kit on `Volatile` | Every answer equals the model's; `Reserved` counters per key strictly increase and never repeat (VS-1, VS-2) |
+| `vein.kit.monotonic`, `vein.kit.monotonic.full` (slow) | Exhaustive part of the kit on `Volatile`, with length 4 and 6 | Every answer equals the model's; `Reserved` counters per key strictly increase and never repeat (VS-1, VS-2) |
 | `vein.kit.fail_closed` | Sequences containing `fail_next_write`, `lose`, `mark_uncertain` | No `Reserved` for that key after the fault; `peek` is unchanged while the failure is only armed and `.None` once it has fired (VS-3, VS-4, VS-5) |
 | `vein.kit.enroll_idempotent` | `enroll` twice, with reservations in between | `Enrolled`, then `Known`; `peek` unchanged by the second call (VS-6) |
 | `vein.kit.exhaustion` | `capacity` 3, four `reserve` calls | `Reserved` 0, 1, 2, then `Exhausted`; after the third call `peek` is `.None` and `seek` returns `false` |

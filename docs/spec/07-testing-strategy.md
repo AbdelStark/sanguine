@@ -205,7 +205,8 @@ Hash-based signing is expensive. Tests that sign with SLH-DSA `s` sets, the 256-
 SHRINCS stateless path carry the tag `slow`, and so does any test an RFC marks as slow, such as
 the exhaustive rounding tests of ML-DSA.
 
-- Pull requests run every fast test and a fixed subset of slow vectors, listed in the lock file so
+- Pull requests run every fast test, the exhaustive part of the layer conformance kit in a release
+  build, and a fixed subset of slow vectors, listed in the lock file so
   that the subset is itself reviewed and stable.
 - The nightly workflow runs everything.
 - A release requires a green nightly run on the release commit.
