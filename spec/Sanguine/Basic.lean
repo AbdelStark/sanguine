@@ -65,4 +65,8 @@ that may be extracted from the XOF, it shall not use a limit lower than those pr
 Table 3, ML-DSA.Sign_internal, loop iterations: 814. -/
 def MLDSA_SIGN_MAX_ITERATIONS : Nat := 814
 
+/-- The `length` low-order bytes of `n`, most significant first: `toByte` of FIPS 205. -/
+def toBytesBE (n length : Nat) : ByteArray :=
+  (List.range length).foldl (fun out i => out.push (n >>> (8 * (length - 1 - i))).toUInt8) .empty
+
 end Sanguine
