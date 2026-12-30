@@ -1,0 +1,49 @@
+#!/usr/bin/env node
+// Checks that the lattice code divides only public operands (CT-2 of docs/spec/06-security.md, RA-2 of RFC-0008).
+// Usage: division [--root DIR]    Exit: 0 passed, 1 violation, 2 could not run.
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { CannotRun, sources, uncommented } from "./source.mjs";
+
+const LIBRARY = "pkg/sanguine";
+const NTT = `${LIBRARY}/ntt/`;
+const ALLOW = "tools/gate/division.allow";
+let violations = 0;
+
+function fail(path, line, message) {
+  console.error(`${path}:${line}: division: ${message}`);
+  violations++;
+}
+
+function run(root) {
+  if (!existsSync(join(root, LIBRARY))) throw new CannotRun(`no ${LIBRARY} under ${root}`);
+  const allowed = new Map();
+  for (const [i, line] of readFileSync(join(root, ALLOW), "utf8").split("\n").entries()) {
+    if (!line || line.startsWith("#")) continue;
+    const entry = /^(\S+): (.*\S) \/\/ \S.*$/.exec(line);
+    if (!entry) throw new CannotRun(`${ALLOW}:${i + 1}: expected "path: line // reason"`);
+    if (entry[1].startsWith(NTT)) fail(ALLOW, i + 1, `RA-2 no entry is accepted for ${NTT}`);
+    else allowed.set(`${entry[1]}: ${entry[2]}`, { line: i + 1, used: false });
+  }
+
+  for (const path of sources(root, [NTT, `${LIBRARY}/mlkem/`, `${LIBRARY}/mldsa/`])) {
+    if (path.endsWith("_tests.blood")) continue;
+    for (const [i, line] of uncommented(readFileSync(join(root, path), "utf8")).split("\n").entries()) {
+      if (!/[/%]/.test(line)) continue;
+      const entry = allowed.get(`${path}: ${line.trim()}`);
+      if (entry) entry.used = true;
+      else fail(path, i + 1, `CT-2 ${line.trim()}`);
+    }
+  }
+  for (const { line, used } of allowed.values()) if (!used) fail(ALLOW, line, "CT-2 the entry matches no line");
+}
+
+try {
+  const args = process.argv.slice(2);
+  if (args.length && (args.length !== 2 || args[0] !== "--root")) throw new CannotRun("usage: division [--root DIR]");
+  run(args[1] ?? join(dirname(process.argv[1]), "../.."));
+} catch (e) {
+  console.error(`division: ${e.message}`);
+  process.exit(2);
+}
+process.exit(violations ? 1 : 0);

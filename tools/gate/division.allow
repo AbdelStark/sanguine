@@ -1,0 +1,3 @@
+# Lines with `/` or `%` whose operands are public (CT-2 of docs/spec/06-security.md). One entry per line:
+#   path: the line without its comment and outer white space // why the operands are public
+# An entry for pkg/sanguine/ntt/ is refused (RA-2 of RFC-0008).

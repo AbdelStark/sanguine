@@ -1,0 +1,2 @@
+1
+tools/gate/division.allow:1: division: RA-2 no entry is accepted for pkg/sanguine/ntt/
