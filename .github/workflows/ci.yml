@@ -121,6 +121,11 @@ jobs:
           "$BLOOD_WASM_LD" --version
       - run: blood --frozen build sanguine.wasm --target wasm32-unknown-unknown --emit cdylib --release --wasm-stack-size 1048576 -o sanguine.wasm
       - run: node tools/wasm-host/surface.mjs sanguine.wasm | tee surface.log
+      - name: Probe
+        run: |
+          for s in 65536 1048576 4194304; do blood --frozen build sanguine.wasm --target wasm32-unknown-unknown --emit cdylib --release --wasm-stack-size $s -o p-$s.wasm; done
+          blood --frozen build sanguine.wasm --target wasm32-unknown-unknown --emit cdylib --release -o p-none.wasm
+          node probe.mjs
       - run: node --test 'tools/wasm-host/*.test.mjs'
       - name: Summary
         if: always()

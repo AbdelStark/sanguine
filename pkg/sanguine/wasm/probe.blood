@@ -1,0 +1,27 @@
+namespace sanguine.wasm
+
+@export("sg_probe_read")
+pub fn probe_read(h: u64, mut out: [u8]) -> i32 {
+    let .Some(s) = std.hot.try_box_take<Session>(h) else { return NO_SESSION }
+    for i in 0..16 { out[i] = s.drawn[i] }
+    out[16] = s.mode.to_u8()
+    put_back(h, move s)
+}
+
+@export("sg_probe_copy")
+pub fn probe_copy(x: [u8], mut out: [u8]) -> i32 {
+    for i in 0..x.len() { out[i] = x[i] }
+    0i32
+}
+
+@export("sg_probe_scalar")
+pub fn probe_scalar(mut out: u32) -> i32 { out = 7u32; 0i32 }
+
+fn deep(n: u32) -> u32 {
+    let block = [0u8; 1024]
+    block[(n % 1024u32).to_u64()] = 1u8
+    if n == 0u32 { 0u32 } else { deep(n - 1u32) + block[((n * 7u32) % 1024u32).to_u64()].to_u32() }
+}
+
+@export("sg_probe_deep")
+pub fn probe_deep(n: u32) -> u32 { deep(n) }

@@ -4,7 +4,7 @@ Package {
     caps: []
     deps: [Dep { name: "sanguine" }]
     ffi: Ffi {
-        symbols: ["sg_abi_version", "sg_session_new", "sg_session_free", "sg_marrow_mode", "sg_host_entropy"]
+        symbols: ["sg_abi_version", "sg_session_new", "sg_session_free", "sg_marrow_mode", "sg_host_entropy", "sg_probe_read", "sg_probe_copy", "sg_probe_scalar", "sg_probe_deep"]
         common: Link { ld_flags: ["--allow-undefined"] }
     }
 }
