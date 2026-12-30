@@ -9,5 +9,6 @@ import Sanguine.Hash.Mgf1
 import Sanguine.Ring.Barrett
 import Sanguine.Ring.Blk
 import Sanguine.Ring.Ntt3329
+import Sanguine.Ring.Ntt8380417
 import Sanguine.Ring.Zeta
 import Sanguine.Trace.IterNtt

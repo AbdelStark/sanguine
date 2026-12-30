@@ -1,4 +1,5 @@
 import Sanguine.Ring.Ntt3329
+import Sanguine.Ring.Ntt8380417
 
 /-! The inverse transform undoes the forward one. The argument is an induction over the layers and
 needs one fact about each table of zetas: the two factors of a butterfly multiply to `-1`. -/
@@ -62,6 +63,21 @@ theorem ntt_inverse_3329 : ∀ f : Ring.Poly3329, Ring.intt3329 (Ring.ntt3329 f)
   show smul (1 + 7) (3303 : Fin 3329) (inv zeta3329 1 7 0 0 (fwd zeta3329 1 7 0 0 f)) = f
   rw [inv_fwd zeta3329 7 1 zeta3329_pair 7 0 0 f (by decide) (by decide), smul_smul]
   have h : (3303 : Fin 3329) * twoPow 3329 7 = 1 := by decide
+  rw [h, smul_one]
+
+theorem zeta8380417_pairs : ∀ l : Fin 8, ∀ b : Fin 128, b.val < 2 ^ l.val →
+    zeta8380417 (2 ^ (l.val + 1) - 1 - b.val) * zeta8380417 (2 ^ l.val + b.val) = -1 := by decide +kernel
+
+theorem zeta8380417_pair (l k : Nat) (hl : l < 8) (hk : k < 2 ^ l) :
+    zeta8380417 (2 ^ (l + 1) - 1 - k) * zeta8380417 (2 ^ l + k) = -1 :=
+  have : 2 ^ l ≤ 2 ^ 7 := Nat.pow_le_pow_right (by decide) (by omega)
+  zeta8380417_pairs ⟨l, hl⟩ ⟨k, by omega⟩ hk
+
+theorem ntt_inverse_8380417 : ∀ f : Ring.Poly8380417, Ring.intt8380417 (Ring.ntt8380417 f) = f := by
+  intro f
+  show smul (0 + 8) (8347681 : Fin 8380417) (inv zeta8380417 0 8 0 0 (fwd zeta8380417 0 8 0 0 f)) = f
+  rw [inv_fwd zeta8380417 8 0 zeta8380417_pair 8 0 0 f (by decide) (by decide), smul_smul]
+  have h : (8347681 : Fin 8380417) * twoPow 8380417 8 = 1 := by decide
   rw [h, smul_one]
 
 end Sanguine.Proofs

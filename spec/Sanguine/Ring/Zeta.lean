@@ -21,4 +21,12 @@ def zeta3329 (i : Nat) : Fin 3329 := zetas3329.getD i 0
 
 #guard zetas3329.extract 1 9 = #[1729, 2580, 3289, 2642, 630, 1897, 848, 1062]
 
+def zetas8380417 : Array (Fin 8380417) := zetaTable 8380417 1753 8
+
+/-- `1753 ^ BitRev8(i) mod 8380417` of FIPS 204, section 7.5. -/
+def zeta8380417 (i : Nat) : Fin 8380417 := zetas8380417.getD i 0
+
+#guard zetas8380417.extract 1 9 =
+  #[4808194, 3765607, 3761513, 5178923, 5496691, 5234739, 5178987, 7778734]
+
 end Sanguine.Ring
