@@ -1,0 +1,172 @@
+namespace sanguine.mldsa.derand
+
+// The samplers of FIPS 204 section 7.3. The timing of `rej_bounded_poly` and `sample_in_ball` depends on their streams by
+// design of the standard (CT-5).
+
+// The bounds of the four loops. A test can lower them. No public function can.
+@derive(Copy)
+priv struct Limits { rej_ntt_poly: u64, rej_bounded_poly: u64, sample_in_ball: u64, sign_iterations: u64 }
+
+priv fn standard_limits() -> Limits {
+    Limits {
+        rej_ntt_poly: sanguine.mldsa.MLDSA_REJ_NTT_POLY_MAX_BYTES
+        rej_bounded_poly: sanguine.mldsa.MLDSA_REJ_BOUNDED_POLY_MAX_BYTES
+        sample_in_ball: sanguine.mldsa.MLDSA_SAMPLE_IN_BALL_MAX_BYTES
+        sign_iterations: sanguine.mldsa.MLDSA_SIGN_MAX_ITERATIONS
+    }
+}
+
+/// FIPS 204 Algorithm 29, SampleInBall: `tau` coefficients are 1 or `q - 1` and the others zero. The loop stops at
+/// `MLDSA_SAMPLE_IN_BALL_MAX_BYTES` with a fault, and `c` is zero then.
+pub fn sample_in_ball(params: sanguine.mldsa.Params, c_tilde: [u8], mut c: [i32]) fails { sanguine.Fault } { sample_in_ball_core(params, c_tilde, mut c, standard_limits())? }
+
+priv fn sample_in_ball_core(params: sanguine.mldsa.Params, c_tilde: [u8], mut c: [i32], limits: Limits) fails { sanguine.Fault }
+    requires c_tilde.len() == params.c_tilde_len && c.len() == 256
+{
+    let xof = sanguine.hash.Shake256.new()
+    sanguine.hash.Shake256.absorb(mut xof, c_tilde)
+    let block = [0u8; 136]
+    sanguine.hash.Shake256.squeeze(mut xof, mut block)
+    let signs = 0u64
+    for i in 0u64..8 { signs = signs | (block[i].to_u64() << (8 * i)) }
+    for i in 0..256 { c[i] = 0 }
+    let (i, used, at) = (256 - params.tau, 8u64, 8u64)
+    while i < 256 && used < limits.sample_in_ball {
+        if at == 136 {
+            sanguine.hash.Shake256.squeeze(mut xof, mut block)
+            at = 0
+        }
+        let j = block[at].to_u64()
+        if j <= i {
+            c[i] = c[j]
+            // 1, or -1 as the residue `q - 1`.
+            c[j] = 1 + (signs & 1).to_i32() * (sanguine.ntt.Q_DILITHIUM - 2)
+            signs = signs >> 1
+            i = i + 1
+        }
+        at = at + 1
+        used = used + 1
+    }
+    sanguine.hash.Shake256.wipe(mut xof)
+    sanguine.dialysis.scrub_bytes(mut block)
+    if i < 256 {
+        sanguine.dialysis.scrub_i32(mut c)
+        fail .LoopBound { site: .MlDsaSampleInBall }
+    }
+}
+
+// FIPS 204 Algorithm 14 without the comparison with `q`.
+priv fn coeff_from_three_bytes(a: u8, b: u8, c: u8) -> i32 { a.to_i32() | (b.to_i32() << 8) | ((c & 127).to_i32() << 16) }
+
+// FIPS 204 Algorithm 30, RejNTTPoly, for the 34 bytes `rho || s || r`, which are public.
+priv fn rej_ntt_poly(seed: [u8], mut a: [i32], limit: u64) fails { sanguine.Fault } requires seed.len() == 34 && a.len() == 256 {
+    let xof = sanguine.hash.Shake128.new()
+    sanguine.hash.Shake128.absorb(mut xof, seed)
+    // One block of the sponge, which is 56 steps.
+    let block = [0u8; 168]
+    let (n, used, at) = (0u64, 0u64, 168u64)
+    while n < 256 && used + 3 <= limit {
+        if at == 168 {
+            sanguine.hash.Shake128.squeeze(mut xof, mut block)
+            at = 0
+        }
+        let z = coeff_from_three_bytes(block[at], block[at + 1], block[at + 2])
+        if z < sanguine.ntt.Q_DILITHIUM {
+            a[n] = z
+            n = n + 1
+        }
+        at = at + 3
+        used = used + 3
+    }
+    sanguine.hash.Shake128.wipe(mut xof)
+    if n < 256 { fail .LoopBound { site: .MlDsaRejNttPoly } }
+}
+
+/// FIPS 204 Algorithm 32, ExpandA: the matrix by rows. A fault leaves it zero.
+pub fn expand_a(params: sanguine.mldsa.Params, rho: [u8], mut a_hat: [i32]) fails { sanguine.Fault } { expand_a_core(params, rho, mut a_hat, standard_limits())? }
+
+priv fn expand_a_core(params: sanguine.mldsa.Params, rho: [u8], mut a_hat: [i32], limits: Limits) fails { sanguine.Fault }
+    requires rho.len() == 32 && a_hat.len() == 256 * params.k * params.l
+{
+    errdefer { sanguine.dialysis.scrub_i32(mut a_hat) }
+    let seed = [0u8; 34]
+    for i in 0..32 { seed[i] = rho[i] }
+    for r in 0..params.k {
+        for s in 0..params.l {
+            // The column comes before the row.
+            seed[32] = s.to_u8()
+            seed[33] = r.to_u8()
+            let start = 256 * (params.l * r + s)
+            rej_ntt_poly(seed, mut a_hat[start..start + 256], limits.rej_ntt_poly)?
+        }
+    }
+}
+
+// FIPS 204 Algorithm 15, as a residue. `b` is below 16. The branch on the rejection is that of the standard.
+priv fn coeff_from_half_byte(eta: u64, b: u32) -> Option<i32> {
+    // `(13 * b) >> 6` is `b / 5` for `b` below 15.
+    if eta == 2 { return if b < 15 { .Some(sanguine.ntt.residue_8380417(2 - (b - 5 * ((13 * b) >> 6)).to_i32())) } else { .None } }
+    if b < 9 { .Some(sanguine.ntt.residue_8380417(4 - b.to_i32())) } else { .None }
+}
+
+// FIPS 204 Algorithm 31, RejBoundedPoly, for the seed `rho_prime || counter`, which is secret. The counter has two
+// bytes, the low one first.
+priv fn rej_bounded_poly(eta: u64, rho_prime: [u8], counter: u64, mut a: [i32], limit: u64) fails { sanguine.Fault } requires rho_prime.len() == 64 && a.len() == 256 {
+    let xof = sanguine.hash.Shake256.new()
+    sanguine.hash.Shake256.absorb(mut xof, rho_prime)
+    sanguine.hash.Shake256.absorb(mut xof, [counter.to_u8(), (counter >> 8).to_u8()])
+    let block = [0u8; 136]
+    let (n, used, at) = (0u64, 0u64, 136u64)
+    while n < 256 && used < limit {
+        if at == 136 {
+            sanguine.hash.Shake256.squeeze(mut xof, mut block)
+            at = 0
+        }
+        let z = block[at].to_u32()
+        if coeff_from_half_byte(eta, z & 15) is .Some(x) {
+            a[n] = x
+            n = n + 1
+        }
+        if n < 256 && coeff_from_half_byte(eta, z >> 4) is .Some(x) {
+            a[n] = x
+            n = n + 1
+        }
+        at = at + 1
+        used = used + 1
+    }
+    sanguine.hash.Shake256.wipe(mut xof)
+    sanguine.dialysis.scrub_bytes(mut block)
+    if n < 256 { fail .LoopBound { site: .MlDsaRejBoundedPoly } }
+}
+
+/// FIPS 204 Algorithm 33, ExpandS: `s1` and `s2` with values in `[-eta, eta]`. A fault leaves both zero.
+pub fn expand_s(params: sanguine.mldsa.Params, rho_prime: [u8], mut s1: [i32], mut s2: [i32]) fails { sanguine.Fault } { expand_s_core(params, rho_prime, mut s1, mut s2, standard_limits())? }
+
+priv fn expand_s_core(params: sanguine.mldsa.Params, rho_prime: [u8], mut s1: [i32], mut s2: [i32], limits: Limits) fails { sanguine.Fault }
+    requires rho_prime.len() == 64 && s1.len() == 256 * params.l && s2.len() == 256 * params.k
+{
+    errdefer {
+        sanguine.dialysis.scrub_i32(mut s1)
+        sanguine.dialysis.scrub_i32(mut s2)
+    }
+    for r in 0..params.l { rej_bounded_poly(params.eta, rho_prime, r, mut s1[256 * r..256 * (r + 1)], limits.rej_bounded_poly)? }
+    for r in 0..params.k { rej_bounded_poly(params.eta, rho_prime, params.l + r, mut s2[256 * r..256 * (r + 1)], limits.rej_bounded_poly)? }
+}
+
+/// FIPS 204 Algorithm 34, ExpandMask: the values are in `[-gamma1 + 1, gamma1]`. The counter `kappa + r` has two bytes.
+pub fn expand_mask(params: sanguine.mldsa.Params, rho_pp: [u8], kappa: u64, mut y: [i32])
+    requires rho_pp.len() == 64 && kappa + params.l <= 65536 && y.len() == 256 * params.l
+{
+    let bytes = [0u8; 640]
+    let n = 32 * (1 + params.gamma1_bits)
+    for r in 0..params.l {
+        let counter = kappa + r
+        let xof = sanguine.hash.Shake256.new()
+        sanguine.hash.Shake256.absorb(mut xof, rho_pp)
+        sanguine.hash.Shake256.absorb(mut xof, [counter.to_u8(), (counter >> 8).to_u8()])
+        sanguine.hash.Shake256.squeeze(mut xof, mut bytes[..n])
+        sanguine.hash.Shake256.wipe(mut xof)
+        bit_unpack(bytes[..n], params.gamma1 - 1, params.gamma1, mut y[256 * r..256 * (r + 1)])
+    }
+    sanguine.dialysis.scrub_bytes(mut bytes)
+}
