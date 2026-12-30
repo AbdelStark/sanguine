@@ -1,0 +1,46 @@
+namespace sanguine.pulse
+
+// The one way for another namespace to build typed keys. `tools/gate/visibility` keeps this block to this function.
+priv fn mint<P>(move cell: sanguine.dialysis.WholeBlood, move bytes: Vec<u8>) -> (SecretKey<P>, PublicKey<P>) {
+    (SecretKey { cell: move cell }, PublicKey { bytes: move bytes })
+}
+
+namespace sanguine.marrow
+
+// Fills the whole cell with the draws of the family, the high byte of the profile code, in the order of its standard.
+// After a failure the cell is zero, also where an earlier draw has written.
+priv fn fill_keygen_seed(id: sanguine.pulse.ProfileId, mut cell: [u8]) needs { Marrow } fails { Error } {
+    errdefer { sanguine.dialysis.scrub_bytes(mut cell) }
+    let family = id.code >> 8u32
+    if family == 1 {
+        Marrow.draw(.MlKemD, mut cell[0..32])?
+        Marrow.draw(.MlKemZ, mut cell[32..64])?
+    } else if family == 2 {
+        Marrow.draw(.MlDsaXi, mut cell)?
+    } else {
+        // SLH-DSA. No other family implements `pulse.Scheme`.
+        let n = cell.len() / 3
+        Marrow.draw(.SlhSkSeed, mut cell[0..n])?
+        Marrow.draw(.SlhSkPrf, mut cell[n..2 * n])?
+        Marrow.draw(.SlhPkSeed, mut cell[2 * n..3 * n])?
+    }
+}
+
+priv fn draw_keygen_seed(id: sanguine.pulse.ProfileId, len: u64) -> sanguine.dialysis.WholeBlood needs { Marrow } fails { Error } {
+    let cell = Vec.filled<u8>(len, 0u8)
+    fill_keygen_seed(id, mut cell)?
+    sanguine.dialysis.WholeBlood.from_bytes(move cell)
+}
+
+/// A new key pair of profile `P`, in the encoding of its standard. The draws and their order are part of the
+/// interface: the same bytes give the same keys.
+pub fn keygen<P: sanguine.pulse.Encoding + sanguine.pulse.Scheme>() -> (sanguine.pulse.SecretKey<P>, sanguine.pulse.PublicKey<P>) needs { Marrow } fails { Error, sanguine.Fault } {
+    let sizes = sanguine.pulse.Encoding.sizes<P>()
+    let seed = draw_keygen_seed(sanguine.pulse.Encoding.id<P>(), sizes.seed)?
+    defer { sanguine.dialysis.scrub(move seed) }
+    let secret = sanguine.dialysis.WholeBlood.zeroed(sizes.secret_key)
+    errdefer { sanguine.dialysis.scrub(move secret) }
+    let public = Vec.filled<u8>(sizes.public_key, 0u8)
+    sanguine.pulse.Scheme.derive<P>(seed.expose(), mut secret.expose_mut(), mut public)?
+    sanguine.pulse.mint<P>(move secret, move public)
+}
