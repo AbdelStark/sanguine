@@ -8,8 +8,7 @@ const root = join(import.meta.dirname, "../..");
 const read = (file) => readFileSync(join(root, file), "utf8");
 const flat = (text) => text.replace(/\s+/g, " ");
 
-// The licence files and NOTICE join this list with the issue that confirms the licence (#7).
-const files = ["README.md", "SECURITY.md", "CONTRIBUTING.md", "CODE_OF_CONDUCT.md", "CHANGELOG.md"];
+const files = ["LICENSE", "NOTICE", "README.md", "SECURITY.md", "CONTRIBUTING.md", "CODE_OF_CONDUCT.md", "CHANGELOG.md"];
 
 test("policy.files_present: the policy files exist", () => {
   for (const file of files) assert.ok(existsSync(join(root, file)), file);

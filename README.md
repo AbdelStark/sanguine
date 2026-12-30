@@ -45,3 +45,7 @@ cd spec && lake build --wfail
 - [SECURITY.md](SECURITY.md): how to report a vulnerability
 
 The [website](https://abdelstark.github.io/sanguine/) has guides and the specification. The playground is part of milestone M6.
+
+## Licence
+
+[Apache License 2.0](LICENSE). [NOTICE](NOTICE) lists the third-party material.

@@ -107,14 +107,14 @@ the release pull request.
 | 4 | The changelog "Pins" block equals the pins in the repository (REL-3) | `tools/gate/release --release` |
 | 5 | Benchmark documents for native and Wasm are attached and schema-valid | CI |
 | 6 | `README.md`, `SECURITY.md`, the site banner and the playground carry the non-production statement | Manual |
-| 7 | Open questions that gate the release are resolved: OQ-1 (licence) | Manual |
+| 7 | `LICENSE` and `NOTICE` are present and match RFC-0022 | Manual |
 | 8 | No open issue labelled `type:security` with `priority:p0` | Manual |
 
 ## Repository policies
 
 | File | Content |
 |---|---|
-| `LICENSE-MIT`, `LICENSE-APACHE` | Dual licence `MIT OR Apache-2.0`. OPEN QUESTION (OQ-1, owner AbdelStark): confirm or change before v0.1.0 and before merging external contributions |
+| `LICENSE` | Apache License 2.0 |
 | `NOTICE` | Third-party material: the vendored BIP-363 reference script (CC0-1.0 OR MIT), constants and wording taken from the shrincspl.us contract (Apache-2.0), and the terms under which NIST vectors are fetched |
 | `README.md` | What the project is, status, quick start, links to the site and this specification |
 | `SECURITY.md` | Non-production statement; private reporting channel; known issues |
