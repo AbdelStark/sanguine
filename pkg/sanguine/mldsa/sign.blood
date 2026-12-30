@@ -1,0 +1,109 @@
+namespace sanguine.mldsa.derand
+
+/// FIPS 204 Algorithm 7, ML-DSA.Sign_internal, for the formatted message `m_prime`. `rnd` is 32 random bytes, or 32 zero
+/// bytes for the deterministic variant. Every `sk` of the right length gives a signature or a fault (MD-7). After a fault
+/// the signature is zero. The number of iterations depends on the key and the message by design of the standard (CT-5).
+pub fn sign(params: sanguine.mldsa.Params, sk: [u8], m_prime: [u8], rnd: [u8], mut sig: [u8]) fails { sanguine.Fault } { sign_core(params, sk, m_prime, rnd, mut sig, standard_limits())? }
+
+priv fn sign_core(params: sanguine.mldsa.Params, sk: [u8], m_prime: [u8], rnd: [u8], mut sig: [u8], limits: Limits) fails { sanguine.Fault }
+    requires sk.len() == sanguine.mldsa.Params.sk_len(params) && rnd.len() == 32 && sig.len() == sanguine.mldsa.Params.sig_len(params)
+{
+    let w = new_workspace(params)
+    defer { destroy(move w) }
+    errdefer { sanguine.dialysis.scrub_bytes(mut sig) }
+    sign_body(params, sk, m_prime, rnd, mut w, mut sig, limits)?
+}
+
+priv fn sign_body(params: sanguine.mldsa.Params, sk: [u8], m_prime: [u8], rnd: [u8], mut w: Workspace, mut sig: [u8], limits: Limits) fails { sanguine.Fault } {
+    sk_decode(params, sk, mut w.seeds[..32], mut w.key_seed, mut w.tr, mut w.s1, mut w.s2, mut w.t0)
+    // First, so that a fault here depends on public data only.
+    expand_a_core(params, w.seeds[..32], mut w.matrix, limits)?
+    forward_vector(mut w.s1)
+    forward_vector(mut w.s2)
+    forward_vector(mut w.t0)
+    hash_parts(w.tr, m_prime, [], mut w.mu)
+    hash_parts(w.key_seed, rnd, w.mu, mut w.rho_pp)
+    let kappa = 0u64
+    for _ in 0..limits.sign_iterations {
+        if attempt(params, kappa, mut w, limits)? {
+            // The only write to `sig` (MD-4).
+            sig_encode(params, w.c_tilde, w.z, w.h, mut sig)
+            return
+        }
+        kappa = kappa + params.l
+    }
+    fail .LoopBound { site: .MlDsaSignLoop }
+}
+
+// Lines 11 to 30 of Algorithm 7. The result says whether `c_tilde`, `z` and `h` of the workspace are a signature.
+priv fn attempt(params: sanguine.mldsa.Params, kappa: u64, mut w: Workspace, limits: Limits) -> bool fails { sanguine.Fault } {
+    expand_mask(params, w.rho_pp, kappa, mut w.z)
+    for n in 0..256 * params.l { w.operand[n] = w.z[n] }
+    forward_vector(mut w.operand)
+    for i in 0..params.k {
+        let (at, to) = (256 * i, 256 * (i + 1))
+        matrix_row(params, w.matrix, i, w.operand, mut w.product, mut w.w[at..to])
+        sanguine.ntt.inverse_8380417(mut w.w[at..to])
+        decompose(params, w.w[at..to], mut w.w1[at..to], mut w.sum)
+    }
+    w1_encode(params, w.w1, mut w.w1_bytes)
+    hash_parts(w.mu, w.w1_bytes, [], mut w.c_tilde)
+    sample_in_ball_core(params, w.c_tilde, mut w.c, limits)?
+    sanguine.ntt.forward_8380417(mut w.c)
+    // Line 23. Both norms go into one branch.
+    let large = 0i32
+    for i in 0..params.l {
+        let (at, to) = (256 * i, 256 * (i + 1))
+        challenge_product(w.c, w.s1[at..to], mut w.product)
+        sanguine.ntt.add_assign_8380417(mut w.z[at..to], w.product)
+        large = large | norm_mask(w.z[at..to], params.gamma1 - params.beta)
+    }
+    for i in 0..params.k {
+        let (at, to) = (256 * i, 256 * (i + 1))
+        challenge_product(w.c, w.s2[at..to], mut w.product)
+        sanguine.ntt.sub_assign_8380417(mut w.w[at..to], w.product)
+        decompose(params, w.w[at..to], mut w.product, mut w.sum)
+        large = large | norm_mask(w.sum, params.gamma2 - params.beta)
+    }
+    if large != 0 { return false }
+    // Lines 25 to 28: the hint for `-c t0` and `w - c s2 + c t0`.
+    let ones = 0u64
+    for i in 0..params.k {
+        let (at, to) = (256 * i, 256 * (i + 1))
+        challenge_product(w.c, w.t0[at..to], mut w.product)
+        large = large | norm_mask(w.product, params.gamma2)
+        sanguine.ntt.add_assign_8380417(mut w.w[at..to], w.product)
+        for n in 0..256 { w.product[n] = sanguine.ntt.reduce_8380417(8380417 - w.product[n].to_u64()) }
+        ones = ones + make_hint(params, w.product, w.w[at..to], mut w.h[at..to])
+    }
+    (large | ((params.omega.to_i32() - ones.to_i32()) >> 31)) == 0
+}
+
+// SHAKE256 of three strings, one after the other. The message is read once and never copied.
+priv fn hash_parts(a: [u8], b: [u8], c: [u8], mut out: [u8]) {
+    let xof = sanguine.hash.Shake256.new()
+    sanguine.hash.Shake256.absorb(mut xof, a)
+    sanguine.hash.Shake256.absorb(mut xof, b)
+    sanguine.hash.Shake256.absorb(mut xof, c)
+    sanguine.hash.Shake256.squeeze(mut xof, mut out)
+    sanguine.hash.Shake256.wipe(mut xof)
+}
+
+// The product of two polynomials in the NTT domain, back in the ring.
+priv fn challenge_product(c: [i32], v: [i32], mut out: [i32]) {
+    sanguine.ntt.multiply_ntt_8380417(mut out, c, v)
+    sanguine.ntt.inverse_8380417(mut out)
+}
+
+// -1 if a coefficient of `w` has an absolute value of `bound` or more, and 0 otherwise. It reads every coefficient.
+priv fn norm_mask(w: [i32], bound: u64) -> i32 {
+    let last = bound.to_i32() - 1
+    let seen = 0i32
+    for x in w {
+        let v = sanguine.ntt.center_8380417(x)
+        let sign = v >> 31
+        // Negative exactly for an absolute value above `last`.
+        seen = seen | (last - ((v ^ sign) - sign))
+    }
+    seen >> 31
+}
