@@ -32,14 +32,30 @@ fn ciphertext<P: Encoding + KemProfile>(bytes: [u8]) -> Option<sanguine.assay.Re
     } catch { e => .Some(e) }
 }
 
-fn check_keys<P: Encoding>() needs { std.test.Asserts, sanguine.assay.Assay } {
+fn check_lengths<P: Encoding>() needs { std.test.Asserts, sanguine.assay.Assay } {
     let s = Encoding.sizes<P>()
-    // The bytes that a constructor accepts today by their length alone.
     let bytes = std.rand.stream_bytes(70, s.secret_key + 1)
     for got in [s.public_key - 1, s.public_key + 1] { assert public<P>(bytes[0..got]) == refusal(.Length, .PublicKeyLength { got, want: s.public_key }) }
     for got in [s.secret_key - 1, s.secret_key + 1] { assert secret<P>(bytes[0..got]) == refusal(.Length, .SecretKeyLength { got, want: s.secret_key }) }
+}
+
+// The constructors of these profiles accept any bytes of the right length today.
+fn check_keys<P: Encoding>() needs { std.test.Asserts, sanguine.assay.Assay } {
+    check_lengths<P>()
+    let s = Encoding.sizes<P>()
+    let bytes = std.rand.stream_bytes(70, s.secret_key)
     assert public<P>(bytes[0..s.public_key]).is_none()
-    assert secret<P>(bytes[0..s.secret_key]).is_none()
+    assert secret<P>(bytes).is_none()
+}
+
+// ML-KEM keys have more checks than their length, so the accepted ones are generated.
+fn check_generated<P: Encoding + Scheme>() needs { std.test.Asserts, sanguine.assay.Assay } fails { sanguine.Fault } {
+    check_lengths<P>()
+    let s = Encoding.sizes<P>()
+    let (secret_key, public_key) = (Vec.filled<u8>(s.secret_key, 0u8), Vec.filled<u8>(s.public_key, 0u8))
+    Scheme.derive<P>(std.rand.stream_bytes(70, s.seed), mut secret_key, mut public_key)?
+    assert public<P>(public_key).is_none()
+    assert secret<P>(secret_key).is_none()
 }
 
 fn check_ciphertext<P: Encoding + KemProfile>() needs { std.test.Asserts, sanguine.assay.Assay } {
@@ -51,9 +67,9 @@ fn check_ciphertext<P: Encoding + KemProfile>() needs { std.test.Asserts, sangui
 
 test "dispatch.lengths: each profile refuses a value one byte short or long and gives the bytes of others back" {
     provide { sanguine.assay.Assay.Audit } {
-        check_keys<Profile<TypeO, RhNeg, MlKem>>()
-        check_keys<Profile<TypeA, RhNeg, MlKem>>()
-        check_keys<Profile<TypeAB, RhNeg, MlKem>>()
+        check_generated<Profile<TypeO, RhNeg, MlKem>>()?
+        check_generated<Profile<TypeA, RhNeg, MlKem>>()?
+        check_generated<Profile<TypeAB, RhNeg, MlKem>>()?
         check_keys<Profile<TypeO, RhNeg, MlDsa>>()
         check_keys<Profile<TypeA, RhNeg, MlDsa>>()
         check_keys<Profile<TypeAB, RhNeg, MlDsa>>()
@@ -86,7 +102,7 @@ fn arbitrary(mut r: std.rand.Rng, limit: u64) -> Vec<u8> {
 
 test "dispatch.constructors_total: 10,000 arbitrary inputs give a value or a refusal" {
     let r = std.rand.seeded(70)
-    let accepted = 0u64
+    let (accepted, malformed) = (0u64, 0u64)
     provide { sanguine.assay.Assay.Strict } {
         for i in 0u64..10000 {
             let answer = match i % 5 {
@@ -96,10 +112,15 @@ test "dispatch.constructors_total: 10,000 arbitrary inputs give a value or a ref
                 3 => public<Profile<TypeO, RhNeg, Shrincs>>(arbitrary(mut r, 48)),
                 _ => secret<Profile<TypeO, RhNeg, Shrincs>>(arbitrary(mut r, 82)),
             }
-            if answer is .Some(e) { assert e == sanguine.assay.Rejected { class: .Length, detail: .None } } else { accepted += 1 }
+            if answer is .Some(e) {
+                if e.class == .Encoding { malformed += 1 } else { assert e.class == .Length }
+                assert (e.class == .Length || i % 5 < 2) && e.detail.is_none()
+            } else { accepted += 1 }
         }
     }
-    assert accepted > 2000 && accepted < 3500
+    // Arbitrary bytes of the right length are no ML-KEM key. A quarter of the inputs has that length.
+    assert malformed > 800 && malformed < 1400
+    assert accepted > 1200 && accepted < 2100
 }
 
 test "dispatch.shared_secret: a shared secret shows its bytes until it is retired" {

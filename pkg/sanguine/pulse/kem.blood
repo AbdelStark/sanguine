@@ -1,13 +1,29 @@
 namespace sanguine.pulse
 
-// The two bodies are stand-ins: they trap until the ML-KEM engine exists (RFC-0003, rollout step 2).
-
 /// Makes a shared secret and the ciphertext that carries it to the owner of `ek`. FIPS 203 Algorithm 20. It draws
 /// `(MlKemM, 32)`.
 pub fn transfuse<P: Encoding + KemProfile>(ek: PublicKey<P>) -> (Ciphertext<P>, SharedSecret)
-    needs { sanguine.marrow.Marrow } fails { sanguine.marrow.Error, sanguine.Fault } { assert false }
+    needs { sanguine.marrow.Marrow } fails { sanguine.marrow.Error, sanguine.Fault }
+{
+    let drawn = Vec.filled<u8>(32, 0u8)
+    // A failed draw leaves the bytes zero (MR-1).
+    sanguine.marrow.Marrow.draw(.MlKemM, mut drawn)?
+    let m = sanguine.dialysis.WholeBlood.from_bytes(move drawn)
+    defer { sanguine.dialysis.scrub(move m) }
+    let secret = sanguine.dialysis.WholeBlood.zeroed(SHARED_SECRET_BYTES)
+    errdefer { sanguine.dialysis.scrub(move secret) }
+    let bytes = Vec.filled<u8>(Encoding.sizes<P>().ciphertext, 0u8)
+    sanguine.mlkem.derand.encaps(KemProfile.kem<P>(), ek.bytes, m.expose(), mut bytes, mut secret.expose_mut())?
+    (Ciphertext { bytes: move bytes }, SharedSecret { cell: move secret })
+}
 
 /// Recovers the shared secret from a ciphertext. FIPS 203 Algorithm 21. A ciphertext that was not made for `dk` gives
-/// 32 other bytes and no failure (MK-1).
+/// 32 other bytes and no failure (MK-1). The constructors have checked both arguments, so nothing is checked here.
 pub fn absorb<P: Encoding + KemProfile>(dk: SecretKey<P>, ct: Ciphertext<P>) -> SharedSecret
-    fails { sanguine.Fault } { assert false }
+    fails { sanguine.Fault }
+{
+    let secret = sanguine.dialysis.WholeBlood.zeroed(SHARED_SECRET_BYTES)
+    errdefer { sanguine.dialysis.scrub(move secret) }
+    sanguine.mlkem.derand.decaps(KemProfile.kem<P>(), dk.cell.expose(), ct.bytes, mut secret.expose_mut())?
+    SharedSecret { cell: move secret }
+}
