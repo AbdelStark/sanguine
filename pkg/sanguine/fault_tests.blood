@@ -1,0 +1,5 @@
+namespace sanguine
+
+test "workspace.skeleton_tests: the test runner reaches the library package" {
+    assert true
+}

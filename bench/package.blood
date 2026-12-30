@@ -1,0 +1,7 @@
+Package {
+    name: "sanguine.bench"
+    version: "0.1.0"
+    entry: "sanguine.bench.main"
+    caps: [.Fs, .Stdio, .Env, .Clock]
+    deps: [Dep { name: "sanguine" }]
+}

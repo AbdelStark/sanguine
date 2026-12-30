@@ -1,0 +1,4 @@
+namespace sanguine.wasm
+
+/// Version of the exported interface, returned by `sg_abi_version`.
+pub const ABI_VERSION: u32 = 1

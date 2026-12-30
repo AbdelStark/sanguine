@@ -1,0 +1,7 @@
+namespace sanguine.site
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        std.sys.Stdio.write_out("sanguine.site 0.1.0\n")?
+    }
+}
