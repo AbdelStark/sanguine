@@ -1,0 +1,71 @@
+namespace sanguine.mlkem.derand
+
+// Coders and compression of FIPS 203 section 4.2.1. A polynomial is 256 canonical coefficients (MK-6). The values can
+// be secret, so there is no branch, index or division on them (CT-1 to CT-4). Loops and indices depend on `d` alone.
+
+// `d` can be 12 for the coders only.
+priv fn is_width(d: u64) -> bool { d == 1 || d == 4 || d == 5 || d == 10 || d == 11 }
+
+/// FIPS 203 Algorithm 5, ByteEncode. Each value of `f` must be below `2^d`.
+pub fn encode_poly(d: u64, f: [u16], mut out: [u8]) requires (is_width(d) || d == 12) && f.len() == 256 && out.len() == 32 * d {
+    let (acc, bits, at) = (0u64, 0u64, 0u64)
+    for x in f {
+        acc = acc | (x.to_u64() << bits)
+        bits = bits + d
+        while bits >= 8 {
+            out[at] = acc.to_u8()
+            acc = acc >> 8
+            bits = bits - 8
+            at = at + 1
+        }
+    }
+}
+
+/// FIPS 203 Algorithm 6, ByteDecode. With `d = 12` each value is reduced modulo 3329.
+pub fn decode_poly(d: u64, bytes: [u8], mut f: [u16]) requires (is_width(d) || d == 12) && bytes.len() == 32 * d && f.len() == 256 {
+    let (acc, bits, at) = (0u64, 0u64, 0u64)
+    let mask = (1u64 << d) - 1
+    for i in 0..256 {
+        while bits < d {
+            acc = acc | (bytes[at].to_u64() << bits)
+            bits = bits + 8
+            at = at + 1
+        }
+        let x = acc & mask
+        f[i] = if d == 12 { sanguine.ntt.reduce_3329(x.to_u32()) } else { x.to_u16() }
+        acc = acc >> d
+        bits = bits - d
+    }
+}
+
+/// FIPS 203 equation 4.7, Compress, in place: `2^d / 3329 * x` to the nearest integer, modulo `2^d`.
+pub fn compress_poly(d: u64, mut f: [u16]) requires is_width(d) && f.len() == 256 {
+    let shift = d.to_u32()
+    let mask = (1u32 << shift) - 1
+    // The argument is at most 3328 * 2^12 + 3329, which is below the 2^24 that `quotient_3329` takes.
+    for i in 0..256 { f[i] = ((sanguine.ntt.quotient_3329((f[i].to_u32() << (shift + 1)) + 3329) >> 1) & mask).to_u16() }
+}
+
+/// FIPS 203 equation 4.8, Decompress, in place: `3329 / 2^d * y` to the nearest integer. Each value must be below `2^d`.
+pub fn decompress_poly(d: u64, mut f: [u16]) requires is_width(d) && f.len() == 256 {
+    let shift = d.to_u32()
+    let half = 1u32 << (shift - 1)
+    for i in 0..256 { f[i] = ((3329u32 * f[i].to_u32() + half) >> shift).to_u16() }
+}
+
+/// The modulus check of FIPS 203 section 7.2 on the encoded vector of an encapsulation key, which is public: the index
+/// of the first 12-bit value that is not below 3329.
+pub fn first_unreduced_coefficient(encoded: [u8]) -> Option<u64> {
+    let found = Option<u64>.None
+    let (at, index) = (0u64, 0u64)
+    while at + 3 <= encoded.len() {
+        let (a, b, c) = (encoded[at].to_u16(), encoded[at + 1].to_u16(), encoded[at + 2].to_u16())
+        if found.is_none() && (a | ((b & 15) << 8)) >= 3329 { found = .Some(index) }
+        if found.is_none() && ((b >> 4) | (c << 4)) >= 3329 { found = .Some(index + 1) }
+        at = at + 3
+        index = index + 2
+    }
+    // DER-1: a length that is no multiple of 3 is a bug of the caller.
+    assert at == encoded.len()
+    found
+}

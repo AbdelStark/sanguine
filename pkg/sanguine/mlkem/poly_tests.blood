@@ -1,0 +1,100 @@
+namespace sanguine.mlkem.derand
+
+const WIDTHS: [u64; 5] = [1, 4, 5, 10, 11]
+
+// Windows of the 256 values that start at a multiple of 256, for tests over a whole domain.
+fn window(start: u64, below: u64) -> Vec<u16> {
+    let f = Vec.filled<u16>(256, 0u16)
+    for i in 0u64..256 { if start + i < below { f[i] = (start + i).to_u16() } }
+    f
+}
+
+fn random_poly(mut t: std.Tape, below: u64) -> Vec<u16> {
+    let f = Vec.filled<u16>(256, 0u16)
+    for i in 0..256 { f[i] = t.pick(below).to_u16() }
+    f
+}
+
+fn encoded(d: u64, f: Vec<u16>) -> Vec<u8> {
+    let out = Vec.filled<u8>(32 * d, 0xaau8)
+    encode_poly(d, f, mut out)
+    out
+}
+
+fn decoded(d: u64, bytes: Vec<u8>) -> Vec<u16> {
+    let f = Vec.filled<u16>(256, 0xaaaau16)
+    decode_poly(d, bytes, mut f)
+    f
+}
+
+// FIPS 203 Algorithms 3 and 5 by the letter: bit j of value i is bit (i * d + j) of the string.
+fn encoded_by_bits(d: u64, f: Vec<u16>) -> Vec<u8> {
+    let out = Vec.filled<u8>(32 * d, 0u8)
+    for i in 0u64..256 { for j in 0..d {
+        let at = i * d + j
+        if (f[i].to_u64() >> j) % 2 == 1 { out[at / 8] = out[at / 8] + (1u64 << (at % 8)).to_u8() }
+    } }
+    out
+}
+
+test "mlkem.compress.exhaustive: both roundings equal their definitions on the whole domain" {
+    for d in WIDTHS { for block in 0u64..14 {
+        let x = window(256 * block, 3329)
+        let compressed = x.clone()
+        compress_poly(d, mut compressed)
+        let y = window(256 * block, 1u64 << d)
+        let expanded = y.clone()
+        decompress_poly(d, mut expanded)
+        for i in 0..256 {
+            assert compressed[i].to_u64() == ((1u64 << (d + 1)) * x[i].to_u64() + 3329) / 6658 % (1u64 << d)
+            assert expanded[i].to_u64() == (2 * 3329 * y[i].to_u64() + (1u64 << d)) / (1u64 << (d + 1)) && expanded[i] < 3329
+        }
+    } }
+}
+
+test "mlkem.codec.roundtrip: the coders are inverse to each other and have the bit order of the standard" {
+    for d in [1u64, 4, 5, 10, 11, 12] {
+        let below = if d == 12 { 3329u64 } else { 1u64 << d }
+        for f in [Vec.filled<u16>(256, 0u16), Vec.filled<u16>(256, (below - 1).to_u16()), window(0, below)] { assert decoded(d, encoded(d, f)) == f }
+        verify.property(seed: 79 + d, trials: 200) { mut t =>
+            let f = random_poly(mut t, below)
+            let bytes = encoded(d, f)
+            bytes == encoded_by_bits(d, f) && decoded(d, bytes) == f
+        }
+        if d < 12 {
+            verify.property(seed: 179 + d, trials: 200) { mut t =>
+                let bytes = Vec.filled<u8>(32 * d, 0u8)
+                for i in 0..bytes.len() { bytes[i] = t.pick(256).to_u8() }
+                encoded(d, decoded(d, bytes)) == bytes
+            }
+        }
+    }
+}
+
+test "mlkem.decode12.reduces: each of the 4,096 values is taken modulo 3329" {
+    for block in 0u64..16 {
+        let raw = window(256 * block, 4096)
+        let f = decoded(12, encoded_by_bits(12, raw))
+        for i in 0..256 { assert f[i] == raw[i] % 3329 }
+    }
+}
+
+test "mlkem.modulus_check.equivalence: the scan accepts what the comparison of equation 7.1 accepts" {
+    verify.property(seed: 79, trials: 10000) { mut t =>
+        // Most strings of random bytes have an unreduced value. Half of the trials start from canonical values.
+        let bytes = encoded_by_bits(12, random_poly(mut t, if t.bool() { 4096 } else { 3329 }))
+        first_unreduced_coefficient(bytes).is_none() == (encoded(12, decoded(12, bytes)) == bytes)
+    }
+    for i in 0u64..256 {
+        for (value, accepted) in [(3328u16, true), (3329u16, false), (4095u16, false)] {
+            let f = Vec.filled<u16>(256, 0u16)
+            f[i] = value
+            // Later values do not hide the first.
+            if i < 254 && !accepted { for later in 254..256 { f[later] = 4095 } }
+            let bytes = encoded_by_bits(12, f)
+            assert first_unreduced_coefficient(bytes) == (if accepted { .None } else { .Some(i) })
+            assert (encoded(12, decoded(12, bytes)) == bytes) == accepted
+        }
+    }
+    assert first_unreduced_coefficient([]).is_none()
+}
