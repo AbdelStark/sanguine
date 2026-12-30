@@ -1,0 +1,160 @@
+namespace sanguine.wasm.abi
+
+// What a session keeps between two calls, and the bodies of the session exports. The library makes fresh layer state
+// in every `provide` block, so an export rebuilds the layers that it needs from this record.
+
+/// Limits of a session (RFC-0018). An export that would pass one gives `INVALID_ARGUMENT` and changes nothing. A full
+/// audit log drops what comes after.
+pub const MAX_SEGMENTS: u64 = 64
+pub const MAX_SCRIPT_BYTES: u64 = 4096
+pub const MAX_AUDIT: u64 = 256
+pub const MAX_EVENTS: u64 = 4096
+
+/// `script` holds the bytes of the pending segments one after the other. It never grows past the capacity that it
+/// starts with, so no copy of a seed stays behind.
+pub linear struct Session {
+    priv marrow: MarrowMode
+    priv segments: Vec<(sanguine.marrow.Purpose, u64)>
+    priv script: Vec<u8>
+    priv draws: Vec<sanguine.marrow.Draw>
+    priv assay: AssayMode
+    priv audit: Vec<sanguine.assay.Rejection>
+    priv events: Vec<Event>
+}
+
+/// Live entropy, strict rejections and an empty counter store.
+pub fn new_session() -> Session {
+    Session { marrow: .Live, segments: [], script: Vec.with_capacity<u8>(MAX_SCRIPT_BYTES), draws: [], assay: .Strict, audit: [], events: [] }
+}
+
+/// Ends a session and wipes its script.
+pub fn retire_session(move s: Session) {
+    let Session { script, .. } = move s
+    sanguine.dialysis.scrub_bytes(mut script)
+}
+
+/// `sg_marrow_mode`: selects the entropy layer, wipes the pending script and clears the draw log.
+pub fn marrow_mode(mut s: Session, mode: u32) -> i32 {
+    let .Some(m) = marrow_mode_of(mode) else { return INVALID_ARGUMENT }
+    s.marrow = m
+    drop_segments(mut s, s.segments.len())
+    s.draws = []
+    OK
+}
+
+// Removes the first `count` segments and wipes the bytes that they leave free.
+fn drop_segments(mut s: Session, count: u64) {
+    let used = 0u64
+    for i in 0..count { used += s.segments[i].1 }
+    let left = s.script.len() - used
+    for i in 0..left { s.script[i] = s.script[used + i] }
+    sanguine.dialysis.scrub_bytes(mut s.script[left..])
+    s.script.truncate(left)
+    s.segments = s.segments[count..].to_vec()
+}
+
+/// `sg_marrow_feed`: adds a segment to the script of a session in replay mode. As in `Marrow.KatReplay`, an empty one
+/// adds nothing.
+pub fn marrow_feed(mut s: Session, purpose: u32, bytes: [u8]) -> i32 {
+    let .Some(p) = purpose_of(purpose) else { return INVALID_ARGUMENT }
+    if s.marrow != MarrowMode.Replay { return INVALID_ARGUMENT }
+    if bytes.len() == 0 { return OK }
+    if s.segments.len() == MAX_SEGMENTS || bytes.len() > MAX_SCRIPT_BYTES - s.script.len() { return INVALID_ARGUMENT }
+    s.segments.push((p, bytes.len()))
+    s.script.push_bytes(bytes)
+    OK
+}
+
+/// `sg_marrow_log`: writes one record for each draw of the last operation.
+pub fn marrow_log(s: Session, mut out: [u8], mut written: u32) -> i32 {
+    let required = 16 * s.draws.len()
+    let status = misuse(Arguments { capacity: out.len(), required }, mut written)
+    if status != OK { return status }
+    for i in 0..s.draws.len() {
+        let d = s.draws[i]
+        write_output(mut out[16 * i..], draw_record(purpose_code(d.purpose), d.len.to_u32(), d.offset))
+    }
+    written = required.to_u32()
+    OK
+}
+
+/// `sg_assay_mode`: selects the rejection layer and clears the audit log.
+pub fn assay_mode(mut s: Session, mode: u32) -> i32 {
+    let .Some(m) = assay_mode_of(mode) else { return INVALID_ARGUMENT }
+    s.assay = m
+    s.audit = []
+    OK
+}
+
+/// `sg_assay_drain`: writes one record for each kept rejection and clears the log.
+pub fn assay_drain(mut s: Session, mut out: [u8], mut written: u32) -> i32 {
+    let required = 32 * s.audit.len()
+    let status = misuse(Arguments { capacity: out.len(), required }, mut written)
+    if status != OK { return status }
+    for i in 0..s.audit.len() {
+        let (tag, v) = rejection_fields(s.audit[i])
+        write_output(mut out[32 * i..], rejection_record(tag, class_code(sanguine.assay.Rejection.class(s.audit[i])), v[0], v[1], v[2]))
+    }
+    s.audit = []
+    written = required.to_u32()
+    OK
+}
+
+/// `sg_vein_fault`: one control operation on the counter store. `applied` is the answer of `seek`, and 1 otherwise.
+pub fn vein_fault(mut s: Session, key: [u8], kind: u32, arg: u64, mut applied: u32) -> i32 {
+    let .Some(event) = fault_of(kind, key, arg) else { return INVALID_ARGUMENT }
+    if s.events.len() == MAX_EVENTS { return INVALID_ARGUMENT }
+    let done = true
+    if event is .Seek { key: id, counter } {
+        provide { sanguine.clot.VeinState.Volatile } {
+            replay(s.events)
+            done = sanguine.clot.VeinState.VolatileControl.seek(id, counter)
+        }
+    }
+    s.events.push(event)
+    applied = if done { 1 } else { 0 }
+    OK
+}
+
+/// `sg_vein_peek`: whether the key has an active record, and its next counter.
+pub fn vein_peek(s: Session, key: [u8], mut present: u32, mut counter: u64) -> i32 {
+    let .Some(id) = key_of(key) else { return INVALID_ARGUMENT }
+    let next: Option<u64> = .None
+    provide { sanguine.clot.VeinState.Volatile } {
+        replay(s.events)
+        next = sanguine.clot.VeinState.VolatileControl.peek(id)
+    }
+    present = if next.is_some() { 1 } else { 0 }
+    counter = next ?? 0
+    OK
+}
+
+/// Gives the pending script to `Marrow.KatReplay`, before an operation in replay mode.
+pub fn feed_script(s: Session) needs { sanguine.marrow.Marrow.ReplayControl } {
+    let at = 0u64
+    for (purpose, len) in s.segments {
+        sanguine.marrow.Marrow.ReplayControl.feed(purpose, s.script[at..at + len])
+        at += len
+    }
+}
+
+/// Keeps the draws of the operation as the draw log, and removes the segments that they used. A segment that was not
+/// drawn stays pending.
+pub fn keep_draws(mut s: Session) needs { sanguine.marrow.Marrow.ReplayControl } {
+    s.draws = sanguine.marrow.Marrow.ReplayControl.log()
+    // Each draw takes one whole segment.
+    drop_segments(mut s, s.draws.len())
+}
+
+/// Adds the rejections of an operation under `Assay.Audit` to the audit log.
+pub fn keep_rejections(mut s: Session) needs { sanguine.assay.Assay.AuditControl } {
+    for why in sanguine.assay.Assay.AuditControl.drain() { if s.audit.len() < MAX_AUDIT { s.audit.push(why) } }
+}
+
+/// The result of a draw from the host import: on a nonzero return `out` is wiped and the draw fails.
+pub fn check_entropy(rc: i32, mut out: [u8]) fails { sanguine.marrow.Error } {
+    if rc != 0i32 {
+        sanguine.dialysis.scrub_bytes(mut out)
+        fail sanguine.marrow.Error.Unavailable { code: rc }
+    }
+}

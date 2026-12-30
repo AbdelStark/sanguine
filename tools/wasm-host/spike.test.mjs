@@ -38,14 +38,12 @@ test("wasm.spike.roundtrip: a session outlives the call that made it and ends wi
   assert.equal(sg.sg_marrow_mode(0n, 1), -64);
 });
 
-test("wasm.spike.roundtrip: bytes from the import stay in the session record across calls", () => {
+test("wasm.spike.roundtrip: the import fills memory of the module, and no copy stays", () => {
   const { sg, calls, memory } = instantiate();
   const h = sg.sg_session_new();
-  assert.equal(memory().indexOf(PATTERN), -1);
   assert.equal(sg.sg_marrow_mode(h, 0), 0);
   assert.deepEqual(calls, [16]);
-  assert.equal(sg.sg_marrow_mode(h, 1), 0);
-  assert.notEqual(memory().indexOf(PATTERN), -1);
+  assert.equal(memory().indexOf(PATTERN), -1);
 });
 
 test("wasm.spike.roundtrip: a failing import gives -18 and the session stays usable", () => {

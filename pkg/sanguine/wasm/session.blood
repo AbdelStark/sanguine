@@ -1,40 +1,86 @@
 namespace sanguine.wasm
 
-struct Session { mode: u32, drawn: [u8; 16] }
-
-fn put_back(h: u64, move s: Session) -> i32 {
-    match std.hot.try_box_put<Session>(h, move s) { .Some(_) => sanguine.wasm.abi.NO_SESSION, .None => sanguine.wasm.abi.OK }
+// Every export with a handle takes the record out of its box, works on it and puts it back. A call that arrives in
+// between, from the host import, finds no record and gives `NO_SESSION`.
+fn put_back(h: u64, move s: sanguine.wasm.abi.Session, status: i32) -> i32 {
+    match std.hot.try_box_put<sanguine.wasm.abi.Session>(h, move s) {
+        .Some(lost) => {
+            sanguine.wasm.abi.retire_session(move lost)
+            sanguine.wasm.abi.NO_SESSION
+        },
+        .None => status,
+    }
 }
 
-/// Returns the handle of a new session in Live mode, or 0 when none can be allocated.
+// For the exports that need no layer. A closure cannot reach a service.
+fn with_session(h: u64, work: |mut sanguine.wasm.abi.Session| -> i32) -> i32 {
+    let .Some(s) = std.hot.try_box_take<sanguine.wasm.abi.Session>(h) else { return sanguine.wasm.abi.NO_SESSION }
+    let status = work(mut s)
+    put_back(h, move s, status)
+}
+
+/// Returns the handle of a new session with live entropy and strict rejections, or 0 when none can be allocated.
 @export("sg_session_new")
 pub fn session_new() -> u64 {
-    match std.hot.try_box_new<Session>(Session { mode: 0u32, drawn: [0u8; 16] }) { .Ok(h) => h, .Err(_) => 0u64 }
+    match std.hot.try_box_new<sanguine.wasm.abi.Session>(sanguine.wasm.abi.new_session()) {
+        .Ok(h) => h,
+        .Err(s) => {
+            sanguine.wasm.abi.retire_session(move s)
+            0u64
+        },
+    }
 }
 
 @export("sg_session_free")
 pub fn session_free(h: u64) -> i32 {
-    if std.hot.try_box_drop<Session>(h) { sanguine.wasm.abi.OK } else { sanguine.wasm.abi.NO_SESSION }
+    let .Some(s) = std.hot.try_box_into_inner<sanguine.wasm.abi.Session>(h) else { return sanguine.wasm.abi.NO_SESSION }
+    sanguine.wasm.abi.retire_session(move s)
+    sanguine.wasm.abi.OK
 }
 
-/// Selects the entropy layer: 0 live, 1 replay. Selecting live draws 16 bytes into the session, which
-/// exercises the import until an operation export draws.
+/// Selects the entropy layer: 0 live, 1 replay. The pending script and the draw log are cleared. Until an operation
+/// export draws, selecting live also draws 16 bytes and wipes them, which exercises the import.
 @export("sg_marrow_mode")
 pub fn marrow_mode(h: u64, mode: u32) -> i32 {
-    let .Some(s) = std.hot.try_box_take<Session>(h) else { return sanguine.wasm.abi.NO_SESSION }
-    let status = sanguine.wasm.abi.OK
-    if mode > 1u32 {
-        status = sanguine.wasm.abi.INVALID_ARGUMENT
-    } else {
-        s.mode = mode
-        if mode == 0u32 {
-            provide { Host } {
-                provide { HostMarrow } {
-                    try { Marrow.draw(mut s.drawn[..])? } catch { Unavailable { .. } => { status = sanguine.wasm.abi.UNAVAILABLE } }
-                }
+    let .Some(s) = std.hot.try_box_take<sanguine.wasm.abi.Session>(h) else { return sanguine.wasm.abi.NO_SESSION }
+    let status = sanguine.wasm.abi.marrow_mode(mut s, mode)
+    if status == sanguine.wasm.abi.OK && mode == 0 {
+        let bytes = [0u8; 16]
+        provide { Host } {
+            provide { HostMarrow } {
+                if (try sanguine.marrow.Marrow.draw(.ShrincsOptRand, mut bytes)) is .Err(_) { status = sanguine.wasm.abi.UNAVAILABLE }
             }
         }
+        sanguine.dialysis.scrub_bytes(mut bytes)
     }
-    let put = put_back(h, move s)
-    if put != sanguine.wasm.abi.OK { put } else { status }
+    put_back(h, move s, status)
+}
+
+/// Adds one segment to the script of a session in replay mode.
+@export("sg_marrow_feed")
+pub fn marrow_feed(h: u64, purpose: u32, bytes: [u8]) -> i32 { with_session(h) { mut s => sanguine.wasm.abi.marrow_feed(mut s, purpose, bytes) } }
+
+/// Writes the draws of the last operation, 16 bytes each.
+@export("sg_marrow_log")
+pub fn marrow_log(h: u64, mut out: [u8], mut written: u32) -> i32 { with_session(h) { mut s => sanguine.wasm.abi.marrow_log(s, mut out, mut written) } }
+
+/// Selects the rejection layer: 0 strict, 1 audit. The audit log is cleared.
+@export("sg_assay_mode")
+pub fn assay_mode(h: u64, mode: u32) -> i32 { with_session(h) { mut s => sanguine.wasm.abi.assay_mode(mut s, mode) } }
+
+/// Writes the rejections since the last call, 32 bytes each, and clears them.
+@export("sg_assay_drain")
+pub fn assay_drain(h: u64, mut out: [u8], mut written: u32) -> i32 { with_session(h) { mut s => sanguine.wasm.abi.assay_drain(mut s, mut out, mut written) } }
+
+/// Puts the counter of a key into another condition. Kinds 1 lose, 2 mark uncertain, 3 exhaust, 4 fail the next
+/// write, 5 seek forward to `arg`.
+@export("sg_vein_fault")
+pub fn vein_fault(h: u64, key: [u8], kind: u32, arg: u64, mut applied: u32) -> i32 {
+    with_session(h) { mut s => sanguine.wasm.abi.vein_fault(mut s, key, kind, arg, mut applied) }
+}
+
+/// Reads the next counter of a key without taking it.
+@export("sg_vein_peek")
+pub fn vein_peek(h: u64, key: [u8], mut present: u32, mut counter: u64) -> i32 {
+    with_session(h) { mut s => sanguine.wasm.abi.vein_peek(s, key, mut present, mut counter) }
 }
