@@ -1,13 +1,33 @@
 namespace sanguine.assay.harness
 
-// The field mapping of the three ML-DSA directories (RFC-0017). The external interface goes through the facade, and the
-// internal one through the engine, which takes the formatted message as it stands.
+// The field mappings of the three ML-DSA and the three SLH-DSA directories (RFC-0017). The external interface goes
+// through the facade, and the internal one through the engine, which takes the formatted message as it stands.
 pub fn mldsa_case(c: Case) -> Result<CaseResult, MissingField> {
     try {
         match c.parameter_set {
             "ML-DSA-44" => signature_run<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(c)?,
             "ML-DSA-65" => signature_run<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(c)?,
             "ML-DSA-87" => signature_run<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(c)?,
+            _ => fail MissingField { member: "parameterSet" },
+        }
+    }
+}
+
+pub fn slhdsa_case(c: Case) -> Result<CaseResult, MissingField> {
+    try {
+        match c.parameter_set {
+            "SLH-DSA-SHA2-128s" => signature_run<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S>>(c)?,
+            "SLH-DSA-SHA2-128f" => signature_run<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F>>(c)?,
+            "SLH-DSA-SHA2-192s" => signature_run<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S>>(c)?,
+            "SLH-DSA-SHA2-192f" => signature_run<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F>>(c)?,
+            "SLH-DSA-SHA2-256s" => signature_run<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S>>(c)?,
+            "SLH-DSA-SHA2-256f" => signature_run<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F>>(c)?,
+            "SLH-DSA-SHAKE-128s" => signature_run<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeS>>(c)?,
+            "SLH-DSA-SHAKE-128f" => signature_run<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF>>(c)?,
+            "SLH-DSA-SHAKE-192s" => signature_run<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeS>>(c)?,
+            "SLH-DSA-SHAKE-192f" => signature_run<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF>>(c)?,
+            "SLH-DSA-SHAKE-256s" => signature_run<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeS>>(c)?,
+            "SLH-DSA-SHAKE-256f" => signature_run<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF>>(c)?,
             _ => fail MissingField { member: "parameterSet" },
         }
     }
@@ -36,9 +56,13 @@ priv fn signature_call<P: sanguine.pulse.Encoding + sanguine.pulse.Scheme + sang
     needs { sanguine.marrow.Marrow, sanguine.marrow.Marrow.ReplayControl, sanguine.assay.Assay }
     fails { MissingField, sanguine.assay.Rejected, sanguine.Fault, sanguine.marrow.Error }
 {
-    let .MlDsa { params } = sanguine.clot.SigProfile.sig<P>() else { fail MissingField { member: "parameterSet" } }
+    let engine = sanguine.clot.SigProfile.sig<P>()
     if c.group.get_view("signatureInterface").is_none() {
-        sanguine.marrow.Marrow.ReplayControl.feed(.MlDsaXi, bytes_of(c.prompt, "seed")?)
+        if engine is .MlDsa { .. } { sanguine.marrow.Marrow.ReplayControl.feed(.MlDsaXi, bytes_of(c.prompt, "seed")?) } else {
+            sanguine.marrow.Marrow.ReplayControl.feed(.SlhSkSeed, bytes_of(c.prompt, "skSeed")?)
+            sanguine.marrow.Marrow.ReplayControl.feed(.SlhSkPrf, bytes_of(c.prompt, "skPrf")?)
+            sanguine.marrow.Marrow.ReplayControl.feed(.SlhPkSeed, bytes_of(c.prompt, "pkSeed")?)
+        }
         let (sk, pk) = sanguine.marrow.keygen<P>()?
         let members: Vec<(str, Computed)> = [("pk", Computed.Bytes(sanguine.pulse.PublicKey.to_bytes(pk))), ("sk", Computed.Bytes(sanguine.pulse.SecretKey.expose(sk).to_vec()))]
         sanguine.pulse.SecretKey.retire(move sk)
@@ -48,23 +72,35 @@ priv fn signature_call<P: sanguine.pulse.Encoding + sanguine.pulse.Scheme + sang
     let message = bytes_of(c.prompt, "message")?
     if c.group.get_view("deterministic").is_none() {
         let (pk, signature) = (bytes_of(c.prompt, "pk")?, bytes_of(c.prompt, "signature")?)
-        let accepted = if external { facade_accepts<P>(pk, message, bytes_of(c.prompt, "context")?, signature) } else { sanguine.mldsa.derand.verify(params, pk, message, signature) }
+        let accepted = if external { facade_accepts<P>(pk, message, bytes_of(c.prompt, "context")?, signature) } else {
+            match engine {
+                .MlDsa { params } => sanguine.mldsa.derand.verify(params, pk, message, signature),
+                .SlhDsa { params } => sanguine.slhdsa.derand.verify(params, message, signature, pk),
+            }
+        }
         return CaseResult { outcome: .Completed, members: [("testPassed", Computed.Verdict(accepted))] }
     }
-    let rnd: Option<Vec<u8>> = if flag_of(c.group, "deterministic")? { .None } else { .Some(bytes_of(c.prompt, "rnd")?) }
+    let (purpose, member, len) = match engine {
+        .MlDsa { .. } => (sanguine.marrow.Purpose.MlDsaRnd, "rnd", 32u64),
+        .SlhDsa { params } => (sanguine.marrow.Purpose.SlhAddRnd, "additionalRandomness", sanguine.slhdsa.Params.n(params)),
+    }
+    let rnd: Option<Vec<u8>> = if flag_of(c.group, "deterministic")? { .None } else { .Some(bytes_of(c.prompt, member)?) }
     let sk = sanguine.pulse.SecretKey.from_bytes<P>(bytes_of(c.prompt, "sk")?)?
     defer { sanguine.pulse.SecretKey.retire(move sk) }
     let signature = if external {
         let ctx = sanguine.clot.Context.from_bytes(bytes_of(c.prompt, "context")?)?
         if rnd is .Some(bytes) {
-            sanguine.marrow.Marrow.ReplayControl.feed(.MlDsaRnd, bytes)
+            sanguine.marrow.Marrow.ReplayControl.feed(purpose, bytes)
             sanguine.clot.Signature.to_bytes(sanguine.clot.seal(sk, message, ctx)?)
         } else { sanguine.clot.Signature.to_bytes(sanguine.clot.seal_deterministic(sk, message, ctx)?) }
     } else {
-        let bytes = rnd ?? Vec.filled<u8>(32, 0u8)
-        if bytes.len() != 32 { fail MissingField { member: "rnd" } }
-        let out = Vec.filled<u8>(sanguine.mldsa.Params.sig_len(params), 0u8)
-        sanguine.mldsa.derand.sign(params, sanguine.pulse.SecretKey.expose(sk), message, bytes, mut out)?
+        if rnd is .Some(bytes) && bytes.len() != len { fail MissingField { member: member.clone() } }
+        let (key, out, zeros) = (sanguine.pulse.SecretKey.expose(sk), Vec.filled<u8>(sanguine.pulse.Encoding.sizes<P>().signature_max, 0u8), Vec.filled<u8>(32, 0u8))
+        match engine {
+            .MlDsa { params } => sanguine.mldsa.derand.sign(params, key, message, rnd ?? zeros, mut out)?,
+            // Deterministic means no additional randomness. The engine then takes `PK.seed`.
+            .SlhDsa { params } => if rnd is .Some(bytes) { sanguine.slhdsa.derand.sign(params, message, key, .Some(bytes), mut out) } else { sanguine.slhdsa.derand.sign(params, message, key, .None, mut out) },
+        }
         out
     }
     CaseResult { outcome: .Completed, members: [("signature", Computed.Bytes(signature))] }

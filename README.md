@@ -82,7 +82,7 @@ std.sys.Stdio.write_out("${std.enc.hex_str(digest)}\n")?
 
 ## Status
 
-ML-KEM and ML-DSA work in Blood. All 240 official NIST cases of ML-KEM pass, and so do the 345 cases of ML-DSA that 0.1 covers. The other 270 cases of ML-DSA need the pre-hash mode or an external `mu`, and are left out. SLH-DSA works in Blood too, but the checks do not run its official cases yet. **SHRINCS does not work in Blood yet.**
+ML-KEM, ML-DSA and SLH-DSA work in Blood. All official NIST cases that 0.1 covers pass: 240 of ML-KEM, 345 of ML-DSA and 792 of SLH-DSA. Every pull request runs them, except 168 slow signature cases of SLH-DSA, which so far run only by hand. The pre-hash mode and the external `mu` are not in 0.1, so their 726 cases are left out. **SHRINCS does not work in Blood yet.**
 
 | Part | Lean model | Blood |
 |---|---|---|
