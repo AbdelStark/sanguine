@@ -1,0 +1,2 @@
+1
+tools/gate/signatures.expected:4: signatures: sanguine.clot.verify has bounds P: sanguine.pulse.Encoding, the row has P: sanguine.clot.VerifyProfile + sanguine.pulse.Encoding

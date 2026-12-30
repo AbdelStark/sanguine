@@ -1,0 +1,27 @@
+# The capability rows of docs/spec/02-public-api.md, for the functions that exist. A pull request that adds a public
+# function to marrow, pulse, clot, assay or dialysis adds its row here and there.
+# function | type bounds | needs | fails
+# Names are full. `*` stands for any characters. A row with the full name comes before a row with `*`.
+sanguine.pulse.transfuse | P: sanguine.pulse.Encoding + sanguine.pulse.KemProfile | sanguine.marrow.Marrow | sanguine.marrow.Error, sanguine.Fault
+sanguine.pulse.absorb | P: sanguine.pulse.Encoding + sanguine.pulse.KemProfile | none | sanguine.Fault
+sanguine.clot.seal | P: sanguine.pulse.Encoding + sanguine.clot.SigProfile | sanguine.marrow.Marrow | sanguine.marrow.Error, sanguine.Fault
+sanguine.clot.seal_deterministic | P: sanguine.pulse.Encoding + sanguine.clot.SigProfile | none | sanguine.Fault
+sanguine.clot.verify | P: sanguine.pulse.Encoding + sanguine.clot.VerifyProfile | none | none
+sanguine.clot.Signature.from_bytes | P: sanguine.pulse.Encoding + sanguine.clot.VerifyProfile | sanguine.assay.Assay | sanguine.assay.Rejected
+sanguine.clot.Context.from_bytes | none | sanguine.assay.Assay | sanguine.assay.Rejected
+sanguine.clot.Structure.unbalanced | none | sanguine.assay.Assay | sanguine.assay.Rejected
+sanguine.clot.Structure.balanced | none | sanguine.assay.Assay | sanguine.assay.Rejected
+*.to_bytes | as declared | none | none
+*.as_bytes | as declared | none | none
+*.expose | as declared | none | none
+sanguine.dialysis.scrub* | as declared | none | none
+sanguine.pulse.ProfileId.from_code | none | none | none
+sanguine.pulse.sizes_of | none | none | none
+sanguine.clot.Context.empty | none | none | none
+sanguine.clot.Structure.capacity | none | none | none
+sanguine.assay.Rejection.class | none | none | none
+sanguine.dialysis.WholeBlood.zeroed | none | none | none
+sanguine.dialysis.WholeBlood.from_bytes | none | none | none
+sanguine.dialysis.WholeBlood.len | none | none | none
+sanguine.dialysis.WholeBlood.expose_mut | none | none | none
+sanguine.dialysis.WholeBlood.fill | none | none | none

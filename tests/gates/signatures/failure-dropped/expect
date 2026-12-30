@@ -1,0 +1,2 @@
+1
+tools/gate/signatures.expected:2: signatures: sanguine.pulse.transfuse has fails sanguine.marrow.Error, the row has sanguine.Fault, sanguine.marrow.Error

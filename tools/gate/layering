@@ -3,10 +3,9 @@
 // and that a refused input always goes through the service Assay (GA-2 to GA-5 of RFC-0006).
 // Usage: layering [--root DIR] [--map FILE]    FILE is the output of `blood --json map --deps`.
 // Exit: 0 passed, 1 violation, 2 could not run.
-import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { CannotRun, GAP, bare, lineAt, sources } from "./source.mjs";
+import { CannotRun, GAP, bare, bloodMap, layeringRules, lineAt, sources } from "./source.mjs";
 
 const here = dirname(process.argv[1]);
 const LIBRARY = "pkg/sanguine";
@@ -24,34 +23,8 @@ function fail(path, line, message) {
   violations++;
 }
 
-function readRules() {
-  const tiers = new Map();
-  const packages = [];
-  for (const line of readFileSync(join(here, "layering.rules"), "utf8").split("\n")) {
-    if (!line || line.startsWith("#")) continue;
-    const rule = /^([012]) (\S+):((?: \S+)*)$/.exec(line);
-    const other = /^package (\S+)$/.exec(line);
-    if (rule) tiers.set(rule[2], { tier: Number(rule[1]), to: rule[3].split(" ").filter(Boolean) });
-    else if (other) packages.push(other[1]);
-    else throw new CannotRun(`layering.rules: cannot parse ${line}`);
-  }
-  return { tiers, packages };
-}
-
 function readMap(root, file) {
-  let text;
-  if (file) text = readFileSync(file, "utf8");
-  else {
-    const r = spawnSync("blood", ["--json", "--frozen", "map", "--deps", "--limit", LIMIT], { cwd: root, encoding: "utf8", maxBuffer: 2 ** 28 });
-    if (r.error) throw new CannotRun(`blood: ${r.error.message}`);
-    text = r.stdout;
-  }
-  let map;
-  try {
-    map = JSON.parse(text);
-  } catch {
-    throw new CannotRun("the dependency map is not JSON");
-  }
+  const map = bloodMap(root, file, ["--deps", "--limit", LIMIT]);
   const strings = (list) => Array.isArray(list) && list.every((s) => typeof s === "string");
   if (!Array.isArray(map?.deps) || !Array.isArray(map.cycles) || !map.deps.every((e) => strings([e?.from, e?.to])) || !map.cycles.every(strings))
     throw new CannotRun(`the dependency map has no edges and cycles: ${map?.message ?? map?.diagnostics?.[0] ?? "unknown form"}`);
@@ -71,7 +44,7 @@ function assayRules(path, name, tier, text) {
 
 function run(root, file) {
   if (!existsSync(join(root, LIBRARY))) throw new CannotRun(`no ${LIBRARY} under ${root}`);
-  const { tiers, packages } = readRules();
+  const { tiers, packages } = layeringRules(here);
   // The name of a library folder in the rules, or undefined for a folder of another or of a fetched package.
   const folder = (path) => {
     if (path !== LIBRARY && !path.startsWith(`${LIBRARY}/`)) return undefined;

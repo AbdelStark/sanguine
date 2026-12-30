@@ -132,7 +132,7 @@ jobs:
         run: |
           echo "### gates" >> "$GITHUB_STEP_SUMMARY"
           status=0
-          for gate in zero-unsafe layering division spec-lock release; do
+          for gate in zero-unsafe layering signatures division spec-lock release; do
             if tools/gate/$gate; then result=passed; else result="failed with exit $?"; status=1; fi
             echo "- $gate: $result" | tee -a "$GITHUB_STEP_SUMMARY"
           done
