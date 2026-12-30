@@ -3,7 +3,7 @@
 Most leaked secrets are forgotten, not stolen: a buffer that stays in memory after an error. sanguine uses linear types to turn that mistake into a compile error.
 
 > [!NOTE]
-> This page describes the design of [RFC-0004](../../docs/rfcs/RFC-0004-wholeblood-and-dialysis.md). Its core was compiled and tested as a prototype. It is not in the library yet.
+> `WholeBlood` and `scrub` are in the library. The other sinks of [RFC-0004](../../docs/rfcs/RFC-0004-wholeblood-and-dialysis.md) arrive with the schemes that need them.
 
 ## One container, few exits
 

@@ -1,0 +1,18 @@
+cff-version: 1.2.0
+message: "If you use this work, please cite it as below, with the commit that you used."
+title: "sanguine: Post-quantum cryptography in Blood, with a Lean 4 model"
+abstract: "A clean-room reference library for post-quantum cryptography, written in Blood without unsafe code or foreign bindings. A Lean 4 package serves as executable specification, proof carrier and test oracle. Pre-alpha: it must not be used to protect real data, keys or funds."
+type: software
+authors:
+  - alias: AbdelStark
+    given-names: Abdel
+    website: "https://github.com/AbdelStark"
+repository-code: "https://github.com/AbdelStark/sanguine"
+url: "https://abdelstark.github.io/sanguine/"
+license: Apache-2.0
+keywords:
+  - post-quantum-cryptography
+  - formal-verification
+  - lean4
+  - linear-types
+  - blood-lang
