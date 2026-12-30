@@ -90,7 +90,7 @@ ML-KEM works in Blood: all 240 official NIST cases pass. **No signature scheme w
 | Ring arithmetic and NTT for ML-KEM and ML-DSA | Yes | Yes |
 | Linear secrets and wiping | | Yes |
 | ML-KEM-512, -768, -1024 (FIPS 203) | Yes | Yes |
-| ML-DSA-44, -65, -87 (FIPS 204) | Not yet | Not yet |
+| ML-DSA-44, -65, -87 (FIPS 204) | Yes | Not yet |
 | SLH-DSA, 12 parameter sets (FIPS 205) | Not yet | Not yet |
 | SHRINCS (draft BIP-363, version 0.2.0) | Signer state | Not yet |
 

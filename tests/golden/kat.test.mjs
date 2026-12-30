@@ -171,9 +171,28 @@ test("--classify counts from metadata alone, before the lock file has counts", (
   assert.deepEqual([open.status, open.report.failures[0].reason, open.report.failures[0].member], [1, "missing_field", "externalMu"]);
   // A run needs the counts, and a mapping.
   assert.equal(kat(dir).status, 2);
-  const run = kat(write(head, groups, [counts("ML-DSA-44", 2, 1, 1), counts("ML-DSA-87", 1)]));
+  const other = { algorithm: "SLH-DSA", mode: "keyGen", revision: "FIPS205" };
+  const run = kat(write(other, [one({ parameterSet: "SLH-DSA-SHA2-128s" })], [counts("SLH-DSA-SHA2-128s", 1)]));
   assert.deepEqual([run.status, run.stdout], [2, ""]);
   assert.match(run.stderr, /no mapping/);
+});
+
+test("a key check takes a refusal as its answer for the reason of the group alone", () => {
+  const ek = Buffer.alloc(800);
+  const unreduced = Buffer.from(ek);
+  unreduced.fill(0xff, 0, 2);
+  const dk = Buffer.concat([Buffer.alloc(768), ek, digest("sha3-256", ek), Buffer.alloc(32)]);
+  const changed = Buffer.from(dk);
+  changed[768] ^= 1;
+  const keys = { ek: [ek, unreduced, ek.subarray(1)], dk: [dk, changed, dk.subarray(1)] };
+  const group = (name, member) => [
+    { testType: "VAL", parameterSet: "ML-KEM-512", function: name, tests: keys[member].map((k, i) => ({ tcId: i + 1, [member]: hex(k) })) },
+    keys[member].map((_, i) => ({ tcId: i + 1, testPassed: i === 0 })),
+  ];
+  const { report } = kat(write({ algorithm: "ML-KEM", mode: "encapDecap", revision: "FIPS203" },
+    [group("encapsulationKeyCheck", "ek"), group("decapsulationKeyCheck", "dk")], [counts("ML-KEM-512", 6)]));
+  assert.deepEqual(report.totals, totals(4, 2, 0));
+  assert.deepEqual(report.failures.map((f) => [f.tg_id, f.tc_id, f.reason]), [[1, 3, "rejected"], [2, 3, "rejected"]]);
 });
 
 test("spec.cli.exit_codes: unusable input exits 2 without a report", () => {
