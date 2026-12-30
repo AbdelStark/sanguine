@@ -1,0 +1,245 @@
+namespace sanguine.assay.harness
+
+// Records of the form that Lean writes. The stand-in of `ntt.3329.forward` copies its operand.
+fn forward(case: u64, f: str, f_hat: str, more: str) -> str {
+    "{\"v\":1,\"suite\":\"ntt\",\"case\":$case,\"point\":\"ntt.3329.forward\",\"in\":{\"f\":\"$f\"},\"out\":{\"f_hat\":\"$f_hat\"}$more}\n"
+}
+
+fn two(a: str, b: str) -> str { "$a$b" }
+
+fn copy_f(r: Record) -> Result<Found, BadRecord> { .Ok(Found.Members([("f_hat", r.input[0].1.clone())])) }
+
+fn verify_false(_r: Record) -> Result<Found, BadRecord> { .Ok(Found.Outcome("false")) }
+
+fn verify_true(_r: Record) -> Result<Found, BadRecord> { .Ok(Found.Members([("valid", Field.Integer(1))])) }
+
+fn refuse_empty(r: Record) -> Result<Found, BadRecord> { if r.input[0].1 == Field.Bytes([]) { .Err(BadRecord { message: "f has no byte" }) } else { copy_f(r) } }
+
+fn forward_bound() -> Vec<Binding> { [Binding { point: "ntt.3329.forward", run: copy_f }] }
+
+fn replay(line: str, bound: Vec<Binding>, constants: Vec<(str, u64)>) -> (bool, std.json.Value) needs { std.sys.Fs, std.sys.Stdio } fails { CannotRun, std.json.Bad } {
+    let .Check(a) = parse("check $line".split(" "))? else { fail CannotRun { message: "not a check command" } }
+    let checked = run_check(a, bound, constants)?
+    (checked.passed, std.json.Value.parse(checked.report.finish())?)
+}
+
+// The message of a run that ends with exit code 2.
+fn stopped(line: str, bound: Vec<Binding>) -> str needs { std.sys.Fs, std.sys.Stdio } {
+    try {
+        let _ = replay(line, bound, [])?
+        "completed"
+    } catch { CannotRun { message } => message.clone(), std.json.Bad { .. } => "malformed report" }
+}
+
+fn shown(v: std.json.Value, member: str) -> str fails { MissingField } { "${member_of(v, member)?}" }
+
+fn point_of(report: std.json.Value, name: str) -> str fails { MissingField } {
+    for p in items_of(report, "points")? { if text_of(p, "point")? == name { return "$p" } }
+    ""
+}
+
+test "harness.check.pass: a report has the members of the RFC, and a second run gives the same bytes" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.write_text("t", two(forward(0, "01", "01", ""), forward(1, "02ff", "02ff", "")))?
+        let (passed, r) = replay("t --point ntt.3329.forward", forward_bound(), [])?
+        assert passed
+        assert std.sys.Stdio.Capture.stderr_text()? == "sanguine-harness: t: records 2, mismatches 0\n"
+        assert shown(r, "schema")? == "\"sanguine.diff-report/v1\"" && shown(r, "target")? == "\"native\""
+        assert shown(r, "inputs")? == r#"[{"file":"t","records":2}]"#
+        assert shown(r, "seeds")? == "[]" && shown(r, "mismatches")? == "[]"
+        assert shown(r, "suites")? == r#"[{"suite":"ntt","records":2,"mismatches":0}]"#
+        assert shown(r, "coverage")? == r#"{"mode":"none","missing":[]}"#
+        assert shown(r, "constants")? == r#"{"checked":false,"differences":[]}"#
+        let points = items_of(r, "points")?
+        assert points.len() == 49
+        for i in 0..49 { assert text_of(points[i], "point")? == CATALOGUE[i].0 }
+        assert point_of(r, "ntt.3329.forward")? == r#"{"point":"ntt.3329.forward","records":2,"mismatches":0,"bound":true}"#
+        assert point_of(r, "marrow.draws")? == r#"{"point":"marrow.draws","records":0,"mismatches":0,"bound":false}"#
+        assert replay("t --point ntt.3329.forward", forward_bound(), [])?.1 == r
+    }
+}
+
+test "harness.check.unbound_point: a point without a binding is a mismatch" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.write_text("t", forward(0, "01", "01", ""))?
+        let (passed, r) = replay("t --case 0", [], [])?
+        assert !passed && number_of(r, "mismatch_total")? == 1
+        assert shown(r, "mismatches")? == r#"[{"file":"t","line":1,"suite":"ntt","case":0,"point":"ntt.3329.forward","kind":"unbound","reproduce":"sanguine-harness check t --case 0 --point ntt.3329.forward"}]"#
+        assert point_of(r, "ntt.3329.forward")? == r#"{"point":"ntt.3329.forward","records":1,"mismatches":1,"bound":false}"#
+        // The library binds nothing yet, so the command itself reports the same.
+        assert execute("check t --case 0 --report r".split(" ")) == 1
+        assert std.json.Value.parse(std.sys.Fs.read_text("r")?)? == r
+    }
+}
+
+test "harness.check.malformed: a damaged file ends the run with the file and the line, and no report" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let good = forward(0, "01", "01", "")
+        let cut = forward(1, "01", "01", "")
+        for (second, message) in [
+            (cut[..60].clone(), "the line does not end with a line feed"),
+            ("${cut[..60]}\n", "malformed JSON at byte"),
+            (cut[..cut.len() - 1].clone(), "the line does not end with a line feed"),
+            ("\n", "blank line"),
+            (cut.replace("}\n", "}\r\n"), "carriage return"),
+            (cut.replace("\"v\":1", "\"v\":2"), "v is not 1"),
+            (cut.replace("\"v\":1", "\"v\":1,\"w\":1"), "unknown member w"),
+            (cut.replace("\"v\":1", "\"v\":1,\"v\":1"), "member v twice"),
+            (cut.replace("\"suite\":\"ntt\"", "\"suite\":\"nt\""), "unknown suite nt"),
+            (cut.replace("ntt.3329.forward", "ntt.3329.backward"), "unknown point ntt.3329.backward"),
+            (cut.replace("\"case\":1", "\"case\":-1"), "no integer member case"),
+            (cut.replace("\"case\":1", "\"case\":9007199254740992"), "above 2^53 - 1"),
+            (cut.replace("\"f\":\"01\"", "\"f\":1"), "no text member f"),
+            (cut.replace("\"f\":\"01\"", "\"f\":\"012\""), "in.f has an odd number of digits"),
+            (cut.replace("\"f\":\"01\"", "\"f\":\"0A\""), "in.f is not lower-case hexadecimal"),
+            (cut.replace("\"f\":\"01\"", "\"g\":\"01\""), "in has the unknown member g"),
+            (cut.replace("\"f\":\"01\"", ""), "no text member f"),
+            (cut.replace("\"in\":{\"f\":\"01\"}", "\"in\":[]"), "in is not an object"),
+            (forward(1, "01", "01", ",\"expect\":\"false\""), "out has the unknown member f_hat"),
+            (forward(1, "01", "01", ",\"seed\":\"abc\""), "seed is not lower-case hexadecimal"),
+            (forward(1, "01", "01", ",\"profile\":null"), "no text member profile"),
+            (forward(0, "01", "01", ",\"seed\":\"ab\""), "a seed after the first record"),
+        ] {
+            std.sys.write_text("t", "$good$second")?
+            let got = stopped("t", forward_bound())
+            assert got.starts_with("t:2: ") && got.contains(message)
+        }
+        std.sys.write_text("t", "$good$cut$good")?
+        assert stopped("t", forward_bound()) == "t:3: the records of case 0 are not contiguous"
+        std.sys.write_text("t", "")?
+        assert stopped("t", forward_bound()) == "t:1: no record"
+        // TP-2: the adapter refuses the second record of a case.
+        std.sys.write_text("t", two(good, forward(0, "", "", "")))?
+        assert stopped("t", [Binding { point: "ntt.3329.forward", run: refuse_empty }]) == "t:2: f has no byte"
+        assert stopped("t --case 2", forward_bound()) == "no record is selected"
+        assert stopped("t --point ntt", forward_bound()).contains("--point ntt")
+        std.sys.Stdio.Capture.feed_text("\n")
+        assert execute(["check", "-"]) == 2
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+    }
+}
+
+test "harness.check.kinds: tokens, optional members and the profile follow the catalogue" {
+    let draws = r#"{"v":1,"suite":"mlkem","case":0,"point":"marrow.draws","profile":"ML-KEM-512","in":{"op":"seal"},"out":{"draws":""}}"#
+    assert parse_record(std.bytes.of_str(draws))?.input == [("op", Field.Token("seal"))]
+    assert (try parse_record(std.bytes.of_str(draws.replace("\"seal\"", "\"unseal\"")))).is_err()
+    assert (try parse_record(std.bytes.of_str(draws.replace("\"profile\":\"ML-KEM-512\",", "")))).is_err()
+    let sign = r#"{"out":{"sig":"00"},"in":{"m":"","sk":"01"},"profile":"SLH-DSA-SHA2-128f","point":"slh.sign","case":3,"suite":"slhdsa","v":1}"#
+    assert parse_record(std.bytes.of_str(sign))?.input == [("sk", Field.Bytes([1u8])), ("m", Field.Bytes([]))]
+    assert parse_record(std.bytes.of_str(sign.replace("\"m\":\"\"", "\"addrnd\":\"02\",\"m\":\"\"")))?.input.len() == 3
+    for p in CATALOGUE { assert (SUITES.find_index { s => emits(s, p.0) }).is_some() }
+}
+
+test "harness.check.constants: a changed constant and one without a counterpart are differences" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.write_text("t.ndjson", forward(0, "01", "01", ""))?
+        let manifest = r#"{"schema":"sanguine.vectors/v1","kind":"golden","toolchain":"x","constants":{"A":840,"B":7},"files":[{"path":"t.ndjson","suite":"ntt","tier":"pr"}]}"#
+        std.sys.write_text("manifest.json", manifest)?
+        for (constants, names) in [
+            ([("A", 840u64), ("B", 7)], "[]"), ([("A", 841u64), ("B", 7)], "[\"A\"]"),
+            ([("A", 840u64), ("C", 7)], "[\"B\",\"C\"]"),
+        ] {
+            let table: Vec<(str, u64)> = []
+            for c in constants { table.push((c.0.clone(), c.1)) }
+            let (passed, r) = replay("manifest.json --case 0", forward_bound(), table)?
+            assert passed == (names == "[]")
+            assert shown(r, "constants")? == "{\"checked\":true,\"differences\":$names}"
+        }
+        std.sys.write_text("manifest.json", manifest.replace("golden", "acvp"))?
+        assert stopped("manifest.json", forward_bound()).contains("no usable member kind")
+        std.sys.write_text("manifest.json", manifest.replace("\"pr\"", "\"nightly\""))?
+        assert stopped("manifest.json", forward_bound()).contains("no usable member files")
+        assert replay("manifest.json --case 0 --tier nightly", forward_bound(), [("A", 840), ("B", 7)])?.0
+    }
+}
+
+test "harness.check.directory_input: a directory stands for its manifest, or else for its trace files in order" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Fs.make_dir_all("g")?
+        std.sys.write_text("g/b.ndjson", forward(0, "01", "02", ""))?
+        std.sys.write_text("g/a.ndjson", forward(0, "01", "03", ""))?
+        std.sys.write_text("g/a.txt", "not a trace")?
+        let (_, plain) = replay("g", forward_bound(), [])?
+        let found = items_of(plain, "mismatches")?
+        assert found.len() == 2 && text_of(found[0], "file")? == "g/a.ndjson" && text_of(found[1], "file")? == "g/b.ndjson"
+        std.sys.write_text("g/manifest.json", r#"{"schema":"sanguine.vectors/v1","kind":"golden","constants":{},"files":[{"path":"b.ndjson","tier":"pr"},{"path":"a.ndjson","tier":"nightly"}]}"#)?
+        let (_, folder) = replay("g/", forward_bound(), [])?
+        let (_, manifest) = replay("g/manifest.json", forward_bound(), [])?
+        for member in ["points", "suites", "result", "mismatches"] { assert member_of(folder, member)? == member_of(manifest, member)? }
+        assert shown(folder, "suites")? == r#"[{"suite":"ntt","records":1,"mismatches":1}]"#
+        std.sys.Fs.make_dir_all("empty")?
+        assert stopped("empty", forward_bound()) == "empty: no trace file"
+    }
+}
+
+test "harness.check.wrong_byte: the entry names the member, the offset and both lengths, and how to run it again" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.write_text("t", two(forward(0, "01", "01", ""), forward(4, "010203", "01020403", "")))?
+        let (passed, r) = replay("t --case 4", forward_bound(), [])?
+        assert !passed
+        assert shown(r, "mismatches")? == r#"[{"file":"t","line":2,"suite":"ntt","case":4,"point":"ntt.3329.forward","kind":"bytes","member":"f_hat","offset":2,"expected_len":4,"actual_len":3,"reproduce":"sanguine-harness check t --case 4 --point ntt.3329.forward"}]"#
+        // The seed stands on the first record of a case and counts for the later ones.
+        let first = forward(4, "01", "01", ",\"seed\":\"ab01\"").replace("ntt.3329.forward", "ntt.3329.inverse").replace("\"f\"", "\"g\"").replace("\"f_hat\"", "\"f\"").replace("\"g\"", "\"f_hat\"")
+        std.sys.Stdio.Capture.feed_text(two(first, forward(4, "01", "02", "")))
+        let (_, generated) = replay("- --point ntt.3329.forward", forward_bound(), [])?
+        assert shown(generated, "seeds")? == r#"[{"suite":"ntt","seed":"ab01"}]"#
+        let entry = items_of(generated, "mismatches")?[0]
+        assert text_of(entry, "reproduce")? == "sanguine-spec gen --suite ntt --seed ab01 --count 5 | sanguine-harness check - --case 4"
+        assert text_of(entry, "seed")? == "ab01" && number_of(entry, "line")? == 2
+    }
+}
+
+test "harness.check.outcomes: another result class, a missing and an extra member are mismatches" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let head = r#"{"v":1,"suite":"slhdsa","case":0,"point":"slh.verify","profile":"P","in":{"m":"","pk":"","sig":""},"out":"#
+        for (file, rest) in [("yes", r#"{"valid":1}}"#), ("no", r#"{},"expect":"false"}"#), ("length", r#"{},"expect":"SignatureLength"}"#), ("two", r#"{"valid":2}}"#)] {
+            std.sys.write_text(file, "$head$rest\n")?
+        }
+        for (file, answers, want) in [("yes", true, ""), ("no", false, ""), ("yes", false, "outcome - false"), ("no", true, "outcome - completed"), ("length", false, "outcome - false"), ("two", true, "value valid -")] {
+            let (passed, r) = replay("$file --case 0", [Binding { point: "slh.verify", run: if answers { verify_true } else { verify_false } }], [])?
+            assert passed == (want == "")
+            if want != "" {
+                let entry = items_of(r, "mismatches")?[0]
+                assert "${text_of(entry, "kind")?} ${text_of(entry, "member") ?? "-"} ${text_of(entry, "outcome") ?? "-"}" == want
+                assert text_of(entry, "profile")? == "P"
+            }
+        }
+    }
+}
+
+fn no_members(_r: Record) -> Result<Found, BadRecord> { .Ok(Found.Members([])) }
+
+fn extra_member(r: Record) -> Result<Found, BadRecord> { .Ok(Found.Members([("f_hat", r.input[0].1.clone()), ("g", Field.Bytes([1u8, 2]))])) }
+
+test "harness.check.member_set: the members of the two sides must be the same" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.write_text("t", forward(0, "01", "01", ""))?
+        let (_, missing) = replay("t --case 0", [Binding { point: "ntt.3329.forward", run: no_members }], [])?
+        assert shown(missing, "mismatches")?.contains(r#""kind":"bytes","member":"f_hat","expected_len":1,"reproduce""#)
+        let (_, extra) = replay("t --case 0", [Binding { point: "ntt.3329.forward", run: extra_member }], [])?
+        assert shown(extra, "mismatches")?.contains(r#""kind":"bytes","member":"g","actual_len":2,"reproduce""#)
+    }
+}
+
+test "harness.check.coverage: a point that a suite of the inputs emits must have a record" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.write_text("t", forward(0, "01", "01", ""))?
+        let (passed, r) = replay("t", forward_bound(), [])?
+        assert !passed && number_of(r, "mismatch_total")? == 0
+        assert shown(r, "coverage")? == r#"{"mode":"suite","missing":["ntt.3329.inverse","ntt.3329.multiply","ntt.8380417.forward","ntt.8380417.inverse"]}"#
+        let (all_passed, all) = replay("t --coverage all", forward_bound(), [])?
+        assert !all_passed && items_of(member_of(all, "coverage")?, "missing")?.len() == 48
+        for option in ["--point ntt.3329.forward", "--case 0"] { assert replay("t --coverage all $option", forward_bound(), [])?.0 }
+    }
+}
+
+test "harness.check.many: the total is exact, and the report lists 64 entries" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let text = ""
+        for i in 0u64..70 { text.push(forward(i, "01", "02", "")) }
+        std.sys.write_text("t", text)?
+        let (_, r) = replay("t", forward_bound(), [])?
+        let entries = items_of(r, "mismatches")?
+        assert number_of(r, "mismatch_total")? == 70 && entries.len() == 64 && number_of(entries[63], "case")? == 63
+    }
+}

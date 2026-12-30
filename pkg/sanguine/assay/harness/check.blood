@@ -1,0 +1,319 @@
+namespace sanguine.assay.harness
+
+// Replays the trace records of Lean through the library and compares (RFC-0016).
+
+// What a bound function gave: its output members, or another result by name: `false`, a rejection, a fault.
+pub enum Found { Members { values: Vec<(str, Field)> }, Outcome { name: str } }
+
+// The adapter of a point. It checks the preconditions of its function before the call (TP-2).
+pub struct Binding { point: str, run: fn(Record) -> Result<Found, BadRecord> }
+
+// The functions behind the trace points, and the Blood counterparts of the constants of a golden manifest (LM-2).
+priv fn bindings() -> Vec<Binding> { [] }
+
+priv fn constants() -> Vec<(str, u64)> { [] }
+
+pub fn check(a: Check) -> Checked needs { std.sys.Fs, std.sys.Stdio } fails { CannotRun } { run_check(a, bindings(), constants())? }
+
+@derive(Copy)
+priv struct Counts { records: u64 = 0, mismatches: u64 = 0 }
+
+@derive(Copy)
+priv enum Difference { Bytes, Value, Outcome, Unbound }
+
+priv struct Mismatch {
+    kind: Difference
+    member: Option<str> = .None
+    outcome: Option<str> = .None
+    offset: Option<u64> = .None
+    expected_len: Option<u64> = .None
+    actual_len: Option<u64> = .None
+}
+
+// Where a record stands.
+priv struct Place { file: str, line: u64, suite: str, case: u64, seed: Option<str>, point: str, profile: Option<str> }
+
+priv struct Replay {
+    points: [Counts; 49] = [Counts {}; 49]
+    suites: [Counts; 7] = [Counts {}; 7]
+    seeds: Vec<(str, str)> = []
+    mismatches: Vec<(Place, Mismatch)> = []
+    total: Counts = Counts {}
+}
+
+pub fn run_check(a: Check, bound: Vec<Binding>, constants: Vec<(str, u64)>) -> Checked needs { std.sys.Fs, std.sys.Stdio } fails { CannotRun } {
+    if a.point is .Some(name) { if point_index(name).is_none() { fail CannotRun { message: "--point $name: not in the catalogue" } } }
+    for input in a.inputs { require_path(input)? }
+    let manifests = Manifests {}
+    let inputs: Vec<Vec<str>> = []
+    for input in a.inputs { inputs.push(expand(a, input, constants, mut manifests)?) }
+
+    let run = Replay {}
+    let records: Vec<u64> = []
+    for i in 0..inputs.len() {
+        let before = run.total
+        for file in inputs[i] { replay_file(a, bound, file, mut run)? }
+        let n = run.total.records - before.records
+        records.push(n)
+        std.sys.Stdio.eprintln("sanguine-harness: ${a.inputs[i]}: records $n, mismatches ${run.total.mismatches - before.mismatches}")
+    }
+    if run.total.records == 0 { fail CannotRun { message: "no record is selected" } }
+
+    let missing: Vec<str> = []
+    if !a.is_partial() {
+        for i in 0..CATALOGUE.len() {
+            if run.points[i].records == 0 && (a.coverage_all || run.expects(CATALOGUE[i].0)) { missing.push(CATALOGUE[i].0.clone()) }
+        }
+    }
+    let passed = run.total.mismatches == 0 && missing.is_empty() && manifests.differences.is_empty()
+    Checked { passed, report: diff_report(a, bound, records, manifests, run, missing, passed) }
+}
+
+priv fn Check.is_partial(a: Check) -> bool { a.point.is_some() || a.case.is_some() }
+
+// Whether a suite of the inputs emits the point (CK-3).
+priv fn Replay.expects(run: Replay, point: str) -> bool {
+    for i in 0..SUITES.len() { if run.suites[i].records > 0 && emits(SUITES[i], point) { return true } }
+    false
+}
+
+priv struct Manifests { checked: bool = false, differences: Vec<str> = [] }
+
+// The trace files that an input stands for.
+priv fn expand(a: Check, input: str, constants: Vec<(str, u64)>, mut manifests: Manifests) -> Vec<str> needs { std.sys.Fs, std.sys.Stdio } fails { CannotRun } {
+    if input == "-" { return [input.clone()] }
+    let is_dir = try { std.sys.Fs.stat("$input/.")?.kind == .Dir } catch { std.sys.IoError { .. } => false }
+    if !is_dir {
+        if input == "manifest.json" || input.ends_with("/manifest.json") { return read_manifest(a, input, constants, mut manifests)? }
+        return [input.clone()]
+    }
+    let manifest = std.path.join(input, "manifest.json")
+    let found = try { std.sys.Fs.exists(manifest)? } catch { std.sys.IoError { kind, .. } => fail CannotRun.file(manifest, kind) }
+    if found { return read_manifest(a, manifest, constants, mut manifests)? }
+    let entries = try { std.sys.Fs.list(input)? } catch { std.sys.IoError { kind, .. } => fail CannotRun.file(input, kind) }
+    let files: Vec<str> = []
+    for e in entries { if e.name.ends_with(".ndjson") { files.push(std.path.join(input, e.name)) } }
+    if files.is_empty() { fail CannotRun { message: "$input: no trace file" } }
+    files.sort()
+    files
+}
+
+// The files of the tier. The constants of the manifest are compared here, before any record is replayed (LM-2).
+priv fn read_manifest(a: Check, path: str, constants: Vec<(str, u64)>, mut manifests: Manifests) -> Vec<str> needs { std.sys.Fs, std.sys.Stdio } fails { CannotRun } {
+    let manifest = read_json(path)?
+    manifests.checked = true
+    try {
+        if text_of(manifest, "schema")? != "sanguine.vectors/v1" || text_of(manifest, "kind")? != "golden" { fail MissingField { member: "kind" } }
+        let .Object { keys, .. } = member_of(manifest, "constants")? else { fail MissingField { member: "constants" } }
+        let names: Vec<str> = []
+        for k in std.buf.view_of(keys) { names.push(k.clone()) }
+        for c in constants { if !names.contains(c.0) { names.push(c.0.clone()) } }
+        for name in names {
+            let lean = (try number_of(member_of(manifest, "constants")?, name)).ok()
+            let blood = constants.find_index { c => c.0 == name }
+            let equal = match blood { .Some(i) => lean == .Some(constants[i].1), .None => false }
+            if !equal && !manifests.differences.contains(name) { manifests.differences.push(name.clone()) }
+        }
+        let folder = path[..path.len() - "manifest.json".len()]
+        let files: Vec<str> = []
+        for f in items_of(manifest, "files")? {
+            let tier = text_of(f, "tier")?
+            if tier != "pr" && tier != "nightly" { fail MissingField { member: "tier" } }
+            if tier == "pr" || a.nightly { files.push("$folder${text_of(f, "path")?}") }
+        }
+        if files.is_empty() { fail MissingField { member: "files" } }
+        files
+    } catch { MissingField { member } => fail CannotRun { message: "$path: no usable member $member" } }
+}
+
+// Replays a file case by case. A malformed line ends the run with its number.
+priv fn replay_file(a: Check, bound: Vec<Binding>, file: str, mut run: Replay) needs { std.sys.Fs, std.sys.Stdio } fails { CannotRun } {
+    let bytes = read_input(file)?
+    if bytes.is_empty() { fail CannotRun { message: "$file:1: no record" } }
+    let finished = Map.new<str, bool>()
+    let case: Vec<Record> = []
+    let (start, line) = (0u64, 1u64)
+    while start < bytes.len() {
+        let .Some(end) = std.bytes.find_byte_opt(bytes[start..], 10) else { fail CannotRun { message: "$file:$line: the line does not end with a line feed" } }
+        let record = try { parse_record(bytes[start..start + end])? } catch { BadRecord { message } => fail CannotRun { message: "$file:$line: $message" } }
+        let new_case = case.is_empty() || case[0].suite != record.suite || case[0].case != record.case
+        if new_case {
+            replay_case(a, bound, file, line - case.len(), case, mut run)?
+            case.clear()
+            let id = "${record.suite} ${record.case}"
+            // TR-6
+            if finished.contains(id) { fail CannotRun { message: "$file:$line: the records of case ${record.case} are not contiguous" } }
+            finished.insert(id, true)
+        } else if record.seed.is_some() { fail CannotRun { message: "$file:$line: a seed after the first record of a case" } }
+        case.push(record)
+        start = start + end + 1
+        line = line + 1
+    }
+    replay_case(a, bound, file, line - case.len(), case, mut run)?
+}
+
+// `line` is the line of the first record. The seed stands on that record only.
+priv fn replay_case(a: Check, bound: Vec<Binding>, file: str, line: u64, case: Vec<Record>, mut run: Replay) fails { CannotRun } {
+    for i in 0..case.len() {
+        let r = case[i]
+        if a.case is .Some(n) { if n != r.case { continue } }
+        if a.point is .Some(p) { if p != r.point { continue } }
+        let seed = case[0].seed.clone()
+        if seed is .Some(s) { if !run.seeds.contains((r.suite.clone(), s.clone())) { run.seeds.push((r.suite.clone(), s.clone())) } }
+        let result = try { replay_record(bound, r)? } catch { BadRecord { message } => fail CannotRun { message: "$file:${line + i}: $message" } }
+        let failed = if result.is_some() { 1u64 } else { 0 }
+        let point = point_index(r.point) ?? 0
+        let suite = SUITES.find_index { s => s == r.suite } ?? 0
+        run.points[point].records += 1
+        run.points[point].mismatches += failed
+        run.suites[suite].records += 1
+        run.suites[suite].mismatches += failed
+        run.total.records += 1
+        run.total.mismatches += failed
+        if result is .Some(m) {
+            if run.mismatches.len() < 64 {
+                run.mismatches.push((Place { file: file.clone(), line: line + i, suite: r.suite.clone(), case: r.case, seed, point: r.point.clone(), profile: r.profile.clone() }, m))
+            }
+        }
+    }
+}
+
+// The difference between a record and the library, if there is one: the first member that differs (CK-1, CK-2, CK-4).
+priv fn replay_record(bound: Vec<Binding>, r: Record) -> Option<Mismatch> fails { BadRecord } {
+    let .Some(at) = bound.find_index { b => b.point == r.point } else { return .Some(Mismatch { kind: .Unbound }) }
+    // A stored function type cannot state that its result borrows nothing, so the result is copied.
+    let found = match (bound[at].run)(r) {
+        .Ok(f) => f.clone(),
+        .Err(e) => fail BadRecord { message: e.message.clone() },
+    }
+    match found {
+        .Outcome { name } => if r.expect == .Some(name.clone()) { .None } else { .Some(Mismatch { kind: .Outcome, outcome: .Some(name.clone()) }) },
+        .Members { values } => {
+            if r.expect.is_some() { return .Some(Mismatch { kind: .Outcome, outcome: .Some("completed") }) }
+            for m in r.output {
+                let actual = values.find_index { v => v.0 == m.0 }
+                let different = match actual { .Some(i) => compare(m.0, m.1, values[i].1), .None => absent(m.0, m.1, true) }
+                if different.is_some() { return different }
+            }
+            for v in values { if (r.output.find_index { m => m.0 == v.0 }).is_none() { return absent(v.0, v.1, false) } }
+            .None
+        }
+    }
+}
+
+priv fn compare(name: str, expected: Field, actual: Field) -> Option<Mismatch> {
+    if expected == actual { return .None }
+    let .Bytes { value: e } = expected else { return .Some(Mismatch { kind: .Value, member: .Some(name.clone()) }) }
+    let .Bytes { value: f } = actual else { return .Some(Mismatch { kind: .Value, member: .Some(name.clone()) }) }
+    .Some(Mismatch { kind: .Bytes, member: .Some(name.clone()), offset: first_difference(e, f), expected_len: .Some(e.len()), actual_len: .Some(f.len()) })
+}
+
+// A member that only one side has.
+priv fn absent(name: str, value: Field, expected: bool) -> Option<Mismatch> {
+    let .Bytes { value: b } = value else { return .Some(Mismatch { kind: .Value, member: .Some(name.clone()) }) }
+    let len = Option.Some(b.len())
+    .Some(Mismatch { kind: .Bytes, member: .Some(name.clone()), expected_len: if expected { len } else { .None }, actual_len: if expected { .None } else { len } })
+}
+
+priv fn diff_report(a: Check, bound: Vec<Binding>, records: Vec<u64>, manifests: Manifests, run: Replay, missing: Vec<str>, passed: bool) -> std.json.Writer {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("schema", "sanguine.diff-report/v1")
+    w.field_str("target", "native")
+    w.key("inputs")
+    w.begin_array()
+    for i in 0..records.len() {
+        w.begin_object()
+        w.field_str("file", a.inputs[i])
+        w.field_u64("records", records[i])
+        w.end_object()
+    }
+    w.end_array()
+    w.key("seeds")
+    w.begin_array()
+    for s in run.seeds {
+        w.begin_object()
+        w.field_str("suite", s.0)
+        w.field_str("seed", s.1)
+        w.end_object()
+    }
+    w.end_array()
+    w.key("suites")
+    w.begin_array()
+    for i in 0..SUITES.len() {
+        if run.suites[i].records == 0 { continue }
+        w.begin_object()
+        w.field_str("suite", SUITES[i])
+        write_counts(mut w, run.suites[i])
+        w.end_object()
+    }
+    w.end_array()
+    w.key("points")
+    w.begin_array()
+    for i in 0..CATALOGUE.len() {
+        w.begin_object()
+        w.field_str("point", CATALOGUE[i].0)
+        write_counts(mut w, run.points[i])
+        w.field_bool("bound", bound.any { b => b.point == CATALOGUE[i].0 })
+        w.end_object()
+    }
+    w.end_array()
+    w.key("coverage")
+    w.begin_object()
+    w.field_str("mode", if a.is_partial() { "none" } else if a.coverage_all { "all" } else { "suite" })
+    write_names(mut w, "missing", missing)
+    w.end_object()
+    w.key("constants")
+    w.begin_object()
+    w.field_bool("checked", manifests.checked)
+    write_names(mut w, "differences", manifests.differences)
+    w.end_object()
+    w.field_u64("mismatch_total", run.total.mismatches)
+    w.key("mismatches")
+    w.begin_array()
+    for m in run.mismatches { write_mismatch(mut w, m.0, m.1) }
+    w.end_array()
+    w.field_str("result", if passed { "pass" } else { "fail" })
+    w.end_object()
+    w
+}
+
+priv fn write_counts(mut w: std.json.Writer, c: Counts) {
+    w.field_u64("records", c.records)
+    w.field_u64("mismatches", c.mismatches)
+}
+
+priv fn write_names(mut w: std.json.Writer, key: str, names: Vec<str>) {
+    w.key(key)
+    w.begin_array()
+    for n in names { w.str(n) }
+    w.end_array()
+}
+
+priv fn write_mismatch(mut w: std.json.Writer, at: Place, m: Mismatch) {
+    w.begin_object()
+    w.field_str("file", at.file)
+    w.field_u64("line", at.line)
+    w.field_str("suite", at.suite)
+    w.field_u64("case", at.case)
+    if at.seed is .Some(seed) { w.field_str("seed", seed) }
+    w.field_str("point", at.point)
+    if at.profile is .Some(profile) { w.field_str("profile", profile) }
+    w.field_str("kind", match m.kind { .Bytes => "bytes", .Value => "value", .Outcome => "outcome", .Unbound => "unbound" })
+    if m.member is .Some(member) { w.field_str("member", member) }
+    if m.outcome is .Some(outcome) { w.field_str("outcome", outcome) }
+    if m.offset is .Some(n) { w.field_u64("offset", n) }
+    if m.expected_len is .Some(n) { w.field_u64("expected_len", n) }
+    if m.actual_len is .Some(n) { w.field_u64("actual_len", n) }
+    w.field_str("reproduce", at.reproduce())
+    w.end_object()
+}
+
+// The command line that runs one record or one generated case again (OB-5).
+priv fn Place.reproduce(at: Place) -> str {
+    if at.seed is .Some(seed) {
+        "sanguine-spec gen --suite ${at.suite} --seed $seed --count ${at.case + 1} | sanguine-harness check - --case ${at.case}"
+    } else {
+        "sanguine-harness check ${at.file} --case ${at.case} --point ${at.point}"
+    }
+}

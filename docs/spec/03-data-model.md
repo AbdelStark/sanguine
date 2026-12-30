@@ -434,7 +434,7 @@ context; the owning RFC holds the statement and says how the rule is enforced.
 | PC-1 | Stability of published trace point identifiers | [RFC-0016](../rfcs/RFC-0016-traces-and-differential-conformance.md) |
 | CV-1 to CV-2 | Coverage of catalogue points by committed and generated records | [RFC-0016](../rfcs/RFC-0016-traces-and-differential-conformance.md) |
 | TD-1 to TD-3 | Deterministic generation of traces | [RFC-0016](../rfcs/RFC-0016-traces-and-differential-conformance.md) |
-| CK-1 to CK-5 | Contract of the differential harness | [RFC-0016](../rfcs/RFC-0016-traces-and-differential-conformance.md) |
+| CK-1 to CK-6 | Contract of the differential harness | [RFC-0016](../rfcs/RFC-0016-traces-and-differential-conformance.md) |
 | VP-1 to VP-4 | Vector provenance and verification | [RFC-0017](../rfcs/RFC-0017-kat-harness-and-vector-provenance.md) |
 | KS-1 to KS-8 | Scope classification of official vector groups | [RFC-0017](../rfcs/RFC-0017-kat-harness-and-vector-provenance.md) |
 | KAT-1 to KAT-7 | Replay rules of the known-answer runner | [RFC-0017](../rfcs/RFC-0017-kat-harness-and-vector-provenance.md) |
