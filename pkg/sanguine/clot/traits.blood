@@ -1,0 +1,89 @@
+namespace sanguine.clot
+
+/// The engine that signs for a profile, with its parameter record.
+@derive(Copy)
+pub enum SigEngine {
+    MlDsa { params: sanguine.mldsa.Params }
+    SlhDsa { params: sanguine.slhdsa.Params }
+}
+
+/// The engine that verifies for a profile, with its parameter record.
+@derive(Copy)
+pub enum Verifier {
+    MlDsa { params: sanguine.mldsa.Params }
+    SlhDsa { params: sanguine.slhdsa.Params }
+    Shrincs { params: sanguine.shrincs.Params }
+}
+
+/// Signing without state: the 15 profiles of ML-DSA and SLH-DSA.
+pub trait SigProfile { fn sig() -> SigEngine; }
+
+/// Signing with a `VeinState`: SHRINCS. `ShrincsPlusRef` gets its instances with its parameter record.
+pub trait VeinProfile { fn vein() -> sanguine.shrincs.Params; }
+
+/// Verification: every signature profile.
+pub trait VerifyProfile { fn verifier() -> Verifier; }
+
+// ML-DSA-44
+impl SigProfile for sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa> { fn sig() -> SigEngine { .MlDsa { params: sanguine.mldsa.ml_dsa_44() } } }
+impl VerifyProfile for sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa> { fn verifier() -> Verifier { .MlDsa { params: sanguine.mldsa.ml_dsa_44() } } }
+
+// ML-DSA-65
+impl SigProfile for sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa> { fn sig() -> SigEngine { .MlDsa { params: sanguine.mldsa.ml_dsa_65() } } }
+impl VerifyProfile for sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa> { fn verifier() -> Verifier { .MlDsa { params: sanguine.mldsa.ml_dsa_65() } } }
+
+// ML-DSA-87
+impl SigProfile for sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa> { fn sig() -> SigEngine { .MlDsa { params: sanguine.mldsa.ml_dsa_87() } } }
+impl VerifyProfile for sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa> { fn verifier() -> Verifier { .MlDsa { params: sanguine.mldsa.ml_dsa_87() } } }
+
+// SLH-DSA-SHA2-128s
+impl SigProfile for sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S> { fn sig() -> SigEngine { .SlhDsa { params: sanguine.slhdsa.slh_dsa_sha2_128s() } } }
+impl VerifyProfile for sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S> { fn verifier() -> Verifier { .SlhDsa { params: sanguine.slhdsa.slh_dsa_sha2_128s() } } }
+
+// SLH-DSA-SHAKE-128s
+impl SigProfile for sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeS> { fn sig() -> SigEngine { .SlhDsa { params: sanguine.slhdsa.slh_dsa_shake_128s() } } }
+impl VerifyProfile for sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeS> { fn verifier() -> Verifier { .SlhDsa { params: sanguine.slhdsa.slh_dsa_shake_128s() } } }
+
+// SLH-DSA-SHA2-128f
+impl SigProfile for sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F> { fn sig() -> SigEngine { .SlhDsa { params: sanguine.slhdsa.slh_dsa_sha2_128f() } } }
+impl VerifyProfile for sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F> { fn verifier() -> Verifier { .SlhDsa { params: sanguine.slhdsa.slh_dsa_sha2_128f() } } }
+
+// SLH-DSA-SHAKE-128f
+impl SigProfile for sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF> { fn sig() -> SigEngine { .SlhDsa { params: sanguine.slhdsa.slh_dsa_shake_128f() } } }
+impl VerifyProfile for sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF> { fn verifier() -> Verifier { .SlhDsa { params: sanguine.slhdsa.slh_dsa_shake_128f() } } }
+
+// SLH-DSA-SHA2-192s
+impl SigProfile for sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S> { fn sig() -> SigEngine { .SlhDsa { params: sanguine.slhdsa.slh_dsa_sha2_192s() } } }
+impl VerifyProfile for sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S> { fn verifier() -> Verifier { .SlhDsa { params: sanguine.slhdsa.slh_dsa_sha2_192s() } } }
+
+// SLH-DSA-SHAKE-192s
+impl SigProfile for sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeS> { fn sig() -> SigEngine { .SlhDsa { params: sanguine.slhdsa.slh_dsa_shake_192s() } } }
+impl VerifyProfile for sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeS> { fn verifier() -> Verifier { .SlhDsa { params: sanguine.slhdsa.slh_dsa_shake_192s() } } }
+
+// SLH-DSA-SHA2-192f
+impl SigProfile for sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F> { fn sig() -> SigEngine { .SlhDsa { params: sanguine.slhdsa.slh_dsa_sha2_192f() } } }
+impl VerifyProfile for sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F> { fn verifier() -> Verifier { .SlhDsa { params: sanguine.slhdsa.slh_dsa_sha2_192f() } } }
+
+// SLH-DSA-SHAKE-192f
+impl SigProfile for sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF> { fn sig() -> SigEngine { .SlhDsa { params: sanguine.slhdsa.slh_dsa_shake_192f() } } }
+impl VerifyProfile for sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF> { fn verifier() -> Verifier { .SlhDsa { params: sanguine.slhdsa.slh_dsa_shake_192f() } } }
+
+// SLH-DSA-SHA2-256s
+impl SigProfile for sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S> { fn sig() -> SigEngine { .SlhDsa { params: sanguine.slhdsa.slh_dsa_sha2_256s() } } }
+impl VerifyProfile for sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S> { fn verifier() -> Verifier { .SlhDsa { params: sanguine.slhdsa.slh_dsa_sha2_256s() } } }
+
+// SLH-DSA-SHAKE-256s
+impl SigProfile for sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeS> { fn sig() -> SigEngine { .SlhDsa { params: sanguine.slhdsa.slh_dsa_shake_256s() } } }
+impl VerifyProfile for sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeS> { fn verifier() -> Verifier { .SlhDsa { params: sanguine.slhdsa.slh_dsa_shake_256s() } } }
+
+// SLH-DSA-SHA2-256f
+impl SigProfile for sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F> { fn sig() -> SigEngine { .SlhDsa { params: sanguine.slhdsa.slh_dsa_sha2_256f() } } }
+impl VerifyProfile for sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F> { fn verifier() -> Verifier { .SlhDsa { params: sanguine.slhdsa.slh_dsa_sha2_256f() } } }
+
+// SLH-DSA-SHAKE-256f
+impl SigProfile for sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF> { fn sig() -> SigEngine { .SlhDsa { params: sanguine.slhdsa.slh_dsa_shake_256f() } } }
+impl VerifyProfile for sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF> { fn verifier() -> Verifier { .SlhDsa { params: sanguine.slhdsa.slh_dsa_shake_256f() } } }
+
+// SHRINCS (BIP-363 draft 0.2.0)
+impl VeinProfile for sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs> { fn vein() -> sanguine.shrincs.Params { sanguine.shrincs.baseline() } }
+impl VerifyProfile for sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs> { fn verifier() -> Verifier { .Shrincs { params: sanguine.shrincs.baseline() } } }

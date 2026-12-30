@@ -1,0 +1,31 @@
+namespace sanguine.clot
+
+// Every arm is a stand-in: it traps until the engine of its scheme exists (RFC-0003, rollout step 2).
+
+/// Signs with fresh randomness. ML-DSA: FIPS 204 Algorithm 2, which draws `(MlDsaRnd, 32)`. SLH-DSA: FIPS 205
+/// Algorithm 22, which draws `(SlhAddRnd, n)`.
+pub fn seal<P: sanguine.pulse.Encoding + SigProfile>(sk: sanguine.pulse.SecretKey<P>, message: [u8], ctx: Context) -> Signature<P>
+    needs { sanguine.marrow.Marrow } fails { sanguine.marrow.Error, sanguine.Fault } {
+    match SigProfile.sig<P>() {
+        .MlDsa { .. } => { assert false },
+        .SlhDsa { .. } => { assert false },
+    }
+}
+
+/// The deterministic variant of the same algorithms. Equal inputs give equal signatures.
+pub fn seal_deterministic<P: sanguine.pulse.Encoding + SigProfile>(sk: sanguine.pulse.SecretKey<P>, message: [u8], ctx: Context) -> Signature<P>
+    fails { sanguine.Fault } {
+    match SigProfile.sig<P>() {
+        .MlDsa { .. } => { assert false },
+        .SlhDsa { .. } => { assert false },
+    }
+}
+
+/// `false` for every invalid signature, whatever the reason.
+pub fn verify<P: sanguine.pulse.Encoding + VerifyProfile>(vk: sanguine.pulse.PublicKey<P>, message: [u8], ctx: Context, sig: Signature<P>) -> bool {
+    match VerifyProfile.verifier<P>() {
+        .MlDsa { .. } => { assert false },
+        .SlhDsa { .. } => { assert false },
+        .Shrincs { .. } => { assert false },
+    }
+}
