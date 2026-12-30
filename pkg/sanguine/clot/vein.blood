@@ -1,0 +1,46 @@
+namespace sanguine.clot
+
+/// The name of a set of one-time keys: the stateful root of a SHRINCS key, which is bytes 66 to 81 of the secret key
+/// and bytes 32 to 47 of the public key. Two keys with the same root share one counter.
+@derive(Copy, Eq, Show)
+pub struct KeyId { pub raw: [u8; 16] }
+
+@derive(Copy, Eq, Show)
+pub enum Enrollment {
+    /// The store had no record of the key and now has one, at counter 0.
+    Enrolled
+    /// The store has a record of the key and did not change it.
+    Known
+    /// The store has no record of the key and did not make one.
+    Refused
+}
+
+/// Each answer but `Reserved` sends the signature to the stateless path.
+@derive(Copy, Eq, Show)
+pub enum Reservation {
+    /// The caller may make one stateful signature at this counter. The store already holds the next one.
+    Reserved { counter: u64 }
+    /// The store has no record of the key, or knows that it lost it.
+    Missing
+    /// A write was not confirmed, or the record may not be the latest. Permanent for the key.
+    Uncertain
+    /// Every counter was given out. Permanent for the key.
+    Exhausted
+}
+
+/// The counters of the one-time keys. No operation fails: what follows from an error of the storage is for the library
+/// to decide, so it is an answer (EM-3). No operation sets a counter back (SG-3). A layer must keep VS-1 to VS-7 of
+/// RFC-0013. Above all, `Reserved` never repeats a counter of a key, and any doubt is `Missing` or `Uncertain`.
+pub service VeinState {
+    /// Makes a record for a new key with `capacity` leaves. It never resets a record that exists. Only key generation
+    /// calls it: an imported key may have signed elsewhere, and its counters would repeat (EN-1).
+    fn enroll(key: KeyId, capacity: u64) -> Enrollment;
+    /// Takes the next counter. The step past it is stored before the answer is given.
+    fn reserve(key: KeyId) -> Reservation;
+}
+
+/// For a deployment without storage that it can trust. It holds nothing, so every signature is stateless.
+pub layer VeinState.Absent: VeinState {
+    fn enroll(_key: KeyId, _capacity: u64) -> Enrollment { .Refused }
+    fn reserve(_key: KeyId) -> Reservation { .Missing }
+}

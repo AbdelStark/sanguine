@@ -1,0 +1,12 @@
+namespace sanguine.clot
+
+test "vein.absent: no key is enrolled and none has a counter" {
+    let key = KeyId { raw: [7; 16] }
+    provide { VeinState.Absent } {
+        assert VeinState.reserve(key) == .Missing
+        for capacity in [0u64, 4] {
+            assert VeinState.enroll(key, capacity) == .Refused
+            assert VeinState.reserve(key) == .Missing
+        }
+    }
+}
