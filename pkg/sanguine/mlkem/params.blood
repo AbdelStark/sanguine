@@ -1,0 +1,20 @@
+namespace sanguine.mlkem
+
+/// One row of FIPS 203 Table 2. The three constructors are the only source of a record.
+@derive(Copy, Eq, Show)
+pub struct Params { priv k: u64, priv eta1: u64, priv eta2: u64, priv du: u64, priv dv: u64 }
+
+pub fn ml_kem_512() -> Params { Params { k: 2, eta1: 3, eta2: 2, du: 10, dv: 4 } }
+
+pub fn ml_kem_768() -> Params { Params { k: 3, eta1: 2, eta2: 2, du: 10, dv: 4 } }
+
+pub fn ml_kem_1024() -> Params { Params { k: 4, eta1: 2, eta2: 2, du: 11, dv: 5 } }
+
+/// Bytes of an encapsulation key.
+pub fn Params.ek_len(p: Params) -> u64 { 384 * p.k + 32 }
+
+/// Bytes of a decapsulation key.
+pub fn Params.dk_len(p: Params) -> u64 { 768 * p.k + 96 }
+
+/// Bytes of a ciphertext.
+pub fn Params.ct_len(p: Params) -> u64 { 32 * (p.du * p.k + p.dv) }
