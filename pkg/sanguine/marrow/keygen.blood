@@ -44,3 +44,8 @@ pub fn keygen<P: sanguine.pulse.Encoding + sanguine.pulse.Scheme>() -> (sanguine
     sanguine.pulse.Scheme.derive<P>(seed.expose(), mut secret.expose_mut(), mut public)?
     sanguine.pulse.mint<P>(move secret, move public)
 }
+
+/// A new SHRINCS key pair with the one-time keys of `structure`. It also enrols the key in `VeinState`. The key is
+/// valid whatever the layer answers: without a record it signs on the stateless path.
+// Stand-in: it traps until the engine exists (RFC-0013, rollout step 2).
+pub fn keygen_vein<P: sanguine.pulse.Encoding + sanguine.clot.VeinProfile>(structure: sanguine.clot.Structure) -> (sanguine.pulse.SecretKey<P>, sanguine.pulse.PublicKey<P>) needs { Marrow, sanguine.clot.VeinState } fails { Error } { assert false }

@@ -3,10 +3,12 @@
 # function | type bounds | needs | fails
 # Names are full. `*` stands for any characters. A row with the full name comes before a row with `*`.
 sanguine.marrow.keygen | P: sanguine.pulse.Encoding + sanguine.pulse.Scheme | sanguine.marrow.Marrow | sanguine.marrow.Error, sanguine.Fault
+sanguine.marrow.keygen_vein | P: sanguine.pulse.Encoding + sanguine.clot.VeinProfile | sanguine.marrow.Marrow, sanguine.clot.VeinState | sanguine.marrow.Error
 sanguine.pulse.transfuse | P: sanguine.pulse.Encoding + sanguine.pulse.KemProfile | sanguine.marrow.Marrow | sanguine.marrow.Error, sanguine.Fault
 sanguine.pulse.absorb | P: sanguine.pulse.Encoding + sanguine.pulse.KemProfile | none | sanguine.Fault
 sanguine.clot.seal | P: sanguine.pulse.Encoding + sanguine.clot.SigProfile | sanguine.marrow.Marrow | sanguine.marrow.Error, sanguine.Fault
 sanguine.clot.seal_deterministic | P: sanguine.pulse.Encoding + sanguine.clot.SigProfile | none | sanguine.Fault
+sanguine.clot.seal_vein | P: sanguine.pulse.Encoding + sanguine.clot.VeinProfile | sanguine.marrow.Marrow, sanguine.clot.VeinState | sanguine.marrow.Error, sanguine.Fault
 sanguine.clot.verify | P: sanguine.pulse.Encoding + sanguine.clot.VerifyProfile | none | none
 sanguine.pulse.PublicKey.from_bytes | P: sanguine.pulse.Encoding | sanguine.assay.Assay | sanguine.assay.Rejected
 sanguine.pulse.SecretKey.from_bytes | P: sanguine.pulse.Encoding | sanguine.assay.Assay | sanguine.assay.Rejected

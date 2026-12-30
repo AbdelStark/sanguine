@@ -1,0 +1,7 @@
+// expect: privacy_violation
+namespace neg.forged_leaf_token
+
+pub fn main() {}
+
+// Only an answer of `VeinState` makes a token.
+fn forge(key: sanguine.clot.KeyId) -> sanguine.clot.LeafToken { sanguine.clot.LeafToken { key, counter: 0 } }

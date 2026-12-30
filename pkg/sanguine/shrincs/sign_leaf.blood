@@ -1,0 +1,12 @@
+namespace sanguine.shrincs
+
+// The stateful signature at `leaf`. Two calls for one leaf of a key reveal its one-time key, so only the bridge in
+// `clot/vein_seal.blood` calls this (OT-1, CO-1). It returns the length that it wrote.
+// Stand-in until the engine exists (RFC-0013, rollout step 2): the first byte is right, zeros follow, and no fault
+// occurs. Its output does not leave the library, because `seal_vein` traps.
+priv fn sign_leaf(params: Params, sk: [u8], leaf: Leaf, message: [u8], ctx: [u8], mut out: [u8]) -> u64 fails { sanguine.Fault } {
+    let len = signature_len(params, leaf.height) ?? 0
+    for i in 0..len { out[i] = 0 }
+    out[0] = leaf.height
+    len
+}

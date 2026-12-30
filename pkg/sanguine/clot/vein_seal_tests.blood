@@ -1,0 +1,57 @@
+namespace sanguine.clot
+
+// A key of an unbalanced tree of depth 2, so with three leaves. Its root is 16 times `id`.
+fn key_bytes(id: u8) -> Vec<u8> {
+    let sk = Vec.filled<u8>(82, id)
+    sk[64] = 0
+    sk[65] = 2
+    sk
+}
+
+// The path that `route` takes, after a check of the first byte and the length. `first` is the expected first byte.
+fn path_of(sk: [u8], first: u8) -> Path
+    needs { std.test.Asserts, sanguine.marrow.Marrow, VeinState } fails { sanguine.marrow.Error, sanguine.Fault } {
+    let (out, path) = route(sanguine.shrincs.baseline(), 5777, sk, [1u8, 2, 3], Context.empty())?
+    assert out[0] == first
+    assert sanguine.shrincs.signature_len(sanguine.shrincs.baseline(), first) == .Some(out.len())
+    path
+}
+
+test "signer.route.paths: the answer of the state layer alone decides the path" {
+    provide { VeinState.Volatile, sanguine.marrow.Marrow.KatReplay } {
+        for i in 0u8..5 { sanguine.marrow.Marrow.ReplayControl.feed(.ShrincsOptRand, [i; 16]) }
+
+        let used = key_bytes(1)
+        assert VeinState.enroll(KeyId { raw: [1; 16] }, 3) == .Enrolled
+        assert path_of(used, 254)? == .Stateful { counter: 0 }
+        assert path_of(used, 253)? == .Stateful { counter: 1 }
+        assert path_of(used, 253)? == .Stateful { counter: 2 }
+        assert path_of(used, 255)? == .Stateless { reason: .Exhausted }
+
+        assert path_of(key_bytes(2), 255)? == .Stateless { reason: .Missing }
+
+        let lost = KeyId { raw: [3; 16] }
+        assert VeinState.enroll(lost, 3) == .Enrolled
+        VeinState.VolatileControl.lose(lost)
+        assert path_of(key_bytes(3), 255)? == .Stateless { reason: .Missing }
+
+        let doubtful = KeyId { raw: [4; 16] }
+        assert VeinState.enroll(doubtful, 3) == .Enrolled
+        VeinState.VolatileControl.mark_uncertain(doubtful)
+        assert path_of(key_bytes(4), 255)? == .Stateless { reason: .Uncertain }
+
+        // A record with more counters than the tree has leaves. The counter is used up all the same.
+        let long = KeyId { raw: [5; 16] }
+        assert VeinState.enroll(long, 8) == .Enrolled
+        assert VeinState.VolatileControl.seek(long, 3)
+        assert path_of(key_bytes(5), 255)? == .Stateless { reason: .OutOfRange }
+        assert VeinState.VolatileControl.peek(long) == .Some(4)
+    }
+}
+
+test "signer.key_id: the identifier is bytes 66 to 81 of the key" {
+    let sk = Vec.filled<u8>(82, 0u8)
+    for i in 0u64..82 { sk[i] = i.to_u8() }
+    let id = key_id(sk)
+    for i in 0u64..16 { assert id.raw[i] == (66 + i).to_u8() }
+}

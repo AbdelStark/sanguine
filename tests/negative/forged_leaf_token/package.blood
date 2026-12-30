@@ -1,0 +1,7 @@
+Package {
+    name: "neg.forged_leaf_token"
+    version: "0.0.0"
+    entry: "neg.forged_leaf_token.main"
+    caps: []
+    deps: [Dep { name: "sanguine" }]
+}
