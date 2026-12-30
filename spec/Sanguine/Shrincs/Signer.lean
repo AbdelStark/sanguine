@@ -3,7 +3,7 @@ import Sanguine.Shrincs.LeafSelect
 /-! The state of a SHRINCS signer: the `VeinState` contract, as the operation table of RFC-0013 gives it
 for `VeinState.Volatile`, and the choice between the stateful and the stateless path. -/
 
-namespace Sanguine.Shrincs
+namespace Sanguine.Shrincs.Signer
 
 /-- A name for a key. The model only compares names. -/
 abbrev KeyId := Nat
@@ -179,4 +179,4 @@ example :
     let st := (run baselineLeaf .empty [.enroll 1 3, .lose 1, .failNextWrite]).1
     (reserve st 1).1 = .missing ∧ (reserve st 1).2.failNext = true := by decide
 
-end Sanguine.Shrincs
+end Sanguine.Shrincs.Signer
