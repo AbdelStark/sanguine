@@ -525,9 +525,10 @@ Rule AX-2: the following are banned.
 | Construct | Banned in | Reason |
 |---|---|---|
 | `sorry` | every `.lean` file under `spec/` | Unproved claim |
-| `native_decide` | every file | Adds the compiler to the trusted base of a theorem and an axiom per use |
+| `native_decide`, `decide +native`, `bv_decide` | every file | Adds the compiler to the trusted base of a theorem and an axiom per use |
 | `axiom` declarations | every file | Unchecked assumption |
 | `unsafe`, `@[implemented_by]`, `@[extern]` | every file | The executable would run code other than the definition the theorems and reviews are about |
+| `debug.skipKernelTC` | every file | Accepts a proof that the kernel has not checked |
 | `partial`, `while`, `repeat` | specification and proof modules | Opaque or non-structural definitions (LM-1) |
 
 The gate `tools/gate/axioms` has three layers and reports violations as
@@ -541,10 +542,13 @@ The gate `tools/gate/axioms` has three layers and reports violations as
 
 The audit layer parses lines of the form `'<name>' depends on axioms: [<list>]` and accepts
 `'<name>' does not depend on any axioms`. It fails if a name is absent from the output or its
-list is not a subset of AX-1. The scan matches whole tokens outside comments and string literals.
+list is not a subset of AX-1. Before it runs, `Audit.lean` must consist of the import and the eight
+`#print axioms` lines of `tools/gate/axioms.theorems` and nothing else, so that it cannot print a
+result of its own. A package that violates LP-1 is scanned but not built, because `lake` would fetch
+what it names. The scan matches whole tokens outside comments and string literals.
 Exit codes: 0 pass, 1 violation, 2 the gate could not run (for example no toolchain).
 
-On a pass the gate writes `axioms.json`: an array with one object per required theorem, in the
+On a pass the gate writes `spec/.lake/axioms.json`: an array with one object per required theorem, in the
 order of the table under [Required theorems](#required-theorems), each with the members `name`
 and `axioms`. The report, its publication by the `lean` job and its test `gate.axioms.report`
 are defined in [RFC-0021](RFC-0021-ci-gates-and-change-isolation.md); the site publishes the

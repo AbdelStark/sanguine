@@ -1,0 +1,9 @@
+# The required theorems of RFC-0015, in the order of its table, all in namespace Sanguine.Proofs.
+ntt_inverse_3329
+ntt_inverse_8380417
+mlkem_decaps_deterministic
+mlkem_implicit_rejection
+shrincs_counter_monotonic
+shrincs_no_reuse
+shrincs_fallback_on_degraded
+shrincs_leaf_select_injective

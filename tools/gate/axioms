@@ -1,0 +1,133 @@
+#!/usr/bin/env node
+// Checks that the Lean package builds without warnings, that the required theorems rest on the permitted
+// axioms, and that no banned construct or dependency occurs (AX-1, AX-2 and LP-1 of RFC-0015).
+// Usage: axioms [--root DIR]    Exit: 0 passed, 1 violation, 2 could not run.
+// Prints the axioms of each theorem, and on success writes them to spec/.lake/axioms.json.
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+
+class CannotRun extends Error {}
+const here = dirname(process.argv[1]);
+const TOOLCHAIN = "leanprover/lean4:v4.37.0";
+const PERMITTED = ["propext", "Classical.choice", "Quot.sound"];
+const BANNED = ["sorry", "native_decide", "+native", "bv_decide", "axiom", "unsafe", "implemented_by", "extern", "skipKernelTC"];
+const NOT_TOTAL = ["partial", "while", "repeat"];
+let violations = 0;
+
+function fail(path, line, message) {
+  console.error(`spec/${path}:${line}: axioms: ${message}`);
+  violations++;
+}
+
+// Replaces comments (nested), strings and character literals of Lean source by spaces.
+function code(text) {
+  // A quote after an identifier character belongs to the identifier, as in x'.
+  const literal = /"(?:\\[^]|[^"\\])*"|(?<![\w'!?])'(?:\\.[^'\n]*|[^'\\\n])'|--[^\n]*/uy;
+  let out = "";
+  for (let i = 0; i < text.length; ) {
+    let end = i;
+    if (text.startsWith("/-", i)) {
+      let depth = 0;
+      do {
+        const mark = text.slice(end, end + 2);
+        depth += { "/-": 1, "-/": -1 }[mark] ?? 0;
+        end += mark === "/-" || mark === "-/" ? 2 : 1;
+      } while (depth && end < text.length);
+    } else {
+      literal.lastIndex = i;
+      end += literal.exec(text)?.[0].length ?? 0;
+    }
+    if (end === i) out += text[i++];
+    else {
+      out += text.slice(i, end).replace(/[^\n]/g, " ");
+      i = end;
+    }
+  }
+  return out;
+}
+
+function checkPackage(spec) {
+  const read = (file) => {
+    if (!existsSync(join(spec, file))) throw new CannotRun(`no spec/${file}`);
+    return readFileSync(join(spec, file), "utf8");
+  };
+  if (existsSync(join(spec, "lakefile.lean"))) fail("lakefile.lean", 0, "LP-1 the package is configured by lakefile.toml only");
+  if (read("lean-toolchain").trim() !== TOOLCHAIN) fail("lean-toolchain", 1, `LP-1 the toolchain is not ${TOOLCHAIN}`);
+  read("lakefile.toml").split("\n").forEach((l, i) => {
+    if (/\brequire\b/.test(l.replace(/#.*/, ""))) fail("lakefile.toml", i + 1, "LP-1 require");
+  });
+  const packages = JSON.parse(read("lake-manifest.json")).packages;
+  if (!Array.isArray(packages) || packages.length) fail("lake-manifest.json", 0, "LP-1 packages is not empty");
+}
+
+function scan(spec) {
+  const files = readdirSync(spec, { recursive: true }).filter((f) => f.endsWith(".lean") && !f.startsWith(".lake/")).sort();
+  for (const file of files) {
+    const tooling = file.startsWith("Sanguine/Trace/") || file === "Main.lean" || file === "Audit.lean";
+    const tokens = tooling ? BANNED : [...BANNED, ...NOT_TOTAL];
+    const pattern = new RegExp(`(?<![\\w.'«])(?:${tokens.map((t) => t.replace("+", "\\+")).join("|")})(?![\\w'])`, "g");
+    // An option is written with a dotted name.
+    const text = code(readFileSync(join(spec, file), "utf8")).replaceAll("debug.skipKernelTC", "      skipKernelTC");
+    text.split("\n").forEach((l, i) => {
+      for (const m of l.matchAll(pattern)) fail(file, i + 1, `AX-2 ${m[0]}`);
+    });
+  }
+}
+
+function build(spec) {
+  const r = spawnSync("lake", ["build", "--wfail"], { cwd: spec, encoding: "utf8", maxBuffer: 1 << 28 });
+  if (r.status === 0) return;
+  const found = [...(r.stdout + r.stderr).matchAll(/^(warning|error): ([^\s:]+\.lean):(\d+):\d+: (.*)$/gm)];
+  for (const [, kind, path, line, message] of found) fail(path, line, `build ${kind}: ${message}`);
+  if (!found.length) fail("lakefile.toml", 0, `build failed: ${(r.stdout + r.stderr).trim().split("\n").slice(-3).join(" / ")}`);
+}
+
+function audit(spec, theorems) {
+  const file = readFileSync(join(spec, "Audit.lean"), "utf8");
+  const expected = ["import Sanguine.Proofs", ...theorems.map((t) => `#print axioms ${t}`)];
+  if (code(file).split("\n").map((l) => l.trim()).filter(Boolean).join("\n") !== expected.join("\n")) return fail("Audit.lean", 0, "AX-1 the file does not print the axioms of exactly the required theorems");
+
+  const r = spawnSync("lake", ["env", "lean", "Audit.lean"], { cwd: spec, encoding: "utf8", maxBuffer: 1 << 28 });
+  const output = r.stdout + r.stderr;
+  if (/object file .* does not exist/.test(output)) return fail("Audit.lean", 0, "AX-1 no theorem can be audited: the proof library did not build");
+  return theorems.map((name) => {
+    const line = file.split("\n").indexOf(`#print axioms ${name}`) + 1;
+    const quoted = `'${name.replaceAll(".", "\\.")}'`;
+    const list = new RegExp(`^${quoted} depends on axioms: \\[([^\\]]*)\\]`, "m").exec(output)?.[1];
+    if (list === undefined && !new RegExp(`^${quoted} does not depend on any axioms`, "m").test(output)) {
+      fail("Audit.lean", line, `AX-1 ${name} is missing`);
+      console.log(`${name}: missing`);
+      return null;
+    }
+    const axioms = (list ?? "").split(",").map((a) => a.trim()).filter(Boolean);
+    const other = axioms.filter((a) => !PERMITTED.includes(a));
+    if (other.length) fail("Audit.lean", line, `AX-1 ${name} depends on ${other.join(", ")}`);
+    console.log(`${name}: ${axioms.join(", ") || "no axioms"}`);
+    return { name, axioms };
+  });
+}
+
+try {
+  const args = process.argv.slice(2);
+  if (args.length && (args.length !== 2 || args[0] !== "--root")) throw new CannotRun("usage: axioms [--root DIR]");
+  const spec = join(args[1] ?? join(here, "../.."), "spec");
+  if (!existsSync(spec)) throw new CannotRun(`no directory ${spec}`);
+  const theorems = readFileSync(join(here, "axioms.theorems"), "utf8").split("\n").filter((l) => l && !l.startsWith("#")).map((l) => `Sanguine.Proofs.${l}`);
+
+  checkPackage(spec);
+  // A package that violates LP-1 is not built: lake would fetch its dependency or its toolchain.
+  const buildable = violations === 0;
+  scan(spec);
+  if (buildable) {
+    const lake = spawnSync("lake", ["--version"], { cwd: spec, encoding: "utf8" });
+    if (lake.error || lake.status !== 0) throw new CannotRun(`lake: ${lake.error?.message ?? lake.stderr.trim()}`);
+    build(spec);
+    const report = audit(spec, theorems);
+    if (!violations) writeFileSync(join(spec, ".lake/axioms.json"), JSON.stringify(report, null, 2) + "\n");
+  }
+} catch (e) {
+  console.error(`axioms: ${e.message}`);
+  process.exit(2);
+}
+process.exit(violations ? 1 : 0);

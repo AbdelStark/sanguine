@@ -74,7 +74,9 @@ test `wasm.abi.no_trap_fuzz` runs unchanged in every plan. RISK (R-5): the night
 before any timing exists. Resolution: the nightly issue records the measured time and adjusts
 the count in the workflow and in this table.
 
-A pull-request run cancels an older run of the same pull request. Runs on `main` are never
+A pull-request run cancels an older run of the same pull request and the same event action. The
+action is part of the group because opening a pull request with a label starts an `opened` and a
+`labeled` run at once, and a cancelled run leaves its required checks unmet. Runs on `main` are never
 cancelled. All jobs run on every pull request; no path filter skips a job.
 
 ### Job graph
