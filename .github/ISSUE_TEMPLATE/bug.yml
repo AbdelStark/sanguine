@@ -1,0 +1,50 @@
+name: Bug
+description: Wrong output, a trap, a failing check or a wrong statement in the documents.
+title: "[area] "
+labels: ["type:bug"]
+body:
+  - type: markdown
+    attributes:
+      value: A defect that affects security goes through private vulnerability reporting instead.
+  - type: input
+    id: profile
+    attributes:
+      label: Profile
+      description: For example ML-KEM-768, or the gate, tool or page concerned.
+    validations:
+      required: true
+  - type: input
+    id: target
+    attributes:
+      label: Target
+      description: Native (with the platform) or Wasm (with the host).
+    validations:
+      required: true
+  - type: input
+    id: commit
+    attributes:
+      label: Commit
+      description: The commit of sanguine and the output of `tools/pins/check`.
+    validations:
+      required: true
+  - type: input
+    id: seed
+    attributes:
+      label: Seed
+      description: Differential seed, replay seed or script, or none. Never paste a secret that protects something real.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction command
+      description: The exact command. Reports of the conformance harness print one.
+    validations:
+      required: true
+  - type: textarea
+    id: behaviour
+    attributes:
+      label: Expected and observed
+      description: What should have happened, by which standard, section or RFC, and what happened.
+    validations:
+      required: true
