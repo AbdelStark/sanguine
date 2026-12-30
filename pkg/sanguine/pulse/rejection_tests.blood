@@ -8,11 +8,10 @@ priv struct Refusing {}
 impl Encoding for Refusing {
     fn id() -> ProfileId { ProfileId { code: 0 } }
     fn sizes() -> Sizes { Sizes { public_key: 1, secret_key: 1, ciphertext: 0, signature_min: 0, signature_max: 0, seed: 0 } }
-    fn check_public(bytes: [u8]) -> Option<sanguine.assay.Rejection> { .Some(.EncapsKeyModulus { coefficient: bytes[0].to_u64() }) }
+    fn check_public(bytes: [u8]) -> Option<sanguine.assay.Rejection> { .None }
     fn check_secret(bytes: [u8]) -> Option<sanguine.assay.Rejection> {
         match bytes[0] {
-            0 => .Some(.DecapsKeyHash),
-            1 => .Some(.SecretKeyInconsistent),
+            0 => .Some(.SecretKeyInconsistent),
             shape => .Some(.StructureShape { shape }),
         }
     }
@@ -34,7 +33,8 @@ fn balanced(depth: u8) -> Option<sanguine.assay.Rejected> needs { sanguine.assay
     match try sanguine.clot.Structure.balanced(depth) { .Ok(_) => .None, .Err(e) => .Some(e) }
 }
 
-// The rows of RFC-0006 that a length or a constructor of `clot` decides, then one for each check without an engine.
+// The rows of RFC-0006 that a length or a constructor of `clot` decides, then the checks of ML-KEM keys, then one row
+// for each check without an engine.
 fn reasons() -> Vec<(sanguine.assay.Class, sanguine.assay.Rejection)> {
     [
         (.Length, .PublicKeyLength { got: 1183, want: 1184 }),
@@ -48,13 +48,15 @@ fn reasons() -> Vec<(sanguine.assay.Class, sanguine.assay.Rejection)> {
         (.Structure, .StructureDepth { shape: 1, depth: 21 }),
         (.Encoding, .EncapsKeyModulus { coefficient: 5 }),
         (.Encoding, .DecapsKeyHash),
+        (.Encoding, .DecapsKeyHash),
         (.Encoding, .SecretKeyInconsistent),
         (.Structure, .StructureShape { shape: 2 }),
     ]
 }
 
 // The answers to the inputs of `reasons`, in its order.
-fn answers() -> Vec<Option<sanguine.assay.Rejected>> needs { std.test.Asserts, sanguine.assay.Assay } {
+fn answers() -> Vec<Option<sanguine.assay.Rejected>> needs { std.test.Asserts, sanguine.assay.Assay } fails { sanguine.Fault } {
+    let x = exchange<Profile<TypeA, RhNeg, MlKem>>()?
     let bytes = std.rand.stream_bytes(73, 5778)
     [
         public<Profile<TypeA, RhNeg, MlKem>>(bytes[0..1183]),
@@ -66,9 +68,11 @@ fn answers() -> Vec<Option<sanguine.assay.Rejected>> needs { std.test.Asserts, s
         context(bytes[0..256]),
         unbalanced(0),
         balanced(21),
-        public<Refusing>([5]),
+        public<Profile<TypeA, RhNeg, MlKem>>(with_coefficient(x.ek, 5, 3329)),
+        // The stored hash, then the embedded key.
+        secret<Profile<TypeA, RhNeg, MlKem>>(flipped(x.dk, 2336, 0)),
+        secret<Profile<TypeA, RhNeg, MlKem>>(flipped(x.dk, 1152, 0)),
         secret<Refusing>([0]),
-        secret<Refusing>([1]),
         secret<Refusing>([2]),
     ]
 }
@@ -92,12 +96,12 @@ fn number(why: sanguine.assay.Rejection) -> u64 {
 test "assay.strict_vs_audit: both layers give the class, and only the audit layer the reason and a log" {
     let rows = reasons()
     provide { sanguine.assay.Assay.Strict } {
-        let got = answers()
+        let got = answers()?
         assert got.len() == rows.len()
         for i in 0..rows.len() { assert got[i] == .Some(sanguine.assay.Rejected { class: rows[i].0, detail: .None }) }
     }
     provide { sanguine.assay.Assay.Audit } {
-        let got = answers()
+        let got = answers()?
         assert got.len() == rows.len()
         for i in 0..rows.len() { assert got[i] == .Some(sanguine.assay.Rejected { class: rows[i].0, detail: .Some(rows[i].1) }) }
 
@@ -113,13 +117,18 @@ test "assay.strict_vs_audit: both layers give the class, and only the audit laye
     }
 }
 
-test "assay.first_failure: a key of the wrong length with a wrong coefficient is refused once, for its length" {
+test "assay.first_failure: a key with two faults is refused once, for the first" {
     let key = Vec.filled<u8>(1183, 0u8)
     // The first coefficient is 3329, in 12 bits with the low byte first.
     key[0] = 0x01
     key[1] = 0x0d
     provide { sanguine.assay.Assay.Audit } {
         assert public<Profile<TypeA, RhNeg, MlKem>>(key) == refusal(.Length, .PublicKeyLength { got: 1183, want: 1184 })
+        assert sanguine.assay.Assay.AuditControl.count() == 1
+    }
+    let two = with_coefficient(with_coefficient(exchange<Profile<TypeA, RhNeg, MlKem>>()?.ek, 9, 3329), 5, 3329)
+    provide { sanguine.assay.Assay.Audit } {
+        assert public<Profile<TypeA, RhNeg, MlKem>>(two) == refusal(.Encoding, .EncapsKeyModulus { coefficient: 5 })
         assert sanguine.assay.Assay.AuditControl.count() == 1
     }
 }
