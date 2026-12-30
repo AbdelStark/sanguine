@@ -1,0 +1,62 @@
+# Contributing
+
+[SPEC.md](SPEC.md) is the entry point: it links the specification section and the RFC behind every part of the code. An issue states what to build and how it is checked; the RFC it names states how. A change that contradicts an RFC amends the RFC in the same pull request.
+
+## Licensing
+
+Contributions are accepted under the licence of the project: inbound equals outbound. There is no contributor licence agreement.
+
+The licence itself is not confirmed yet ([#7](https://github.com/AbdelStark/sanguine/issues/7)). Until it is, no external contribution can be merged. Issues and reviews are welcome.
+
+## Build and test
+
+Pinned tools: Blood 0.0.27 (`workspace.blood`) and Node.js 24 for the scripts. `tools/pins/check` compares the installed versions with the pins.
+
+```sh
+blood pkg fetch     # locked packages; needed once
+blood check
+blood lint
+blood test
+node --test '.github/scripts/*.test.mjs' 'tools/pins/*.test.mjs' 'tests/gates/*.test.mjs'
+```
+
+## Gates
+
+Gates are scripts under `tools/gate/`. Each prints one violation per line as `path:line: gate: message` and exits 0 (passed), 1 (violation) or 2 (could not run). CI runs all of them on every pull request. `tests/gates/run` checks the gates themselves against fixtures.
+
+| Gate | What it checks |
+|---|---|
+| `tools/gate/negative` | Every program under `tests/negative/` is rejected with its expected diagnostic |
+
+A new gate comes with fixtures under `tests/gates/<gate>/` and a row in this table. A compile-time guarantee comes with a fixture under `tests/negative/`.
+
+## Specification lock
+
+The Lean package `spec/` and the golden traces `vectors/golden/` are the reference that the library is tested against. Two labels keep a change to the reference apart from a change to the code:
+
+| Label | Meaning |
+|---|---|
+| `spec-change` | The pull request changes `spec/` or `vectors/golden/`. It must not change library code |
+| `optimization` | The pull request makes code faster or smaller. It must not change `spec/` or `vectors/golden/` |
+
+Golden files change only by regeneration, never by hand.
+
+## Pull requests
+
+- One issue per pull request, from a branch off `main`. `main` has linear history; pull requests are squashed.
+- Titles and commit messages use the imperative mood and name the area, for example `hash: add SHA-512 compression kernel`.
+- The description states the problem, the solution, the commands that were run with their results, and `Closes #<n>`.
+- A change to the facade, a schema, the Wasm ABI, a pin or the bytes produced adds a line to [CHANGELOG.md](CHANGELOG.md).
+- A test that fails without a code change is a defect with an issue. Conformance, gate and proof checks are never retried or skipped.
+
+## Review checklist
+
+A pull request that touches `pkg/sanguine/` answers these in its description:
+
+1. Does it add or change a `needs` or `fails` clause on the facade? If so, section 02 and the signature gate table change in the same pull request.
+2. Does it introduce a value derived from a secret? If so, is it linear or scrubbed on every path?
+3. Does it add arithmetic on secret data? If so, CT-1 to CT-4.
+4. Does it make any function public? If so, OT-1.
+5. Does it change bytes produced for any input? If so, it is a specification change and must carry the `spec-change` label with matching changes in `spec/`.
+
+The rules CT-1 to CT-4 and OT-1 are in [docs/spec/06-security.md](docs/spec/06-security.md).

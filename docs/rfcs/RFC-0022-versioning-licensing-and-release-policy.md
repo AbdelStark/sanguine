@@ -219,6 +219,9 @@ The tag is created only after all seven hold. Failure modes:
 | `CHANGELOG.md` | As above, starting with an "Unreleased" section |
 | `.github/ISSUE_TEMPLATE/` and `.github/pull_request_template.md` | The issue structure used in [the roadmap](../roadmap/IMPLEMENTATION.md); the pull-request checklist |
 
+The fixed sentence of the non-production statement, which `README.md` and `SECURITY.md` contain
+word for word, is "sanguine 0.1 must not be used to protect real data, keys or funds."
+
 ### Branching
 
 `main` is the only long-lived branch. Every change arrives by pull request. Once CI exists, `main`
@@ -294,7 +297,7 @@ There is nothing to migrate from: no release exists.
 | `release.gate.changelog_heading` | `--release` with a changelog whose newest release heading differs from the manifest version | Exit 1 |
 | `release.gate.pins_block` | `--release` with a "Pins" block naming a stale Lean version | Exit 1 and the differing pin is named (REL-3) |
 | `release.gate.clean` | The repository at a consistent state, both modes | Exit 0 |
-| `policy.files_present` | Repository root | All files in the policy table exist; `README.md` and `SECURITY.md` contain the non-production statement (text match on a fixed sentence) |
+| `policy.files_present` | Repository root | All files in the policy table exist; `README.md` and `SECURITY.md` contain the fixed sentence of the non-production statement; `CONTRIBUTING.md` names every gate under `tools/gate/` and both spec-lock labels. Runs as `.github/scripts/policy.test.mjs` in the `gates` job |
 | `golden.unchanged_without_label` | A pull request that changes `vectors/golden/` without `spec-change` | Spec-lock gate fails ([RFC-0021](RFC-0021-ci-gates-and-change-isolation.md)); this is the mechanical guard for REL-2 |
 | `wasm.artifact.surface` (defined in [RFC-0018](RFC-0018-wasm-abi-and-build.md#testing-strategy)) | A module whose import or export set differs from the committed table | `tools/wasm-host/surface.mjs` exits 1. A change to the table itself without a new value of `sg_abi_version()` is not detected mechanically: the rule in RFC-0018 "ABI versioning" puts both in one pull request, and review checks it |
 
