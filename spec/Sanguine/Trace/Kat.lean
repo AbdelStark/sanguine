@@ -1,0 +1,361 @@
+import Lean.Data.Json
+import Std.Data.HashMap
+import Sanguine.Hash.Hmac
+import Sanguine.Hash.Sha3
+import Sanguine.Hash.Shake
+import Sanguine.Trace.Record
+
+/-! Known-answer runs over the ACVP files of `vectors/acvp.lock.json`: classification, mappings and report of
+RFC-0017. The classification is written from the rules of that RFC, apart from the one of the Blood harness. -/
+
+namespace Sanguine.Trace.Kat
+open Lean (Json FromJson toJson)
+
+/-- Why a case fails. -/
+structure Failure where
+  reason : String
+  member : Option String := none
+  offset : Option Nat := none
+  deriving Repr, DecidableEq
+
+abbrev Check := Except Failure
+
+def missing (member : String) : Failure := { reason := "missing_field", member }
+def unknown (member : String) : Failure := { reason := "unknown_group", member }
+
+def get (α : Type) [FromJson α] (v : Json) (member : String) : Check α :=
+  (v.getObjValAs? α member).mapError fun _ => missing member
+
+def getBytes (v : Json) (member : String) : Check ByteArray := do
+  match unhex (← get String v member) with
+  | some bytes => return bytes
+  | none => throw (missing member)
+
+/-! ## Classification -/
+
+/-- The reasons of rules KS-3 to KS-6, in the order of the counts. -/
+inductive Skip where
+  | prehash
+  | externalMu
+  | largeData
+  | bitLength
+  deriving Repr, DecidableEq
+
+def Skip.all : List Skip := [.prehash, .externalMu, .largeData, .bitLength]
+
+def Skip.name : Skip → String
+  | .prehash => "prehash"
+  | .externalMu => "external_mu"
+  | .largeData => "large_data"
+  | .bitLength => "bit_length"
+
+/-- The values that RFC-0017 lists for the members of a group. -/
+def knownValues : List (String × List String) :=
+  [("testType", ["AFT", "VAL", "MCT", "VOT", "LDT"]),
+    ("function", ["encapsulation", "decapsulation", "encapsulationKeyCheck", "decapsulationKeyCheck"]),
+    ("signatureInterface", ["external", "internal"]),
+    ("preHash", ["pure", "preHash"]),
+    ("mctVersion", ["alternate", "standard"])]
+
+/-- The lengths in bits that rule KS-6 looks at. -/
+def bitLengths (algorithm kind : String) (group test : Json) : Check (List Nat) :=
+  if algorithm.startsWith "HMAC-" then ["keyLen", "msgLen", "macLen"].mapM (get Nat group)
+  else if algorithm.startsWith "SHAKE-" && kind ≠ "MCT" then ["len", "outLen"].mapM (get Nat test)
+  else ["len"].mapM (get Nat test)
+
+/-- Rules KS-2 to KS-7: the reason for a skip, or `none` for a case in scope. A hash directory has no mode. -/
+def classify (algorithm : String) (mode : Option String) (group test : Json) : Check (Option Skip) := do
+  for (member, values) in knownValues do
+    if (group.getObjVal? member).toBool then
+      unless values.contains (← get String group member) do throw (unknown member)
+  let kind ← get String group "testType"
+  match mode with
+  | none =>
+    if kind = "LDT" then return some .largeData
+    let lengths ← bitLengths algorithm kind group test
+    return if lengths.all (· % 8 = 0) then none else some .bitLength
+  | some mode =>
+    discard <| get String group "parameterSet"
+    if mode = "encapDecap" then discard <| get String group "function"
+    if ["sigGen", "sigVer"].contains mode then
+      if (← get String group "signatureInterface") = "external" then
+        if (← get String group "preHash") = "preHash" then return some .prehash
+      else if algorithm = "ML-DSA" then
+        if ← get Bool group "externalMu" then return some .externalMu
+    return none
+
+/-! ## Mappings -/
+
+/-- The first offset at which two byte strings differ. The shorter length if one begins with the other. -/
+def firstDifference (a b : ByteArray) : Option Nat :=
+  let n := min a.size b.size
+  match (List.range n).find? fun i => a.get! i ≠ b.get! i with
+  | some i => some i
+  | none => if a.size = b.size then none else some n
+
+/-- Compares a result with a member of the answer (KAT-7). `label` names it in the report. -/
+def compare (answer : Json) (member : String) (result : ByteArray) (label : String := member) : Check Unit := do
+  if let some offset := firstDifference result (← getBytes answer member) then
+    throw { reason := "mismatch", member := label, offset }
+
+/-- The first `bits / 8` bytes of a member. A string of no bits is written in the files as one zero byte. -/
+def getPrefix (v : Json) (member : String) (bits : Nat) : Check ByteArray := do
+  let bytes ← getBytes v member
+  if bytes.size < bits / 8 then throw (missing member)
+  return bytes.extract 0 (bits / 8)
+
+def message (test : Json) : Check ByteArray := do getPrefix test "msg" (← get Nat test "len")
+
+/-- `bytes` cut to `size` bytes or padded with zero bytes. -/
+def fit (bytes : ByteArray) (size : Nat) : ByteArray :=
+  (size - bytes.size).fold (fun _ _ out => out.push 0) (bytes.extract 0 size)
+
+/-- One outer round of 1,000 inner steps of the procedure `alternate`, for a seed of `size` bytes at the start. -/
+def alternate (digest : ByteArray → ByteArray) (size : Nat) (seed : ByteArray) : ByteArray :=
+  (Nat.fold 1000 (fun _ _ (a, b, c) => (b, c, digest (fit (a ++ b ++ c) size))) (seed, seed, seed)).2.2
+
+/-- One outer round of the procedure `standard` of SHA-3. -/
+def standard (digest : ByteArray → ByteArray) (seed : ByteArray) : ByteArray :=
+  Nat.fold 1000 (fun _ _ d => digest d) seed
+
+/-- One outer round of the procedure `standard` of SHAKE: the output and the length of the next output. -/
+def standardXof (strength lo hi : Nat) (start : ByteArray × Nat) : ByteArray × Nat :=
+  Nat.fold 1000 (fun _ _ (d, len) =>
+    let d := Hash.Shake.xof strength (fit d 16) len
+    let v := (d.get! (d.size - 2)).toNat * 256 + (d.get! (d.size - 1)).toNat
+    (d, lo + v % (hi - lo + 1))) start
+
+/-- The 100 results of a Monte Carlo case. -/
+def monteCarlo (group answer : Json) (version : String) (start : σ) (next : σ → σ)
+    (check : Json → String → σ → Check Unit) : Check Unit := do
+  if (← get String group "mctVersion") ≠ version then throw (unknown "mctVersion")
+  let results ← get (Array Json) answer "resultsArray"
+  if results.size ≠ 100 then throw (missing "resultsArray")
+  let mut state := start
+  for h : i in [0:results.size] do
+    state := next state
+    check results[i] s!"resultsArray[{i}]" state
+
+/-- Runs the model on a case and compares the result: `group`, `test`, `answer`. -/
+abbrev Mapping := Json → Json → Json → Check Unit
+
+def digestMapping (digest : ByteArray → ByteArray) (version : String)
+    (round : Nat → ByteArray → ByteArray) : Mapping := fun group test answer => do
+  let input ← message test
+  match ← get String group "testType" with
+  | "AFT" => compare answer "md" (digest input)
+  | "MCT" => monteCarlo group answer version input (round input.size) fun result label d =>
+      compare result "md" d s!"{label}.md"
+  | _ => throw (unknown "testType")
+
+def xofMapping (strength : Nat) : Mapping := fun group test answer => do
+  let input ← message test
+  match ← get String group "testType" with
+  | "AFT" | "VOT" => compare answer "md" (Hash.Shake.xof strength input ((← get Nat test "outLen") / 8))
+  | "MCT" =>
+    let lo := ((← get Nat group "minOutLen") + 7) / 8
+    let hi := (← get Nat group "maxOutLen") / 8
+    if lo < 2 then throw (missing "minOutLen")
+    if hi < lo then throw (missing "maxOutLen")
+    monteCarlo group answer "standard" (input, hi) (standardXof strength lo hi) fun result label (d, _) => do
+      compare result "md" d s!"{label}.md"
+      if (← get Nat result "outLen") ≠ 8 * d.size then throw { reason := "mismatch", member := s!"{label}.outLen" }
+  | _ => throw (unknown "testType")
+
+def hmacMapping (mac : ByteArray → ByteArray → ByteArray) : Mapping := fun group test answer => do
+  if (← get String group "testType") ≠ "AFT" then throw (unknown "testType")
+  let key ← getPrefix test "key" (← get Nat group "keyLen")
+  let tag := mac key (← getPrefix test "msg" (← get Nat group "msgLen"))
+  compare answer "mac" (tag.extract 0 ((← get Nat group "macLen") / 8))
+
+/-- The mapping of a directory, by the algorithm of its lock entry. The schemes have none yet. -/
+def mapping? : String → Option Mapping
+  | "SHA2-256" => digestMapping Hash.Sha256.digest "alternate" (alternate Hash.Sha256.digest)
+  | "SHA2-512" => digestMapping Hash.Sha512.digest "alternate" (alternate Hash.Sha512.digest)
+  | "SHA3-256" => digestMapping Hash.Sha3.sha3_256 "standard" fun _ => standard Hash.Sha3.sha3_256
+  | "SHA3-512" => digestMapping Hash.Sha3.sha3_512 "standard" fun _ => standard Hash.Sha3.sha3_512
+  | "SHAKE-128" => xofMapping 128
+  | "SHAKE-256" => xofMapping 256
+  | "HMAC-SHA2-256" => hmacMapping Hash.Hmac.sha256
+  | "HMAC-SHA2-512" => hmacMapping Hash.Hmac.sha512
+  | _ => none
+
+/-! ## Lock file -/
+
+structure Counts where
+  inScope : Nat
+  /-- In the order of `Skip.all`. -/
+  skipped : List Nat
+  deriving Repr, DecidableEq
+
+def Counts.members (c : Counts) : List (String × Json) :=
+  [("in_scope", toJson c.inScope),
+    ("skipped", .mkObj ((Skip.all.map Skip.name).zip (c.skipped.map toJson)))]
+
+/-- The entry of a directory in the lock file. -/
+structure Entry where
+  name : String
+  algorithm : String
+  mode : Option String
+  revision : String
+  source : Json
+  expected : List (String × Counts)
+  pullRequest : List String
+
+/-- `counted` is false for a classification, which comes before the counts are in the lock file. -/
+def readEntry (lock : Json) (name : String) (counted : Bool) : Except String Entry := do
+  unless (← lock.getObjValAs? String "schema") = "sanguine.vectors/v1" && (← lock.getObjValAs? String "kind") = "acvp" do
+    throw "not a lock file of schema sanguine.vectors/v1, kind acvp"
+  let source ← lock.getObjVal? "source"
+  let sets ← lock.getObjValAs? (List Json) "sets"
+  let some set := sets.find? fun s => (s.getObjValAs? String "name").toOption = some name
+    | throw s!"no entry for the directory {name}"
+  let expected ← if !counted then pure [] else (← set.getObjValAs? (List Json) "expected").mapM fun e => do
+    let skipped ← e.getObjVal? "skipped"
+    return (← e.getObjValAs? String "parameter_set",
+      { inScope := ← e.getObjValAs? Nat "in_scope", skipped := ← Skip.all.mapM fun s => skipped.getObjValAs? Nat s.name : Counts })
+  let pullRequest ← set.getObjValAs? (List String) "pull_request"
+  if counted then
+    if let some other := pullRequest.find? fun p => (expected.lookup p).isNone then
+      throw s!"{name}: {other} is in pull_request and not in expected"
+  return {
+    name, expected, pullRequest
+    algorithm := ← set.getObjValAs? String "algorithm"
+    mode := (set.getObjValAs? String "mode").toOption
+    revision := ← set.getObjValAs? String "revision"
+    source := .mkObj [("tag", ← source.getObjVal? "tag"), ("commit", ← source.getObjVal? "commit")] }
+
+/-! ## Run -/
+
+structure Request where
+  dir : String
+  lock : Option String := none
+  full : Bool := false
+  parameterSet : Option String := none
+  /-- `tgId/tcId` -/
+  case : Option String := none
+  classify : Bool := false
+
+inductive Outcome where
+  | passed
+  | failed (failure : Failure)
+  | skipped (reason : Skip)
+  /-- In scope and not run: a classification. -/
+  | counted
+
+structure Result where
+  parameterSet : String
+  tgId : Nat
+  tcId : Nat
+  outcome : Outcome
+
+def countIf (results : Array Result) (p : Outcome → Bool) : Nat := results.countP (p ·.outcome)
+def passes (results : Array Result) : Nat := countIf results (· matches .passed)
+def failures (results : Array Result) : Nat := countIf results (· matches .failed _)
+
+def countsOf (results : Array Result) : Counts where
+  inScope := countIf results (!· matches .skipped _)
+  skipped := Skip.all.map fun s => countIf results fun | .skipped r => r = s | _ => false
+
+/-- The member in which a file differs from its lock entry (KS-1). -/
+def otherAlgorithm (e : Entry) (file : Json) : Option String :=
+  let text (member : String) := (file.getObjValAs? String member).toOption
+  if text "algorithm" ≠ some e.algorithm then some "algorithm"
+  else if text "mode" ≠ e.mode then some "mode"
+  else if text "revision" ≠ some e.revision then some "revision"
+  else none
+
+/-- The items of a list by a numeric member. -/
+def index (items : Array Json) (member : String) : Std.HashMap Nat Json :=
+  items.foldl (fun map item => match item.getObjValAs? Nat member with
+    | .ok id => map.insertIfNew id item
+    | .error _ => map) ∅
+
+/-- The parameter set of a group. A hash directory has one, named after the function. -/
+def parameterSetOf (e : Entry) (group : Json) : String :=
+  (group.getObjValAs? String "parameterSet").toOption.getD e.algorithm
+
+/-- A parameter set that the lock entry does not name is run, and makes the counts differ. -/
+def chosen (r : Request) (e : Entry) (name : String) : Bool :=
+  r.case.isSome || match r.parameterSet with
+    | some only => only = name
+    | none => r.full || e.pullRequest.contains name || (!r.classify && (e.expected.lookup name).isNone)
+
+/-- Every chosen case of the two files. `answers` is `none` for a classification. -/
+def results (r : Request) (e : Entry) (prompt : Json) (answers : Option Json) (run : Mapping) :
+    Except String (Array Result) := do
+  let differs := otherAlgorithm e prompt <|> answers.bind (otherAlgorithm e)
+  let answerGroups : Std.HashMap Nat Json ← match answers with
+    | some file => (index · "tgId") <$> file.getObjValAs? (Array Json) "testGroups"
+    | none => pure ∅
+  let mut out := #[]
+  for group in ← prompt.getObjValAs? (Array Json) "testGroups" do
+    let tgId ← group.getObjValAs? Nat "tgId"
+    let parameterSet := parameterSetOf e group
+    unless chosen r e parameterSet do continue
+    let answersOf := answerGroups[tgId]?.bind fun g => (g.getObjValAs? (Array Json) "tests").toOption
+    let answerOf := index (answersOf.getD #[]) "tcId"
+    for test in ← group.getObjValAs? (Array Json) "tests" do
+      let tcId ← test.getObjValAs? Nat "tcId"
+      if r.case.any (· ≠ s!"{tgId}/{tcId}") then continue
+      let outcome : Check Outcome := do
+        if let some member := differs then throw (missing member)
+        if let some reason ← classify e.algorithm e.mode group test then return .skipped reason
+        if r.classify then return .counted
+        if answersOf.isNone then throw (missing "tgId")
+        let some answer := answerOf[tcId]? | throw (missing "tcId")
+        run group test answer
+        return .passed
+      out := out.push { parameterSet, tgId, tcId, outcome := match outcome with | .ok o => o | .error f => .failed f }
+  return out
+
+/-- The command line that runs one case again (OB-5). -/
+def Request.reproduce (r : Request) (c : Result) : String :=
+  s!"sanguine-spec kat --dir {r.dir}" ++ (r.lock.map (" --lock " ++ ·)).getD "" ++
+    (if r.full then " --subset full" else "") ++ s!" --case {c.tgId}/{c.tcId}"
+
+structure Report where
+  json : Json
+  pass : Bool
+
+/-- The gate rules KG-1 to KG-3 and the report. A classification runs no case and compares no count. It fails only
+on a case that has no class. -/
+def evaluate (r : Request) (e : Entry) (prompt : Json) (answers : Option Json) : Except String Report := do
+  let run ← match mapping? e.algorithm, r.classify with
+    | some run, _ => pure run
+    | none, true => pure fun _ _ _ => return
+    | none, false => throw s!"{e.name} has no mapping in this build"
+  let expected := e.expected.map (·.1)
+  if let some name := r.parameterSet then
+    unless r.classify || expected.contains name do throw s!"--parameter-set {name}: not in the lock entry {e.name}"
+  let all ← results r e prompt answers run
+  let listed := if r.case.isSome then [] else expected.filter (chosen r e)
+  let sets := (listed ++ (all.map (·.parameterSet)).toList).eraseDups
+  if sets.isEmpty then throw s!"no case of {e.name} is selected"
+  let of (name : String) := all.filter (·.parameterSet = name)
+  let isRun := r.case.isNone && !r.classify
+  let countsMatch := !isRun || sets.all fun s => e.expected.lookup s = some (countsOf (of s))
+  let covered := !(isRun && r.full && r.parameterSet.isNone) || e.expected.all (·.2.inScope > 0)
+  let pass := failures all = 0 && countsMatch && covered
+  let setJson (name : String) : Json :=
+    let counts := countsOf (of name)
+    let compared := if r.classify then [("classified", .mkObj counts.members)]
+      else ((e.expected.lookup name).map fun c => ("expected", Json.mkObj c.members)).toList
+    .mkObj ([("profile", toJson name), ("passed", toJson (passes (of name))), ("failed", toJson (failures (of name)))] ++
+      counts.members.tail ++ compared)
+  let failureJson (c : Result) : Option Json := match c.outcome with
+    | .failed f => some (.mkObj ([("tg_id", toJson c.tgId), ("tc_id", toJson c.tcId),
+        ("parameter_set", toJson c.parameterSet), ("reason", toJson f.reason), ("reproduce", toJson (r.reproduce c))] ++
+        (f.member.map fun m => ("member", toJson m)).toList ++ (f.offset.map fun o => ("offset", toJson o)).toList))
+    | _ => none
+  return {
+    pass
+    json := .mkObj [
+      ("schema", "sanguine.kat-report/v1"), ("implementation", "lean"), ("set", e.name), ("source", e.source),
+      ("subset", if r.full then "full" else "pr"), ("partial", toJson (r.parameterSet.isSome || r.case.isSome)),
+      ("totals", .mkObj [("passed", toJson (passes all)), ("failed", toJson (failures all)),
+        ("skipped_by_scope", toJson (countsOf all).skipped.sum)]),
+      ("by_parameter_set", toJson (sets.map setJson)), ("counts_match", toJson countsMatch),
+      ("failures", toJson (all.filterMap failureJson)), ("result", if pass then "pass" else "fail")] }
+
+end Sanguine.Trace.Kat

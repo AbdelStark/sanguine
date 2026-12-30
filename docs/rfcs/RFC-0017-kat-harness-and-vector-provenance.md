@@ -364,7 +364,7 @@ Report `sanguine.kat-report/v1` (one document per directory):
 | `totals` | `passed`, `failed`, `skipped_by_scope` |
 | `by_parameter_set` | Per parameter set: `profile` (the standard name), `passed`, `failed`, `skipped` by reason, and `expected` copied from the lock |
 | `counts_match` | `true` when, for every parameter set that was run, `passed + failed` equals `in_scope` and each skip count equals the lock's. On `vectors/shrincs` a `pr` run is compared with `pull_request`, and every trace file that was read must have the record count of its `files` entry |
-| `failures` | Per failed case: `tg_id` and `tc_id` (ACVP directories) or `case` (SHRINCS files), `parameter_set`, `reason` (`mismatch`, `rejected`, `fault`, `marrow`, `leftover_draws`, `unknown_group`, `missing_field`), `member`, `offset` (absent for a verdict), `component`, `draws` for `marrow` and `leftover_draws` (per draw `purpose`, `len` and `offset`), and `reproduce`, the command line that reruns this one case with `--case` (OB-5) |
+| `failures` | Per failed case (a Monte Carlo result is named by its place, for example `resultsArray[3].md`): `tg_id` and `tc_id` (ACVP directories) or `case` (SHRINCS files), `parameter_set`, `reason` (`mismatch`, `rejected`, `fault`, `marrow`, `leftover_draws`, `unknown_group`, `missing_field`), `member`, `offset` (absent for a verdict), `component`, `draws` for `marrow` and `leftover_draws` (per draw `purpose`, `len` and `offset`), and `reproduce`, the command line that reruns this one case with `--case` (OB-5) |
 | `result` | `pass` or `fail` |
 
 | Gate rule | Statement |
@@ -380,7 +380,10 @@ unreadable or malformed file. There is no list of expected failures.
 With `--classify`, `sanguine-spec kat` runs no case. It writes a report in which every
 `by_parameter_set` entry carries the member `classified`, an object with `in_scope` and
 `skipped` in the form of the lock's `expected`, as counted from the files; `passed` and `failed`
-are 0, `expected` is absent and `counts_match` is `true`. `tools/vectors lock` copies `classified` into the lock's `expected`.
+are 0, `expected` is absent and `counts_match` is `true`. It reads `prompt.json` only and needs no
+`expected` in the lock entry. A case that falls under KS-1 or KS-2 has no class: it is reported as
+failed and the exit code is 1, so that `tools/vectors lock` stops. Otherwise that command copies
+`classified` into the lock's `expected`.
 
 The `kat` job also runs the cost checker,
 `sanguine-harness golf vectors/shrincs/golf.ndjson --report golf-report.json`. The command, its
