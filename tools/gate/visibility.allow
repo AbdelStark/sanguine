@@ -2,3 +2,4 @@
 # sign: a public function of sanguine.slhdsa or sanguine.shrincs with the word `sign` in its name (OT-1).
 # enroll: a file outside key generation that calls VeinState.enroll (EN-1). The reason names the section that permits it.
 enroll | pkg/sanguine/assay/harness/signer.blood | RFC-0013, Enrolment: test equipment that observes the answer of the state layer
+sign | sanguine.slhdsa.derand.sign | RFC-0011, SLH-4: every position comes from the digest of the message

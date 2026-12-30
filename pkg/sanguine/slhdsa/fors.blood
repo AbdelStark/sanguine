@@ -18,7 +18,8 @@ pub fn fors_pk_from_sig(params: sanguine.slhdsa.Params, sig_fors: [u8], md: [u8]
 {
     let w = new_workspace(params, pk_seed)
     defer { destroy(move w) }
-    fors_key(params, sig_fors, md, adrs, mut w)
+    copy(md, mut w.digest[..md.len()])
+    fors_key(params, sig_fors, adrs, mut w)
     copy(w.msg, mut pk)
 }
 
@@ -43,10 +44,11 @@ priv fn fors_sk_gen(params: sanguine.slhdsa.Params, seed: Seeded, sk_seed: [u8],
     prf(params, seed, sk_seed, sanguine.slhdsa.Adrs.set_tree_index(with_type(adrs, sanguine.slhdsa.FORS_PRF), idx.to_u32()), mut sk)
 }
 
-// FIPS 205 Algorithm 16, fors_sign. The digest chooses the secret values that it shows, so it is private (OT-1).
-priv fn fors_sign(params: sanguine.slhdsa.Params, md: [u8], sk_seed: [u8], adrs: sanguine.slhdsa.Adrs, mut w: Workspace, mut sig: [u8]) {
+// FIPS 205 Algorithm 16, fors_sign, for the digest in the workspace. The digest chooses the secret values that the
+// signature shows, so this function is private (OT-1).
+priv fn fors_sign(params: sanguine.slhdsa.Params, sk_seed: [u8], adrs: sanguine.slhdsa.Adrs, mut w: Workspace, mut sig: [u8]) {
     let (n, step) = (params.n, params.n * (params.a + 1))
-    base_2b(md, params.a, mut w.digits[..params.k])
+    base_2b(w.digest[..fors_digest_len(params)], params.a, mut w.digits[..params.k])
     for i in 0..params.k {
         let leaf = (i << params.a) + w.digits[i].to_u64()
         fors_sk_gen(params, w.seeded, sk_seed, adrs, leaf, mut sig[step * i..step * i + n])
@@ -55,10 +57,11 @@ priv fn fors_sign(params: sanguine.slhdsa.Params, md: [u8], sk_seed: [u8], adrs:
     }
 }
 
-// Puts the FORS key that follows from a signature into `msg`, which the lowest layer of the hypertree signs.
-priv fn fors_key(params: sanguine.slhdsa.Params, sig: [u8], md: [u8], adrs: sanguine.slhdsa.Adrs, mut w: Workspace) {
+// Puts the FORS key that follows from a signature and the digest in the workspace into `msg`, which the lowest layer of
+// the hypertree signs.
+priv fn fors_key(params: sanguine.slhdsa.Params, sig: [u8], adrs: sanguine.slhdsa.Adrs, mut w: Workspace) {
     let (n, step) = (params.n, params.n * (params.a + 1))
-    base_2b(md, params.a, mut w.digits[..params.k])
+    base_2b(w.digest[..fors_digest_len(params)], params.a, mut w.digits[..params.k])
     for i in 0..params.k {
         let (leaf, at) = ((i << params.a) + w.digits[i].to_u64(), step * i)
         hash_f(params, w.seeded, node_address(adrs, 0, leaf), sig[at..at + n], mut w.roots[n * i..n * (i + 1)])
