@@ -15,6 +15,7 @@ sanguine.clot.Structure.balanced | none | sanguine.assay.Assay | sanguine.assay.
 *.as_bytes | as declared | none | none
 *.expose | as declared | none | none
 sanguine.dialysis.scrub* | as declared | none | none
+sanguine.dialysis.ct_* | as declared | none | none
 sanguine.pulse.ProfileId.from_code | none | none | none
 sanguine.pulse.sizes_of | none | none | none
 sanguine.clot.Context.empty | none | none | none

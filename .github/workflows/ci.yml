@@ -94,6 +94,8 @@ jobs:
       - run: blood --frozen check
       - run: blood --frozen lint | tee lint.log
       - run: blood --frozen test | tee test.log
+      # The wrapping arithmetic of the constant-time helpers, in the build mode that users run (dialysis.release_mode).
+      - run: blood --frozen test --release -k dialysis.
       - name: Summary
         if: always()
         run: |
