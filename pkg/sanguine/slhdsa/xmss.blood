@@ -1,0 +1,90 @@
+namespace sanguine.slhdsa.derand
+
+// XMSS and the hypertree, FIPS 205 sections 6 and 7. An address names a layer and a tree. The functions below the public
+// ones use the cells of one workspace and allocate nothing (SLH-7). The value that a layer signs is in the cell `msg`.
+
+/// FIPS 205 Algorithm 9, xmss_node: the node `i` at height `z`. The result is public.
+pub fn xmss_node(params: sanguine.slhdsa.Params, sk_seed: [u8], i: u64, z: u64, pk_seed: [u8], adrs: sanguine.slhdsa.Adrs, mut node: [u8])
+    requires sk_seed.len() == params.n && pk_seed.len() == params.n && node.len() == params.n && z <= params.hp && i < (1u64 << (params.hp - z))
+{
+    let w = new_workspace(params, pk_seed)
+    defer { destroy(move w) }
+    xmss_node_core(params, sk_seed, i, z, adrs, mut w, mut node)
+}
+
+/// FIPS 205 Algorithm 11, xmss_pkFromSig. All its operands are public.
+pub fn xmss_pk_from_sig(params: sanguine.slhdsa.Params, idx: u64, sig_xmss: [u8], m: [u8], pk_seed: [u8], adrs: sanguine.slhdsa.Adrs, mut root: [u8])
+    requires idx < (1u64 << params.hp) && sig_xmss.len() == xmss_sig_len(params) && m.len() == params.n && pk_seed.len() == params.n && root.len() == params.n
+{
+    let w = new_workspace(params, pk_seed)
+    defer { destroy(move w) }
+    copy(m, mut w.msg)
+    xmss_root(params, idx, sig_xmss, adrs, mut w)
+    copy(w.msg, mut root)
+}
+
+/// FIPS 205 Algorithm 13, ht_verify. All its operands are public.
+pub fn ht_verify(params: sanguine.slhdsa.Params, m: [u8], sig_ht: [u8], pk_seed: [u8], idx_tree: u64, idx_leaf: u64, pk_root: [u8]) -> bool
+    requires m.len() == params.n && sig_ht.len() == params.d * xmss_sig_len(params) && pk_seed.len() == params.n && pk_root.len() == params.n
+{
+    let w = new_workspace(params, pk_seed)
+    defer { destroy(move w) }
+    copy(m, mut w.msg)
+    ht_verify_core(params, sig_ht, idx_tree, idx_leaf, pk_root, mut w)
+}
+
+priv fn xmss_sig_len(params: sanguine.slhdsa.Params) -> u64 { params.n * (sanguine.slhdsa.Params.len(params) + params.hp) }
+
+priv fn xmss_node_core(params: sanguine.slhdsa.Params, sk_seed: [u8], i: u64, z: u64, adrs: sanguine.slhdsa.Adrs, mut w: Workspace, mut node: [u8]) {
+    let (n, depth) = (params.n, 0u64)
+    for t in 0..1u64 << z {
+        let leaf = (i << z) + t
+        wots_pkgen_core(params, w.seeded, sk_seed, key_address(adrs, leaf), mut w.chains, mut w.node, mut w.stack[n * depth..n * (depth + 1)])
+        depth = merge(params, w.seeded, tree_address(adrs), leaf, t, depth + 1, mut w.stack, mut w.pair)
+    }
+    copy(w.stack[..n], mut node)
+}
+
+// FIPS 205 Algorithm 10, xmss_sign, for the value in `msg`. It signs with the key pair `idx`, so it is private (OT-1).
+priv fn xmss_sign(params: sanguine.slhdsa.Params, sk_seed: [u8], idx: u64, adrs: sanguine.slhdsa.Adrs, mut w: Workspace, mut sig: [u8]) {
+    let (n, len) = (params.n, sanguine.slhdsa.Params.len(params))
+    for j in 0..params.hp { xmss_node_core(params, sk_seed, (idx >> j) ^ 1, j, adrs, mut w, mut sig[n * (len + j)..n * (len + j + 1)]) }
+    wots_sign(params, w.seeded, w.msg, sk_seed, key_address(adrs, idx), mut w.digits, mut w.chains, mut w.node, mut sig[..n * len])
+}
+
+// Replaces the value in `msg` with the root of the tree that signs it.
+priv fn xmss_root(params: sanguine.slhdsa.Params, idx: u64, sig: [u8], adrs: sanguine.slhdsa.Adrs, mut w: Workspace) {
+    let (n, at) = (params.n, params.n * sanguine.slhdsa.Params.len(params))
+    wots_pk_from_sig_core(params, w.seeded, sig[..at], w.msg, key_address(adrs, idx), mut w.digits, mut w.chains, mut w.node, mut w.stack[..n])
+    climb(params, w.seeded, tree_address(adrs), idx, sig[at..], params.hp, mut w.pair, mut w.stack[..n])
+    copy(w.stack[..n], mut w.msg)
+}
+
+// FIPS 205 Algorithm 12, ht_sign, for the value in `msg`. It signs at the position of its arguments, so it is private
+// (OT-1). Each layer signs the root that follows from the signature below it.
+priv fn ht_sign(params: sanguine.slhdsa.Params, sk_seed: [u8], idx_tree: u64, idx_leaf: u64, mut w: Workspace, mut sig: [u8]) {
+    let (tree, leaf, size) = (idx_tree, idx_leaf, xmss_sig_len(params))
+    for j in 0..params.d {
+        let (adrs, at) = (layer_address(j, tree), size * j)
+        xmss_sign(params, sk_seed, leaf, adrs, mut w, mut sig[at..at + size])
+        if j + 1 < params.d { xmss_root(params, leaf, sig[at..at + size], adrs, mut w) }
+        leaf = tree & ((1u64 << params.hp) - 1)
+        tree = tree >> params.hp
+    }
+}
+
+priv fn ht_verify_core(params: sanguine.slhdsa.Params, sig: [u8], idx_tree: u64, idx_leaf: u64, pk_root: [u8], mut w: Workspace) -> bool {
+    let (tree, leaf, size) = (idx_tree, idx_leaf, xmss_sig_len(params))
+    for j in 0..params.d {
+        xmss_root(params, leaf, sig[size * j..size * (j + 1)], layer_address(j, tree), mut w)
+        leaf = tree & ((1u64 << params.hp) - 1)
+        tree = tree >> params.hp
+    }
+    sanguine.dialysis.ct_eq(w.msg, pk_root) == 1
+}
+
+priv fn layer_address(layer: u64, tree: u64) -> sanguine.slhdsa.Adrs { sanguine.slhdsa.Adrs.set_tree_address(sanguine.slhdsa.Adrs.set_layer_address(sanguine.slhdsa.Adrs.zero(), layer.to_u32()), tree) }
+
+priv fn key_address(adrs: sanguine.slhdsa.Adrs, i: u64) -> sanguine.slhdsa.Adrs { sanguine.slhdsa.Adrs.set_key_pair_address(sanguine.slhdsa.Adrs.set_type_and_clear(adrs, sanguine.slhdsa.WOTS_HASH), i.to_u32()) }
+
+priv fn tree_address(adrs: sanguine.slhdsa.Adrs) -> sanguine.slhdsa.Adrs { sanguine.slhdsa.Adrs.set_type_and_clear(adrs, sanguine.slhdsa.TREE) }

@@ -1,0 +1,111 @@
+namespace sanguine.slhdsa.derand
+
+// Algorithm 9 by its recursion, for the tree 5 of layer 1. The leaves come from `wots_pkgen`, which has its own test.
+fn node_by_definition(p: sanguine.slhdsa.Params, sk_seed: Vec<u8>, pk_seed: Vec<u8>, i: u64, z: u64) -> Vec<u8> {
+    if z == 0 {
+        let pk = zeros(p.n)
+        wots_pkgen(p, sk_seed, pk_seed, sanguine.slhdsa.Adrs.from_full([0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, i.to_u8(), 0, 0, 0, 0, 0, 0, 0, 0]), mut pk)
+        return pk
+    }
+    let children = joined([node_by_definition(p, sk_seed, pk_seed, 2 * i, z - 1), node_by_definition(p, sk_seed, pk_seed, 2 * i + 1, z - 1)])
+    definition_of(p, pk_seed, [0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, z.to_u8(), 0, 0, 0, i.to_u8()], children, true)
+}
+
+// The type and the last words are left from another use. The functions have to set them.
+fn used_address() -> sanguine.slhdsa.Adrs { sanguine.slhdsa.Adrs.from_full([0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 6, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9]) }
+
+test "slhdsa.xmss.definition: each node of a tree equals the recursion of the standard" {
+    for p in toys() {
+        let (sk_seed, pk_seed) = (bytes_of(50, p.n), bytes_of(51, p.n))
+        for z in 0u64..4 {
+            for i in 0..1u64 << (3 - z) {
+                let node = zeros(p.n)
+                xmss_node(p, sk_seed, i, z, pk_seed, used_address(), mut node)
+                assert node == node_by_definition(p, sk_seed, pk_seed, i, z)
+            }
+        }
+    }
+}
+
+test "slhdsa.xmss.identity: the root from a signature is the root of the tree for every leaf" {
+    for p in toys() {
+        let (n, sk_seed, pk_seed, m) = (p.n, bytes_of(52, p.n), bytes_of(53, p.n), bytes_of(54, p.n))
+        let (root, again, sig) = (zeros(n), zeros(n), zeros(xmss_sig_len(p)))
+        xmss_node(p, sk_seed, 0, 3, pk_seed, used_address(), mut root)
+        for idx in 0u64..8 {
+            let w = new_workspace(p, pk_seed)
+            copy(m, mut w.msg)
+            xmss_sign(p, sk_seed, idx, used_address(), mut w, mut sig)
+            destroy(move w)
+            xmss_pk_from_sig(p, idx, sig, m, pk_seed, used_address(), mut again)
+            assert again == root
+            xmss_pk_from_sig(p, idx ^ 1, sig, m, pk_seed, used_address(), mut again)
+            assert again != root
+        }
+    }
+}
+
+// Three layers of height 2, so that a layer has a tree index of its own.
+fn three_layers() -> sanguine.slhdsa.Params { sanguine.slhdsa.Params.checked(.Sha2, 16, 3, 2, 4, 4, 4) ?? sanguine.slhdsa.shrincs_stateless() }
+
+fn hypertree_signature(p: sanguine.slhdsa.Params, m: Vec<u8>, sk_seed: Vec<u8>, pk_seed: Vec<u8>, tree: u64, leaf: u64) -> Vec<u8> {
+    let sig = zeros(p.d * xmss_sig_len(p))
+    let w = new_workspace(p, pk_seed)
+    copy(m, mut w.msg)
+    ht_sign(p, sk_seed, tree, leaf, mut w, mut sig)
+    destroy(move w)
+    sig
+}
+
+test "slhdsa.xmss.identity.hypertree: a hypertree signature is valid, and not after a change of one byte" {
+    let records = toys()
+    records.push(three_layers())
+    assert records[6].d == 3
+    for p in records {
+        let n = p.n
+        let (sk_seed, pk_seed, root) = (bytes_of(55, n), bytes_of(56, n), zeros(n))
+        xmss_node(p, sk_seed, 0, p.hp, pk_seed, sanguine.slhdsa.Adrs.set_layer_address(sanguine.slhdsa.Adrs.zero(), (p.d - 1).to_u32()), mut root)
+        verify.property(seed: 170, trials: 4) { mut t =>
+            let (m, tree, leaf) = (bytes_of(t.pick_any(), n), t.pick(1u64 << (p.h - p.hp)), t.pick(1u64 << p.hp))
+            let sig = hypertree_signature(p, m, sk_seed, pk_seed, tree, leaf)
+            assert ht_verify(p, m, sig, pk_seed, tree, leaf, root)
+            let bad = sig.clone()
+            let at = t.pick(sig.len())
+            bad[at] = bad[at] ^ 0x10
+            assert !ht_verify(p, m, bad, pk_seed, tree, leaf, root)
+            assert !ht_verify(p, m, sig, pk_seed, tree ^ 1, leaf, root) && !ht_verify(p, m, sig, pk_seed, tree, leaf ^ 1, root)
+            !ht_verify(p, bytes_of(t.pick_any(), n), sig, pk_seed, tree, leaf, root) && !ht_verify(p, m, sig, pk_seed, tree, leaf, zeros(n))
+        }
+    }
+}
+
+test "slhdsa.xmss.layers: each part of a hypertree signature has the address of its layer and tree" {
+    let p = three_layers()
+    let (sk_seed, pk_seed, value, size) = (bytes_of(57, 16), bytes_of(58, 16), bytes_of(59, 16), xmss_sig_len(p))
+    // The tree 0b1001 and the leaf 0b11 of layer 0, the tree 0b10 and the leaf 0b01 of layer 1, the leaf 0b10 of layer 2.
+    let sig = hypertree_signature(p, value, sk_seed, pk_seed, 9, 3)
+    let places: [(u8, u8, u64); 3] = [(0, 9, 3), (1, 2, 1), (2, 0, 2)]
+    for j in 0u64..3 {
+        let (layer, tree, leaf) = places[j]
+        let adrs = sanguine.slhdsa.Adrs.from_full([0, 0, 0, layer, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, tree, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+        let (root, next) = (zeros(16), zeros(16))
+        xmss_node(p, sk_seed, 0, 2, pk_seed, adrs, mut root)
+        xmss_pk_from_sig(p, leaf, sig[size * j..size * (j + 1)], value, pk_seed, adrs, mut next)
+        assert next == root
+        value = next
+    }
+}
+
+@budget(max_heap_allocs: 0)
+fn tree_without_heap(p: sanguine.slhdsa.Params, sk_seed: [u8], mut w: Workspace, mut node: [u8]) { xmss_node_core(p, sk_seed, 0, p.hp, used_address(), mut w, mut node) }
+
+test "slhdsa.xmss.zero_alloc: the core of a tree allocates nothing" {
+    for p in [toys()[0], toys()[1], sanguine.slhdsa.slh_dsa_shake_128f()] {
+        let (sk_seed, pk_seed, node, want) = (bytes_of(60, p.n), bytes_of(61, p.n), zeros(p.n), zeros(p.n))
+        let w = new_workspace(p, pk_seed)
+        tree_without_heap(p, sk_seed, mut w, mut node)
+        destroy(move w)
+        xmss_node(p, sk_seed, 0, p.hp, pk_seed, used_address(), mut want)
+        assert node == want
+    }
+}
