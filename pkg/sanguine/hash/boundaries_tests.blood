@@ -1,0 +1,153 @@
+namespace sanguine.hash
+
+// Lengths around each block and rate, and properties that hold for every type of the folder.
+
+test "hash.boundaries: SHA-2 equals the standard library around the block and padding limits" {
+    for len in [0u64, 55, 56, 63, 64, 65, 119, 120] {
+        let data = std.rand.stream_bytes(len, len)
+        assert sha256(data) == std.crypto.sha256(data)
+    }
+    for len in [0u64, 111, 112, 127, 128, 129, 239, 240] {
+        let data = std.rand.stream_bytes(len, len)
+        assert sha512(data) == std.crypto.sha512(data)
+    }
+}
+
+fn around(rate: u64) -> [u64; 6] { [0, rate - 1, rate, rate + 1, 2 * rate - 1, 2 * rate] }
+
+test "hash.boundaries: SHA-3 and SHAKE equal the standard library around the rate, for input and output" {
+    for len in around(136) {
+        let data = std.rand.stream_bytes(len, len)
+        assert sha3_256(data) == std.crypto.sha3_256(data)
+    }
+    for len in around(72) {
+        let data = std.rand.stream_bytes(len, len)
+        assert sha3_512(data) == std.crypto.sha3_512(data)
+    }
+    let room = [0u8; 337]
+    for len in around(168) {
+        let data = std.rand.stream_bytes(len, len)
+        for out_len in [1u64, 167, 168, 169, 337] {
+            shake128(data, mut room[..out_len])
+            assert room[..out_len] == std.crypto.shake128(data, out_len)
+        }
+    }
+    for len in around(136) {
+        let data = std.rand.stream_bytes(len, len)
+        for out_len in [1u64, 135, 136, 137, 273] {
+            shake256(data, mut room[..out_len])
+            assert room[..out_len] == std.crypto.shake256(data, out_len)
+        }
+    }
+}
+
+// The pieces `0..first` and then `step` bytes at a time.
+fn each_piece(len: u64, first: u64, step: u64, f: (u64, u64) -> () from { f }) {
+    f(0, first)
+    let at = first
+    while at < len {
+        let end = std.num.min(at + step, len)
+        f(at, end)
+        at = end
+    }
+}
+
+const KEY: [u8; 20] = [0x0b; 20]
+
+// The two interfaces of a type. `pieces` takes the message, the length of the first piece and of the others.
+@derive(Copy)
+struct Interfaces { size: u64, one_shot: fn([u8], mut [u8]) -> (), pieces: fn([u8], u64, u64, mut [u8]) -> () }
+
+fn sha256_pieces(data: [u8], first: u64, step: u64, mut out: [u8]) {
+    let h = Sha256.new()
+    each_piece(data.len(), first, step) { at, end => Sha256.update(mut h, data[at..end]) }
+    Sha256.finish_into(mut h, mut out)
+}
+
+fn sha512_pieces(data: [u8], first: u64, step: u64, mut out: [u8]) {
+    let h = Sha512.new()
+    each_piece(data.len(), first, step) { at, end => Sha512.update(mut h, data[at..end]) }
+    Sha512.finish_into(mut h, mut out)
+}
+
+fn sha3_256_pieces(data: [u8], first: u64, step: u64, mut out: [u8]) {
+    let h = Sha3_256.new()
+    each_piece(data.len(), first, step) { at, end => Sha3_256.update(mut h, data[at..end]) }
+    Sha3_256.finish_into(mut h, mut out)
+}
+
+fn sha3_512_pieces(data: [u8], first: u64, step: u64, mut out: [u8]) {
+    let h = Sha3_512.new()
+    each_piece(data.len(), first, step) { at, end => Sha3_512.update(mut h, data[at..end]) }
+    Sha3_512.finish_into(mut h, mut out)
+}
+
+fn hmac256_pieces(data: [u8], first: u64, step: u64, mut out: [u8]) {
+    let m = HmacSha256.new(KEY)
+    each_piece(data.len(), first, step) { at, end => HmacSha256.update(mut m, data[at..end]) }
+    HmacSha256.finish_into(mut m, mut out)
+}
+
+fn hmac512_pieces(data: [u8], first: u64, step: u64, mut out: [u8]) {
+    let m = HmacSha512.new(KEY)
+    each_piece(data.len(), first, step) { at, end => HmacSha512.update(mut m, data[at..end]) }
+    HmacSha512.finish_into(mut m, mut out)
+}
+
+fn shake128_pieces(data: [u8], first: u64, step: u64, mut out: [u8]) {
+    let x = Shake128.new()
+    each_piece(data.len(), first, step) { at, end => Shake128.absorb(mut x, data[at..end]) }
+    Shake128.squeeze(mut x, mut out)
+}
+
+fn shake256_pieces(data: [u8], first: u64, step: u64, mut out: [u8]) {
+    let x = Shake256.new()
+    each_piece(data.len(), first, step) { at, end => Shake256.absorb(mut x, data[at..end]) }
+    Shake256.squeeze(mut x, mut out)
+}
+
+// The types with `finish_into`.
+fn digests() -> Vec<Interfaces> {
+    [
+        Interfaces { size: 32, one_shot: { data, mut out => sha256_into(data, mut out) }, pieces: sha256_pieces },
+        Interfaces { size: 64, one_shot: { data, mut out => sha512_into(data, mut out) }, pieces: sha512_pieces },
+        Interfaces { size: 32, one_shot: { data, mut out => sha3_256_into(data, mut out) }, pieces: sha3_256_pieces },
+        Interfaces { size: 64, one_shot: { data, mut out => sha3_512_into(data, mut out) }, pieces: sha3_512_pieces },
+        Interfaces { size: 32, one_shot: { data, mut out => hmac_sha256(KEY, data, mut out) }, pieces: hmac256_pieces },
+        Interfaces { size: 64, one_shot: { data, mut out => hmac_sha512(KEY, data, mut out) }, pieces: hmac512_pieces },
+    ]
+}
+
+test "hash.incremental.split: every split of 300 bytes gives the one-shot result" {
+    let data = std.rand.stream_bytes(53, 300)
+    let types = digests()
+    types.push(Interfaces { size: 400, one_shot: shake128, pieces: shake128_pieces })
+    types.push(Interfaces { size: 400, one_shot: shake256, pieces: shake256_pieces })
+    for t in types {
+        let (whole, out) = ([0u8; 400], [0u8; 400])
+        (t.one_shot)(data, mut whole[..t.size])
+        for cut in 0u64..301 {
+            (t.pieces)(data, cut, 300, mut out[..t.size])
+            assert out == whole
+        }
+        for step in [1u64, 63, 64, 65, 107] {
+            (t.pieces)(data, 0, step, mut out[..t.size])
+            assert out == whole
+        }
+    }
+}
+
+test "hash.finish_into.truncates: a short window gets the leading bytes and nothing is written after it" {
+    let data = std.rand.stream_bytes(54, 300)
+    for t in digests() {
+        let full = [0u8; 64]
+        (t.one_shot)(data, mut full[..t.size])
+        for len in [0u64, 16, 24, 32, 48, 64] {
+            if len > t.size { continue }
+            let out = [0xa5u8; 80]
+            (t.pieces)(data, 0, 300, mut out[..len])
+            assert out[..len] == full[..len]
+            for b in out[len..] { assert b == 0xa5 }
+        }
+    }
+}
