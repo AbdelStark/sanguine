@@ -1,0 +1,9 @@
+namespace sanguine.mlkem
+
+// a / b
+priv fn x(a: u32) -> u32 {
+    let q = 3329u32
+
+    let r = a - q // public
+    r
+}
