@@ -1,0 +1,51 @@
+namespace sanguine.marrow
+
+@derive(Copy)
+priv struct Segment { purpose: Purpose, start: u64, len: u64 }
+
+// `data` is every fed byte in order, `next` the segment that the next draw takes, `consumed` the bytes before it.
+priv struct ReplayState { data: Vec<u8>, segments: Vec<Segment>, next: u64, consumed: u64, log: Vec<Draw> }
+
+/// Answers each draw with the next segment of a script, whole, and only if its purpose and length are those of the
+/// draw. A library that draws in another order than the test expects therefore fails, and does not go on with wrong
+/// bytes. Each `provide` block has its own script. The script is test data and is not wiped.
+pub layer Marrow.KatReplay: Marrow, Marrow.ReplayControl {
+    let state: std.sync.Shared<std.sync.Mutex<ReplayState>> = std.sync.Shared.new_mutex<ReplayState>(ReplayState { data: [], segments: [], next: 0, consumed: 0, log: [] })
+
+    fn draw(purpose: Purpose, mut out: [u8]) fails { Error } {
+        let want = out.len()
+        if want == 0 { return }
+        // `fail` is not accepted inside the closure.
+        let outcome: Option<Error> = .None
+        std.sync.Shared.with_mutex<ReplayState, ()>(state) { mut st =>
+            let left = st.data.len() - st.consumed
+            if left < want {
+                outcome = .Some(.Exhausted { wanted: want, left })
+            } else {
+                // No segment is empty, so bytes left mean a segment left.
+                let seg = st.segments[st.next]
+                if seg.purpose != purpose || seg.len != want {
+                    outcome = .Some(.Mismatch { wanted: purpose, scripted: seg.purpose })
+                } else {
+                    for i in 0..want { out[i] = st.data[seg.start + i] }
+                    st.log.push(Draw { purpose, len: want, offset: seg.start })
+                    st.next += 1
+                    st.consumed += want
+                }
+            }
+        }
+        if outcome is .Some(e) {
+            sanguine.dialysis.scrub_bytes(mut out)
+            fail e
+        }
+    }
+    fn feed(purpose: Purpose, bytes: [u8]) {
+        if bytes.len() == 0 { return }
+        std.sync.Shared.with_mutex<ReplayState, ()>(state) { mut st =>
+            st.segments.push(Segment { purpose, start: st.data.len(), len: bytes.len() })
+            for i in 0..bytes.len() { st.data.push(bytes[i]) }
+        }
+    }
+    fn remaining() -> u64 { std.sync.Shared.with_mutex<ReplayState, u64>(state) { mut st => st.data.len() - st.consumed } }
+    fn log() -> Vec<Draw> { std.sync.Shared.with_mutex<ReplayState, Vec<Draw>>(state) { mut st => st.log.clone() } }
+}
