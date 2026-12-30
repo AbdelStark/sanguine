@@ -28,7 +28,7 @@ env:
   BLOOD_CC: clang-18
 
 jobs:
-  # Red until the last required theorem lands, and a required check from then on (RFC-0015).
+  # A required check since all eight theorems of RFC-0015 are proved.
   lean:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
