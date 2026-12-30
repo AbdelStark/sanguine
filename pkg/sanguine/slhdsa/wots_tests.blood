@@ -1,0 +1,114 @@
+namespace sanguine.slhdsa.derand
+
+// The contract reference record of RFC-0014, with digits of 6 bits. The other record is the answer for a refusal, which
+// `slhdsa.params.checked` excludes.
+fn reference_record() -> sanguine.slhdsa.Params { sanguine.slhdsa.Params.checked(.Sha2, 16, 5, 8, 16, 9, 6) ?? sanguine.slhdsa.shrincs_stateless() }
+
+fn wots_address() -> sanguine.slhdsa.Adrs { sanguine.slhdsa.Adrs.set_key_pair_address(sanguine.slhdsa.Adrs.set_tree_address(sanguine.slhdsa.Adrs.set_layer_address(sanguine.slhdsa.Adrs.zero(), 1), 5), 6) }
+
+fn wots_signature(p: sanguine.slhdsa.Params, m: Vec<u8>, sk_seed: Vec<u8>, pk_seed: Vec<u8>, adrs: sanguine.slhdsa.Adrs) -> Vec<u8> {
+    let sig = zeros(p.n * sanguine.slhdsa.Params.len(p))
+    let w = new_workspace(p, pk_seed)
+    wots_sign(p, w.seeded, m, sk_seed, adrs, mut w.digits, mut w.chains, mut w.node, mut sig)
+    destroy(move w)
+    sig
+}
+
+test "slhdsa.wots.identity: the key from a signature is the generated key, and not after a change" {
+    let records = toys()
+    records.push(reference_record())
+    assert records[6].lg_w == 6
+    for p in records {
+        let n = p.n
+        for round in 0u64..3 {
+            let (sk_seed, pk_seed, m) = (bytes_of(20, n), bytes_of(21, n), if round == 0 { zeros(n) } else { bytes_of(30 + round, n) })
+            let adrs = wots_address()
+            let (pk, again) = (zeros(n), zeros(n))
+            wots_pkgen(p, sk_seed, pk_seed, adrs, mut pk)
+            let sig = wots_signature(p, m, sk_seed, pk_seed, adrs)
+            wots_pk_from_sig(p, sig, m, pk_seed, adrs, mut again)
+            assert again == pk
+            // The first and the last chain value, another message and another key pair.
+            for at in [0u64, sig.len() - 1] {
+                let bad = sig.clone()
+                bad[at] = bad[at] ^ 1
+                wots_pk_from_sig(p, bad, m, pk_seed, adrs, mut again)
+                assert again != pk
+            }
+            wots_pk_from_sig(p, sig, bytes_of(40, n), pk_seed, adrs, mut again)
+            assert again != pk
+            wots_pk_from_sig(p, sig, m, pk_seed, sanguine.slhdsa.Adrs.set_key_pair_address(adrs, 7), mut again)
+            assert again != pk
+        }
+    }
+}
+
+// Algorithms 5 and 6 with whole inputs. An address is written in full, so nothing of the engine but `Adrs` is used.
+test "slhdsa.wots.definition: a chain and a public key equal their definitions" {
+    for p in toys() {
+        let n = p.n
+        let (sk_seed, pk_seed) = (bytes_of(22, n), bytes_of(23, n))
+        let ends: Vec<u8> = []
+        for i in 0..sanguine.slhdsa.Params.len(p) {
+            let c = i.to_u8()
+            let x = definition_of(p, pk_seed, [0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 5, 0, 0, 0, 6, 0, 0, 0, c, 0, 0, 0, 0], sk_seed, false)
+            let start = x.clone()
+            for j in 0u8..15 { x = definition_of(p, pk_seed, [0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 6, 0, 0, 0, c, 0, 0, 0, j], x, false) }
+            // In two parts, and with no step.
+            let (middle, out) = (zeros(n), zeros(n))
+            let adrs = sanguine.slhdsa.Adrs.set_chain_address(wots_address(), i.to_u32())
+            chain(p, start, 0, 9, pk_seed, adrs, mut middle)
+            chain(p, middle, 9, 6, pk_seed, adrs, mut out)
+            assert out == x
+            chain(p, start, 15, 0, pk_seed, adrs, mut out)
+            assert out == start
+            for b in x { ends.push(b) }
+        }
+        let pk = zeros(n)
+        wots_pkgen(p, sk_seed, pk_seed, wots_address(), mut pk)
+        assert pk == definition_of(p, pk_seed, [0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0, 0], ends, true)
+    }
+}
+
+// The row of the hash table for an address of 32 bytes.
+fn definition_of(p: sanguine.slhdsa.Params, pk_seed: [u8], full: [u8], m: [u8], wide: bool) -> Vec<u8> {
+    let compressed: Vec<u8> = [full[3]]
+    for i in 8..16 { compressed.push(full[i]) }
+    for i in 19..32 { compressed.push(full[i]) }
+    row_of(p, pk_seed.to_vec(), full.to_vec(), compressed, m.to_vec(), wide)
+}
+
+test "slhdsa.wots.digits: the checksum follows the digits of the message" {
+    // Digits of 4 bits: 32 * 15 = 0x1e0. Digits of 6 bits: 22 * 63 = 0x56a. All ones have the checksum 0, but the last
+    // digit of 6 bits is 48, which leaves 15.
+    let rows: Vec<(sanguine.slhdsa.Params, u8, Vec<u32>)> = [
+        (sanguine.slhdsa.shrincs_stateless(), 0, [1, 14, 0])
+        (sanguine.slhdsa.shrincs_stateless(), 0xff, [0, 0, 0])
+        (reference_record(), 0, [21, 42])
+        (reference_record(), 0xff, [0, 15])
+    ]
+    for (p, byte, want) in rows {
+        let digits = Vec.filled<u32>(sanguine.slhdsa.Params.len(p), 99u32)
+        wots_digits(p, Vec.filled<u8>(16, byte), mut digits)
+        assert digits[p.len1..].to_vec() == want
+        let first = if byte == 0 { 0u32 } else { (1u32 << p.lg_w.to_u32()) - 1 }
+        assert digits[0] == first && digits[p.len1 - 2] == first
+    }
+}
+
+@budget(max_heap_allocs: 0)
+fn chains_without_heap(p: sanguine.slhdsa.Params, seed: Seeded, sk_seed: [u8], mut chains: [u8], mut scratch: [u8], mut pk: [u8]) {
+    chain_core(p, seed, wots_address(), 0, 15, mut pk, mut scratch)
+    wots_pkgen_core(p, seed, sk_seed, wots_address(), mut chains, mut scratch, mut pk)
+}
+
+test "slhdsa.wots.zero_alloc: the cores of a chain and of a key allocate nothing" {
+    for p in [toys()[0], toys()[1], sanguine.slhdsa.slh_dsa_shake_128f()] {
+        let (sk_seed, pk_seed, pk, want) = (bytes_of(24, p.n), bytes_of(25, p.n), zeros(p.n), zeros(p.n))
+        let w = new_workspace(p, pk_seed)
+        chains_without_heap(p, w.seeded, sk_seed, mut w.chains, mut w.node, mut pk)
+        destroy(move w)
+        wots_pkgen(p, sk_seed, pk_seed, wots_address(), mut want)
+        assert pk == want
+    }
+}
