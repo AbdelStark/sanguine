@@ -18,6 +18,11 @@ def sub : (e : Nat) → Blk q e → Blk q e → Blk q e
   | 0, a, b => let x : Fin q := a; let y : Fin q := b; x - y
   | e + 1, a, b => (sub e a.1 b.1, sub e a.2 b.2)
 
+/-- The coefficient-wise product. -/
+def mul : (e : Nat) → Blk q e → Blk q e → Blk q e
+  | 0, a, b => let x : Fin q := a; let y : Fin q := b; x * y
+  | e + 1, a, b => (mul e a.1 b.1, mul e a.2 b.2)
+
 def smul : (e : Nat) → Fin q → Blk q e → Blk q e
   | 0, c, a => let x : Fin q := a; c * x
   | e + 1, c, a => (smul e c a.1, smul e c a.2)
