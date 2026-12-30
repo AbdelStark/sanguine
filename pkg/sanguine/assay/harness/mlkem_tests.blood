@@ -1,0 +1,51 @@
+namespace sanguine.assay.harness
+
+// Runs one case of a parameter set. `members` is the inside of the JSON object.
+fn mlkem_answer(set: str, function: Option<str>, members: str) -> CaseResult fails { MissingField, std.json.Bad } {
+    let group = std.json.Value.parse(if function is .Some(name) { "{\"function\":\"$name\"}" } else { "{}" })?
+    let prompt = std.json.Value.parse("{$members}")?
+    let answer = std.json.Value.parse("{}")?
+    match mlkem_case(Case { parameter_set: set.clone(), group, prompt, answer }) {
+        .Ok(r) => r.clone(),
+        .Err(e) => fail MissingField { member: e.member.clone() },
+    }
+}
+
+fn hex_at(r: CaseResult, i: u64) -> str { if r.members[i].1 is .Bytes { value } { std.enc.hex_str(value) } else { "" } }
+
+fn accepts(r: CaseResult) -> Option<bool> {
+    if r.outcome != .Completed || r.members.len() != 1 { return .None }
+    if r.members[0].1 is .Verdict { value } { .Some(value) } else { .None }
+}
+
+test "mlkem.kat.mapping: the five kinds of case fit together, and a key of a wrong length is no verdict" {
+    let (d, z, m) = (std.enc.hex_str(std.rand.stream_bytes(83, 32)), std.enc.hex_str(std.rand.stream_bytes(84, 32)), std.enc.hex_str(std.rand.stream_bytes(85, 32)))
+    for set in ["ML-KEM-512", "ML-KEM-768", "ML-KEM-1024"] {
+        let made = mlkem_answer(set, .None, "\"z\":\"$z\",\"d\":\"$d\"")?
+        assert made.outcome == .Completed && made.leftover == 0 && made.draws.len() == 2
+        assert made.draws[0].purpose == "MlKemD" && made.draws[1].purpose == "MlKemZ" && made.draws[1].offset == 32
+        let (ek, dk) = (hex_at(made, 0), hex_at(made, 1))
+        // The last 32 bytes of a decapsulation key are `z`.
+        assert dk.ends_with(z)
+
+        let sent = mlkem_answer(set, .Some("encapsulation"), "\"ek\":\"$ek\",\"m\":\"$m\"")?
+        assert sent.outcome == .Completed && sent.leftover == 0 && sent.draws.len() == 1
+        let c = hex_at(sent, 0)
+        let received = mlkem_answer(set, .Some("decapsulation"), "\"dk\":\"$dk\",\"c\":\"$c\"")?
+        assert received.outcome == .Completed && received.draws.is_empty()
+        assert hex_at(received, 0) == hex_at(sent, 1) && hex_at(received, 0).len() == 64
+
+        assert accepts(mlkem_answer(set, .Some("encapsulationKeyCheck"), "\"ek\":\"$ek\"")?) == .Some(true)
+        assert accepts(mlkem_answer(set, .Some("decapsulationKeyCheck"), "\"dk\":\"$dk\"")?) == .Some(true)
+        // The first coefficient is 4095. The hash in `dk` is no longer that of the key.
+        assert accepts(mlkem_answer(set, .Some("encapsulationKeyCheck"), "\"ek\":\"ffff${ek[4..]}\"")?) == .Some(false)
+        let changed = dk.replace(ek, "ffff${ek[4..]}")
+        assert accepts(mlkem_answer(set, .Some("decapsulationKeyCheck"), "\"dk\":\"$changed\"")?) == .Some(false)
+        assert mlkem_answer(set, .Some("encapsulationKeyCheck"), "\"ek\":\"00$ek\"")?.outcome == .Rejected
+        assert mlkem_answer(set, .Some("decapsulationKeyCheck"), "\"dk\":\"00$dk\"")?.outcome == .Rejected
+        // 33 bytes for `m` do not fit the draw.
+        assert mlkem_answer(set, .Some("encapsulation"), "\"ek\":\"$ek\",\"m\":\"00$m\"")?.outcome == .Marrow
+    }
+    let unknown: Option<CaseResult> = try mlkem_answer("ML-KEM-513", .None, "\"d\":\"$d\",\"z\":\"$z\"")
+    assert unknown.is_none()
+}

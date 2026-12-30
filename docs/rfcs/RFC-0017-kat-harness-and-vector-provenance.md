@@ -252,7 +252,7 @@ while this RFC was written.
 | KAT-1 | Each case runs in its own `provide { Marrow.KatReplay, Assay.Audit }` block; SHRINCS key generation and signing add `VeinState.Volatile`. No state survives a case |
 | KAT-2 | The script holds exactly the draws of the mapping table. After the call `ReplayControl.remaining()` must be 0; leftover bytes fail the case (`leftover_draws`) |
 | KAT-3 | A `marrow.Error` fails the case (`marrow`), with the draw log's purposes, lengths and offsets in the report and no bytes |
-| KAT-4 | In generation cases any `Rejected` or `Fault` fails the case. In verification and key-check cases a `Rejected` raised while importing an input is the verdict "not accepted" and is compared with `testPassed` |
+| KAT-4 | In generation cases any `Rejected` or `Fault` fails the case. In verification and key-check cases a `Rejected` raised while importing an input is the verdict "not accepted" and is compared with `testPassed`. In the key-check groups the reason must be the one that the group tests, `EncapsKeyModulus` or `DecapsKeyHash`; another reason fails the case (`rejected`) |
 | KAT-5 | Internal-interface groups call the `derand` functions, which are public Tier B. No function is added to the library for testing |
 | KAT-6 | Each hash `AFT` and `VOT` case runs twice: one-shot, and through the incremental interface with the message fed in chunks of 1, 7, 64 and 137 bytes in rotation. Both results must match |
 | KAT-7 | Comparison is over decoded bytes. The first differing offset, and for signatures the component from the map in [RFC-0016](RFC-0016-traces-and-differential-conformance.md#differential-report), are recorded |
