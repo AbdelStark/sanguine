@@ -1,0 +1,23 @@
+namespace sanguine.marrow
+
+/// Entropy from the platform, for native targets. One draw is one request. Nothing is stretched, cached, mixed or
+/// retried, and the layer has no state (MR-5). A caller must not branch on the code of a failure.
+pub layer Marrow.Live: Marrow needs { std.sys.Random } {
+    fn draw(_purpose: Purpose, mut out: [u8]) fails { Error } {
+        match try std.sys.Random.bytes(out.len()) {
+            .Ok(bytes) => {
+                // The answer of the platform is a second copy of the secret.
+                defer { sanguine.dialysis.scrub_bytes(mut bytes) }
+                if bytes.len() != out.len() {
+                    sanguine.dialysis.scrub_bytes(mut out)
+                    fail .Unavailable { code: SHORT_READ }
+                }
+                for i in 0..out.len() { out[i] = bytes[i] }
+            },
+            .Err(e) => {
+                sanguine.dialysis.scrub_bytes(mut out)
+                fail .Unavailable { code: e.code }
+            },
+        }
+    }
+}

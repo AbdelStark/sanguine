@@ -1,0 +1,43 @@
+namespace sanguine.marrow
+
+// Platform layers. No test reads the entropy of the operating system.
+layer Platform.Counts: std.sys.Random {
+    fn bytes(n: u64) -> Vec<u8> fails { std.os.Errno } {
+        let out = Vec.filled<u8>(n, 0u8)
+        for i in 0..n { out[i] = i.to_u8() }
+        out
+    }
+}
+
+layer Platform.Fails: std.sys.Random {
+    fn bytes(_n: u64) -> Vec<u8> fails { std.os.Errno } { fail std.os.Errno { code: 5 } }
+}
+
+layer Platform.Short: std.sys.Random {
+    fn bytes(n: u64) -> Vec<u8> fails { std.os.Errno } { Vec.filled<u8>(n - 1, 0xa5u8) }
+}
+
+layer Platform.Long: std.sys.Random {
+    fn bytes(n: u64) -> Vec<u8> fails { std.os.Errno } { Vec.filled<u8>(n + 1, 0xa5u8) }
+}
+
+fn unavailable(want: i32) needs { std.test.Asserts, Marrow } {
+    let out: [u8; 32] = [0xff; 32]
+    assert (try Marrow.draw(.MlKemM, mut out)) == .Err(.Unavailable { code: want })
+    assert out == [0u8; 32]
+}
+
+test "marrow.live.forwards: a draw has the bytes of the platform" {
+    provide { Platform.Counts } {
+        provide { Marrow.Live } {
+            assert draw_of(.MlKemM, 5)? == [0, 1, 2, 3, 4]
+            assert draw_of(.MlKemM, 0)?.is_empty()
+        }
+    }
+}
+
+test "marrow.live.unavailable: an error or another number of bytes fails and leaves zeros" {
+    provide { Platform.Fails } { provide { Marrow.Live } { unavailable(5) } }
+    provide { Platform.Short } { provide { Marrow.Live } { unavailable(SHORT_READ) } }
+    provide { Platform.Long } { provide { Marrow.Live } { unavailable(SHORT_READ) } }
+}

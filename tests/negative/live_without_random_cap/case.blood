@@ -1,0 +1,12 @@
+// expect: service_wiring
+namespace neg.live_without_random_cap
+
+pub fn main() -> u8 {
+    provide { std.sys.Random.Live } {
+        provide { sanguine.marrow.Marrow.Live } {
+            let out: [u8; 1] = [0]
+            sanguine.marrow.Marrow.draw(.MlKemM, mut out) catch { _ => { return 1 } }
+            out[0]
+        }
+    }
+}
