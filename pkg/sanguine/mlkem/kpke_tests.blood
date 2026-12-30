@@ -105,21 +105,27 @@ test "mlkem.kpke.fault: at the bound the outputs are zero" {
 }
 
 // For each field of a workspace, whether it is zero. The pattern names every field, so a new one must be added here.
-fn zero_fields(move matrix: Vec<u16>, move s: Scratch) -> Vec<bool> {
+fn zero_fields(move matrix: Vec<u16>, move s: Scratch, move kem: KemCells) -> Vec<bool> {
     let Scratch { secret, operand, sum, addend, product, input, seeds, prf } = move s
+    let KemCells { message, pair, reject, ct } = move kem
     let out: Vec<bool> = []
     for v in [matrix, secret, operand, sum, addend, product] { out.push(v == Vec.filled<u16>(v.len(), 0u16)) }
-    for v in [input, seeds, prf] { out.push(all_zero(v)) }
+    for v in [input, seeds, prf, message, pair, reject, ct] { out.push(all_zero(v)) }
     out
 }
 
-test "mlkem.workspace.wiped: K-PKE leaves nothing in the workspace after the wipe" {
+fn fields_of(w: Workspace) -> Vec<bool> {
+    let (matrix, scratch, kem) = (w.matrix.clone(), w.scratch.clone(), w.kem.clone())
+    zero_fields(move matrix, move scratch, move kem)
+}
+
+test "mlkem.workspace.wiped.kpke: K-PKE leaves nothing in the workspace after the wipe" {
     for v in kpke_records() {
         let p = v.params
         let (ek, dk) = kpke_keys(p, unhex(v.d))?
         let ct = kpke_ciphertext(p, ek, unhex(v.m), unhex(v.r))?
         for body in 0..3 {
-            let w = new_workspace(p.k, p.k * p.k)
+            let w = new_workspace(p, p.k * p.k)
             let (ek_out, dk_out, ct_out, m_out) = (ek.clone(), dk.clone(), ct.clone(), junk(32))
             expand_seed(p.k, unhex(v.d), mut w.scratch)
             let expanded = try expand_matrix_core(p.k, w.scratch.seeds[..32], mut w.matrix, LIMIT)
@@ -129,12 +135,11 @@ test "mlkem.workspace.wiped: K-PKE leaves nothing in the workspace after the wip
                 _ => decrypt_body(p, dk, ct, mut w.scratch, mut m_out),
             }
             // `true` is a field that the body does not use.
-            let (matrix_before, scratch_before) = (w.matrix.clone(), w.scratch.clone())
-            let before = zero_fields(move matrix_before, move scratch_before)
-            let (matrix, scratch) = drain(move w)
+            let before = fields_of(w)
+            let (matrix, scratch, kem) = drain(move w)
             assert expanded is .Ok(_)
-            assert before == [false, false, body == 0, false, false, false, false, false, body == 2]
-            assert zero_fields(move matrix, move scratch) == Vec.filled<bool>(9, true)
+            assert before == [false, false, body == 0, false, false, false, false, false, body == 2, true, true, true, true]
+            assert zero_fields(move matrix, move scratch, move kem) == Vec.filled<bool>(13, true)
         }
     }
 }

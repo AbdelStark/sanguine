@@ -17,7 +17,7 @@ pub fn kpke_encrypt(params: sanguine.mlkem.Params, ek_pke: [u8], m: [u8], r: [u8
 pub fn kpke_decrypt(params: sanguine.mlkem.Params, dk_pke: [u8], ct: [u8], mut m: [u8])
     requires dk_pke.len() == 384 * params.k && ct.len() == sanguine.mlkem.Params.ct_len(params) && m.len() == 32
 {
-    let w = new_workspace(params.k, 0)
+    let w = new_workspace(params, 0)
     defer { destroy(move w) }
     decrypt_body(params, dk_pke, ct, mut w.scratch, mut m)
 }
@@ -25,7 +25,7 @@ pub fn kpke_decrypt(params: sanguine.mlkem.Params, dk_pke: [u8], ct: [u8], mut m
 priv fn kpke_keygen_core(params: sanguine.mlkem.Params, d: [u8], mut ek_pke: [u8], mut dk_pke: [u8], limit: u64) fails { sanguine.Fault }
     requires d.len() == 32 && ek_pke.len() == sanguine.mlkem.Params.ek_len(params) && dk_pke.len() == 384 * params.k
 {
-    let w = new_workspace(params.k, params.k * params.k)
+    let w = new_workspace(params, params.k * params.k)
     defer { destroy(move w) }
     errdefer {
         sanguine.dialysis.scrub_bytes(mut ek_pke)
@@ -39,7 +39,7 @@ priv fn kpke_keygen_core(params: sanguine.mlkem.Params, d: [u8], mut ek_pke: [u8
 priv fn kpke_encrypt_core(params: sanguine.mlkem.Params, ek_pke: [u8], m: [u8], r: [u8], mut ct: [u8], limit: u64) fails { sanguine.Fault }
     requires ek_pke.len() == sanguine.mlkem.Params.ek_len(params) && m.len() == 32 && r.len() == 32 && ct.len() == sanguine.mlkem.Params.ct_len(params)
 {
-    let w = new_workspace(params.k, params.k * params.k)
+    let w = new_workspace(params, params.k * params.k)
     defer { destroy(move w) }
     errdefer { sanguine.dialysis.scrub_bytes(mut ct) }
     expand_matrix_core(params.k, ek_pke[384 * params.k..], mut w.matrix, limit)?
