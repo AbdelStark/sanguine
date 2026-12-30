@@ -20,5 +20,8 @@ import Sanguine.Shrincs.LeafSelect
 import Sanguine.Shrincs.Params
 import Sanguine.Shrincs.Signer
 import Sanguine.Trace.Catalogue
+import Sanguine.Trace.Gen
+import Sanguine.Trace.Golden
 import Sanguine.Trace.IterNtt
+import Sanguine.Trace.Points
 import Sanguine.Trace.Record

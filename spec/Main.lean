@@ -69,7 +69,17 @@ def gen (args : List String) : IO UInt32 :=
 def golden (args : List String) : IO UInt32 :=
   match parseOptions ["--out"] args >>= (required · "--out") with
   | .error message => refuse message
-  | .ok _ => refuse "golden is not implemented yet"
+  | .ok dir => do
+    match Sanguine.Trace.Golden.contents with
+    | .error message =>
+      IO.eprintln s!"sanguine-spec: golden: {message}"
+      return 1
+    | .ok files =>
+      IO.FS.createDirAll dir
+      for (name, text) in files do
+        IO.FS.writeFile (System.FilePath.mk dir / name) text
+        IO.println s!"{name}: {text.utf8ByteSize} bytes"
+      return 0
 
 def zetas (args : List String) : IO UInt32 := do
   unless args.isEmpty do
