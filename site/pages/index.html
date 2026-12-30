@@ -1,7 +1,7 @@
 <section class="sheet" aria-labelledby="title">
 <div class="words">
 <h1 id="title">Post-quantum cryptography, typed like blood.</h1>
-<p>sanguine will be a reference library for ML-KEM, ML-DSA, SLH-DSA and SHRINCS, written in Blood next to a specification in Lean 4. It is under construction, and no scheme is implemented yet.</p>
+<p>sanguine will be a reference library for ML-KEM, ML-DSA, SLH-DSA and SHRINCS, written in Blood next to a specification in Lean 4. It is under construction. ML-KEM, ML-DSA and SLH-DSA work, and SHRINCS cannot sign yet.</p>
 <p><a class="button main" href="docs/start.html">Start here</a> <a class="button" href="docs/status.html">See what exists</a></p>
 </div>
 <figure>
@@ -54,10 +54,11 @@
 <li>The gates, and tests of the gates themselves</li>
 <li>In Blood: SHA-2, SHA-3, SHAKE, HMAC and MGF1, ring arithmetic, and linear secrets</li>
 <li>Official NIST vectors for the hash functions, all of them passed within their scope</li>
-<li><code>sanguine.wasm</code>, with sessions and the entropy import</li>
+<li>ML-KEM, ML-DSA and SLH-DSA in Blood, with the official NIST vectors</li>
+<li><code>sanguine.wasm</code>, with these three schemes and the entropy import</li>
 </ul></div>
 <div><h3>Does not exist yet</h3><ul>
-<li>Every scheme in Blood: ML-KEM, ML-DSA, SLH-DSA, SHRINCS</li>
+<li>SHRINCS signatures in Blood</li>
 <li>Benchmarks and the playground</li>
 <li>An audit</li>
 </ul></div>

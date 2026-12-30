@@ -27,8 +27,12 @@ onmessage = async () => {
   try {
     module ??= await open()
     drawn = null
-    // Mode 0 selects live entropy, and the module draws once to check the source.
-    const status = module.e.sg_marrow_mode(module.session, 0)
+    // A key pair of SLH-DSA-SHA2-128f. Its last draw is `PK.seed`, a part of the public key. The key pair is wiped.
+    const keys = module.e.blood_alloc(96, 16) >>> 0
+    if (keys === 0) throw new Error('The module has no memory left.')
+    const status = module.e.sg_keygen(module.session, 0x0303, keys, 32, keys + 32, 64)
+    new Uint8Array(module.e.memory.buffer, keys, 96).fill(0)
+    module.e.blood_free(keys, 96)
     if (status !== 0 || drawn?.length !== 16) throw new Error(`The module answered with status ${status}.`)
     postMessage({ bytes: drawn, sha256: module.sha256, size: module.size, commit: module.commit })
   } catch (error) {

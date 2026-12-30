@@ -1,0 +1,132 @@
+namespace sanguine.wasm
+
+// Each export provides the layers that its row of RFC-0018 names, and no other. The layers are made for one call: the
+// session record keeps the script and the logs.
+
+/// Writes the sizes of a profile: public key, secret key, ciphertext, shortest and longest signature, seed.
+@export("sg_profile_sizes")
+pub fn profile_sizes(profile: u32, mut out: [u8]) -> i32 { sanguine.wasm.abi.profile_sizes(profile, mut out) }
+
+/// Makes a key pair of one of the 18 profiles without state.
+@export("sg_keygen")
+pub fn keygen(h: u64, profile: u32, mut public: [u8], mut secret: [u8]) -> i32 {
+    let .Some(s) = std.hot.try_box_take<sanguine.wasm.abi.Session>(h) else { return sanguine.wasm.abi.NO_SESSION }
+    let status = 0i32
+    match sanguine.wasm.abi.marrow_of(s) {
+        .Live => provide { Host } { provide { HostMarrow } { status = sanguine.wasm.abi.keygen(profile, mut public, mut secret) } },
+        .Replay => provide { sanguine.marrow.Marrow.KatReplay } {
+            sanguine.wasm.abi.feed_script(s)
+            status = sanguine.wasm.abi.keygen(profile, mut public, mut secret)
+            sanguine.wasm.abi.keep_draws(mut s, status)
+        },
+    }
+    put_back(h, move s, status)
+}
+
+/// Encapsulates to an ML-KEM public key.
+@export("sg_transfuse")
+pub fn transfuse(h: u64, profile: u32, public: [u8], mut ciphertext: [u8], mut shared: [u8]) -> i32 {
+    let .Some(s) = std.hot.try_box_take<sanguine.wasm.abi.Session>(h) else { return sanguine.wasm.abi.NO_SESSION }
+    let status = 0i32
+    provide { Host } {
+        match sanguine.wasm.abi.assay_of(s) {
+            .Strict => provide { sanguine.assay.Assay.Strict } { status = transfuse_drawing(mut s, profile, public, mut ciphertext, mut shared) },
+            .Audit => provide { sanguine.assay.Assay.Audit } {
+                status = transfuse_drawing(mut s, profile, public, mut ciphertext, mut shared)
+                sanguine.wasm.abi.keep_rejections(mut s)
+            },
+        }
+    }
+    put_back(h, move s, status)
+}
+
+fn transfuse_drawing(mut s: sanguine.wasm.abi.Session, profile: u32, public: [u8], mut ciphertext: [u8], mut shared: [u8]) -> i32 needs { Host, sanguine.assay.Assay } {
+    match sanguine.wasm.abi.marrow_of(s) {
+        .Live => provide { HostMarrow } { sanguine.wasm.abi.transfuse(profile, public, mut ciphertext, mut shared) },
+        .Replay => provide { sanguine.marrow.Marrow.KatReplay } {
+            sanguine.wasm.abi.feed_script(s)
+            let status = sanguine.wasm.abi.transfuse(profile, public, mut ciphertext, mut shared)
+            sanguine.wasm.abi.keep_draws(mut s, status)
+            status
+        },
+    }
+}
+
+/// Decapsulates. A ciphertext that does not belong to the key gives 0 and the rejection secret (EM-3).
+@export("sg_absorb")
+pub fn absorb(h: u64, profile: u32, secret: [u8], ciphertext: [u8], mut shared: [u8]) -> i32 {
+    let .Some(s) = std.hot.try_box_take<sanguine.wasm.abi.Session>(h) else { return sanguine.wasm.abi.NO_SESSION }
+    let status = 0i32
+    match sanguine.wasm.abi.assay_of(s) {
+        .Strict => provide { sanguine.assay.Assay.Strict } { status = sanguine.wasm.abi.absorb(profile, secret, ciphertext, mut shared) },
+        .Audit => provide { sanguine.assay.Assay.Audit } {
+            status = sanguine.wasm.abi.absorb(profile, secret, ciphertext, mut shared)
+            sanguine.wasm.abi.keep_rejections(mut s)
+        },
+    }
+    sanguine.wasm.abi.drew_nothing(mut s, status)
+    put_back(h, move s, status)
+}
+
+/// Signs with fresh randomness, for the 15 profiles of FIPS 204 and 205.
+@export("sg_seal")
+pub fn seal(h: u64, profile: u32, secret: [u8], context: [u8], message: [u8], mut signature: [u8], mut written: u32) -> i32 {
+    let .Some(s) = std.hot.try_box_take<sanguine.wasm.abi.Session>(h) else { return sanguine.wasm.abi.NO_SESSION }
+    let status = 0i32
+    provide { Host } {
+        match sanguine.wasm.abi.assay_of(s) {
+            .Strict => provide { sanguine.assay.Assay.Strict } { status = seal_drawing(mut s, profile, secret, context, message, mut signature, mut written) },
+            .Audit => provide { sanguine.assay.Assay.Audit } {
+                status = seal_drawing(mut s, profile, secret, context, message, mut signature, mut written)
+                sanguine.wasm.abi.keep_rejections(mut s)
+            },
+        }
+    }
+    put_back(h, move s, status)
+}
+
+fn seal_drawing(mut s: sanguine.wasm.abi.Session, profile: u32, secret: [u8], context: [u8], message: [u8], mut signature: [u8], mut written: u32) -> i32
+    needs { Host, sanguine.assay.Assay }
+{
+    match sanguine.wasm.abi.marrow_of(s) {
+        .Live => provide { HostMarrow } { sanguine.wasm.abi.seal(profile, secret, context, message, mut signature, mut written) },
+        .Replay => provide { sanguine.marrow.Marrow.KatReplay } {
+            sanguine.wasm.abi.feed_script(s)
+            let status = sanguine.wasm.abi.seal(profile, secret, context, message, mut signature, mut written)
+            sanguine.wasm.abi.keep_draws(mut s, status)
+            status
+        },
+    }
+}
+
+/// Signs without randomness, for the same profiles.
+@export("sg_seal_deterministic")
+pub fn seal_deterministic(h: u64, profile: u32, secret: [u8], context: [u8], message: [u8], mut signature: [u8], mut written: u32) -> i32 {
+    let .Some(s) = std.hot.try_box_take<sanguine.wasm.abi.Session>(h) else { return sanguine.wasm.abi.NO_SESSION }
+    let status = 0i32
+    match sanguine.wasm.abi.assay_of(s) {
+        .Strict => provide { sanguine.assay.Assay.Strict } { status = sanguine.wasm.abi.seal_deterministic(profile, secret, context, message, mut signature, mut written) },
+        .Audit => provide { sanguine.assay.Assay.Audit } {
+            status = sanguine.wasm.abi.seal_deterministic(profile, secret, context, message, mut signature, mut written)
+            sanguine.wasm.abi.keep_rejections(mut s)
+        },
+    }
+    sanguine.wasm.abi.drew_nothing(mut s, status)
+    put_back(h, move s, status)
+}
+
+/// Checks a signature of one of the same profiles: 0 valid, 1 not valid, negative for an input that is not well formed.
+@export("sg_verify")
+pub fn verify(h: u64, profile: u32, public: [u8], context: [u8], message: [u8], signature: [u8]) -> i32 {
+    let .Some(s) = std.hot.try_box_take<sanguine.wasm.abi.Session>(h) else { return sanguine.wasm.abi.NO_SESSION }
+    let status = 0i32
+    match sanguine.wasm.abi.assay_of(s) {
+        .Strict => provide { sanguine.assay.Assay.Strict } { status = sanguine.wasm.abi.verify(profile, public, context, message, signature) },
+        .Audit => provide { sanguine.assay.Assay.Audit } {
+            status = sanguine.wasm.abi.verify(profile, public, context, message, signature)
+            sanguine.wasm.abi.keep_rejections(mut s)
+        },
+    }
+    sanguine.wasm.abi.drew_nothing(mut s, status)
+    put_back(h, move s, status)
+}

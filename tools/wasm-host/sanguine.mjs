@@ -3,6 +3,30 @@
 
 export const ABI_VERSION = 1;
 
+/** The profile codes. */
+export const PROFILES = {
+  "ML-KEM-512": 0x0101,
+  "ML-KEM-768": 0x0102,
+  "ML-KEM-1024": 0x0103,
+  "ML-DSA-44": 0x0201,
+  "ML-DSA-65": 0x0202,
+  "ML-DSA-87": 0x0203,
+  "SLH-DSA-SHA2-128s": 0x0301,
+  "SLH-DSA-SHAKE-128s": 0x0302,
+  "SLH-DSA-SHA2-128f": 0x0303,
+  "SLH-DSA-SHAKE-128f": 0x0304,
+  "SLH-DSA-SHA2-192s": 0x0305,
+  "SLH-DSA-SHAKE-192s": 0x0306,
+  "SLH-DSA-SHA2-192f": 0x0307,
+  "SLH-DSA-SHAKE-192f": 0x0308,
+  "SLH-DSA-SHA2-256s": 0x0309,
+  "SLH-DSA-SHAKE-256s": 0x030a,
+  "SLH-DSA-SHA2-256f": 0x030b,
+  "SLH-DSA-SHAKE-256f": 0x030c,
+  SHRINCS: 0x0401,
+  ShrincsPlusRef: 0x04f1,
+};
+
 /** The module has another ABI version. */
 export class AbiError extends Error {}
 
@@ -43,6 +67,14 @@ export class Sanguine {
     if (this.#sg.__wasm_call_ctors) this.#enter("__wasm_call_ctors");
     const version = this.#enter("sg_abi_version") >>> 0;
     if (version !== ABI_VERSION) throw new AbiError(`the module has ABI version ${version}, not ${ABI_VERSION}`);
+  }
+
+  /** Returns the sizes of a profile in bytes. */
+  profileSizes(profile) {
+    const out = new Uint8Array(24);
+    this.#call("sg_profile_sizes", [profile, { out }]);
+    const [publicKey, secretKey, ciphertext, signatureMin, signatureMax, seed] = [0, 4, 8, 12, 16, 20].map((at) => u32(out.subarray(at)));
+    return { publicKey, secretKey, ciphertext, signatureMin, signatureMax, seed };
   }
 
   sessionNew() {
@@ -94,6 +126,38 @@ export class Sanguine {
     const counter = new Uint8Array(8);
     this.#call("sg_vein_peek", [h, key, { scalar: present }, { scalar: counter }]);
     return u32(present) === 1 ? new DataView(counter.buffer).getBigUint64(0, true) : undefined;
+  }
+
+  keygen(h, profile, publicKey, secretKey) {
+    this.#call("sg_keygen", [h, profile, { out: publicKey }, { out: secretKey }]);
+  }
+
+  transfuse(h, profile, publicKey, ciphertext, shared) {
+    this.#call("sg_transfuse", [h, profile, publicKey, { out: ciphertext }, { out: shared }]);
+  }
+
+  /** A ciphertext that does not belong to the key gives another secret and no error. */
+  absorb(h, profile, secretKey, ciphertext, shared) {
+    this.#call("sg_absorb", [h, profile, secretKey, ciphertext, { out: shared }]);
+  }
+
+  /** Returns the number of bytes written to `signature`. */
+  seal(h, profile, secretKey, context, message, signature) {
+    const written = new Uint8Array(4);
+    this.#call("sg_seal", [h, profile, secretKey, context, message, { out: signature }, { scalar: written }], written);
+    return u32(written);
+  }
+
+  /** Returns the number of bytes written to `signature`. */
+  sealDeterministic(h, profile, secretKey, context, message, signature) {
+    const written = new Uint8Array(4);
+    this.#call("sg_seal_deterministic", [h, profile, secretKey, context, message, { out: signature }, { scalar: written }], written);
+    return u32(written);
+  }
+
+  /** Returns whether the signature is valid. An input that is not well formed is an error. */
+  verify(h, profile, publicKey, context, message, signature) {
+    return this.#call("sg_verify", [h, profile, publicKey, context, message, signature]) === 0;
   }
 
   hash(alg, input, out) {

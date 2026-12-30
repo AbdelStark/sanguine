@@ -138,13 +138,21 @@ pub fn feed_script(s: Session) needs { sanguine.marrow.Marrow.ReplayControl } {
     }
 }
 
+/// Which layer an operation provides.
+pub fn marrow_of(s: Session) -> MarrowMode { s.marrow }
+pub fn assay_of(s: Session) -> AssayMode { s.assay }
+
 /// Keeps the draws of the operation as the draw log, and removes the segments that they used. A segment that was not
-/// drawn stays pending.
-pub fn keep_draws(mut s: Session) needs { sanguine.marrow.Marrow.ReplayControl } {
+/// drawn stays pending. A call that was misused changes nothing (WA-3).
+pub fn keep_draws(mut s: Session, status: i32) needs { sanguine.marrow.Marrow.ReplayControl } {
+    if status <= NO_SESSION { return }
     s.draws = sanguine.marrow.Marrow.ReplayControl.log()
     // Each draw takes one whole segment.
     drop_segments(mut s, s.draws.len())
 }
+
+/// The draw log after an operation that has no entropy layer.
+pub fn drew_nothing(mut s: Session, status: i32) { if status > NO_SESSION { s.draws = [] } }
 
 /// Adds the rejections of an operation under `Assay.Audit` to the audit log.
 pub fn keep_rejections(mut s: Session) needs { sanguine.assay.Assay.AuditControl } {

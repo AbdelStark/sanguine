@@ -1,0 +1,172 @@
+namespace sanguine.wasm.abi
+
+test "abi.sizes: all 20 profiles, and no other code" {
+    // Public key, secret key, ciphertext, shortest and longest signature, seed: the table of the data model.
+    let table: [(u32, [u32; 6]); 20] = [
+        (0x0101, [800, 1632, 768, 0, 0, 64]),
+        (0x0102, [1184, 2400, 1088, 0, 0, 64]),
+        (0x0103, [1568, 3168, 1568, 0, 0, 64]),
+        (0x0201, [1312, 2560, 0, 2420, 2420, 32]),
+        (0x0202, [1952, 4032, 0, 3309, 3309, 32]),
+        (0x0203, [2592, 4896, 0, 4627, 4627, 32]),
+        (0x0301, [32, 64, 0, 7856, 7856, 48]),
+        (0x0302, [32, 64, 0, 7856, 7856, 48]),
+        (0x0303, [32, 64, 0, 17088, 17088, 48]),
+        (0x0304, [32, 64, 0, 17088, 17088, 48]),
+        (0x0305, [48, 96, 0, 16224, 16224, 72]),
+        (0x0306, [48, 96, 0, 16224, 16224, 72]),
+        (0x0307, [48, 96, 0, 35664, 35664, 72]),
+        (0x0308, [48, 96, 0, 35664, 35664, 72]),
+        (0x0309, [64, 128, 0, 29792, 29792, 96]),
+        (0x030a, [64, 128, 0, 29792, 29792, 96]),
+        (0x030b, [64, 128, 0, 49856, 49856, 96]),
+        (0x030c, [64, 128, 0, 49856, 49856, 96]),
+        (0x0401, [48, 82, 0, 548, 5777, 48]),
+        (0x04f1, [48, 82, 0, 548, 5025, 48]),
+    ]
+    for (code, sizes) in table {
+        let out = [9u8; 25]
+        assert profile_sizes(code, mut out) == OK && out[..24] == sizes_record(sizes) && out[24] == 9
+        assert profile_sizes(code, mut out[..23]) == SHORT_BUFFER
+    }
+    for code in [0u32, 0x0104, 0x10001] {
+        let out = [9u8; 24]
+        assert profile_sizes(code, mut out) == UNKNOWN_PROFILE && out == [9u8; 24]
+    }
+}
+
+const FILL: u8 = 0xee
+
+fn filled(n: u64) -> Vec<u8> { Vec.filled<u8>(n, FILL) }
+
+fn untouched(b: [u8]) -> bool { std.slice.all(b) { x => x == FILL } }
+
+fn cleared(b: [u8]) -> bool { std.slice.all(b) { x => x == 0 } }
+
+// The segments of a key pair, by purpose.
+fn feed_seeds(profile: u32) needs { sanguine.marrow.Marrow.ReplayControl } {
+    if profile < 0x0200 {
+        sanguine.marrow.Marrow.ReplayControl.feed(.MlKemD, some(1, 32))
+        sanguine.marrow.Marrow.ReplayControl.feed(.MlKemZ, some(2, 32))
+    } else if profile < 0x0300 { sanguine.marrow.Marrow.ReplayControl.feed(.MlDsaXi, some(1, 32)) } else {
+        let n = 16 + 8 * ((profile - 0x0301).to_u64() >> 2)
+        sanguine.marrow.Marrow.ReplayControl.feed(.SlhSkSeed, some(1, n))
+        sanguine.marrow.Marrow.ReplayControl.feed(.SlhSkPrf, some(2, n))
+        sanguine.marrow.Marrow.ReplayControl.feed(.SlhPkSeed, some(3, n))
+    }
+}
+
+test "abi.operations.kem: key generation, encapsulation and decapsulation are those of the engine" {
+    let records: [(u32, sanguine.mlkem.Params); 3] = [(0x0101, sanguine.mlkem.ml_kem_512()), (0x0102, sanguine.mlkem.ml_kem_768()), (0x0103, sanguine.mlkem.ml_kem_1024())]
+    for (code, p) in records {
+        let (ek_len, dk_len, ct_len) = (sanguine.mlkem.Params.ek_len(p), sanguine.mlkem.Params.dk_len(p), sanguine.mlkem.Params.ct_len(p))
+        let (ek, dk, ct, k) = (zeros(ek_len), zeros(dk_len), zeros(ct_len), zeros(32))
+        sanguine.mlkem.derand.keygen(p, some(1, 32), some(2, 32), mut ek, mut dk)?
+        sanguine.mlkem.derand.encaps(p, ek, some(3, 32), mut ct, mut k)?
+        provide { sanguine.marrow.Marrow.KatReplay, sanguine.assay.Assay.Audit } {
+            // One byte of room more than needed, which stays as it is.
+            let (public, secret, sealed, shared) = (filled(ek_len + 1), filled(dk_len + 1), filled(ct_len + 1), filled(33))
+            feed_seeds(code)
+            sanguine.marrow.Marrow.ReplayControl.feed(.MlKemM, some(3, 32))
+            assert keygen(code, mut public[..ek_len - 1], mut secret) == SHORT_BUFFER
+            assert keygen(code, mut public, mut secret[..dk_len - 1]) == SHORT_BUFFER
+            assert sanguine.marrow.Marrow.ReplayControl.log().len() == 0 && untouched(public) && untouched(secret)
+            assert keygen(code, mut public, mut secret) == OK
+            assert public[..ek_len] == ek && secret[..dk_len] == dk && public[ek_len] == FILL && secret[dk_len] == FILL
+            assert transfuse(code, ek, mut sealed[..ct_len - 1], mut shared) == SHORT_BUFFER
+            assert transfuse(code, ek, mut sealed, mut shared[..31]) == SHORT_BUFFER
+            assert untouched(sealed) && untouched(shared)
+            assert transfuse(code, ek, mut sealed, mut shared) == OK
+            assert sealed[..ct_len] == ct && shared[..32] == k && sealed[ct_len] == FILL && shared[32] == FILL
+            assert sanguine.marrow.Marrow.ReplayControl.remaining() == 0
+
+            shared = filled(33)
+            assert absorb(code, dk, ct, mut shared[..31]) == SHORT_BUFFER && untouched(shared)
+            assert absorb(code, dk, ct, mut shared) == OK && shared[..32] == k && shared[32] == FILL
+            // A changed ciphertext gives another secret and no refusal.
+            ct[0] = ct[0] ^ 1
+            assert absorb(code, dk, ct, mut shared) == OK && shared[..32] != k
+            assert sanguine.assay.Assay.AuditControl.count() == 0
+
+            // Without entropy, and with a refused input, the outputs are zero.
+            assert keygen(code, mut public, mut secret) == EXHAUSTED && cleared(public[..ek_len]) && cleared(secret[..dk_len]) && public[ek_len] == FILL
+            assert transfuse(code, ek, mut sealed, mut shared) == EXHAUSTED && cleared(sealed[..ct_len]) && cleared(shared[..32])
+            sealed = filled(ct_len)
+            shared = filled(32)
+            assert transfuse(code, ek[1..], mut sealed, mut shared) == REJECTED_LENGTH && cleared(sealed) && cleared(shared)
+            shared = filled(32)
+            assert absorb(code, dk[1..], ct, mut shared) == REJECTED_LENGTH && cleared(shared)
+            shared = filled(32)
+            assert absorb(code, dk, ct[1..], mut shared) == REJECTED_LENGTH && cleared(shared)
+            ek[0] = 0xff
+            ek[1] = 0xff
+            shared = filled(32)
+            assert transfuse(code, ek, mut sealed, mut shared) == REJECTED_ENCODING && cleared(shared)
+            dk[dk_len - 33] = dk[dk_len - 33] ^ 1
+            shared = filled(32)
+            assert absorb(code, dk, ct, mut shared) == REJECTED_ENCODING && cleared(shared)
+            assert sanguine.assay.Assay.AuditControl.count() == 5
+        }
+    }
+}
+
+// Signs with a draw and without one, and checks both and the refusals.
+fn check_signatures(code: u32) needs { std.test.Asserts } {
+    let sizes = [0u8; 24]
+    assert profile_sizes(code, mut sizes) == OK
+    let r = std.bytes.Reader.new(sizes)
+    let (pk_len, sk_len) = ((r.u32_le() ?? 0).to_u64(), (r.u32_le() ?? 0).to_u64())
+    let _ = r.u64_le()
+    let len = (r.u32_le() ?? 0).to_u64()
+    let (message, ctx, written) = (some(4, 40), some(5, 7), 77u32)
+    let (pk, sk, sig, plain) = (filled(pk_len), filled(sk_len), filled(len + 1), filled(len))
+    provide { sanguine.marrow.Marrow.KatReplay, sanguine.assay.Assay.Audit } {
+        feed_seeds(code)
+        assert keygen(code, mut pk, mut sk) == OK
+        let (purpose, n): (sanguine.marrow.Purpose, u64) = if code < 0x0300 { (.MlDsaRnd, 32) } else { (.SlhAddRnd, pk_len >> 1) }
+        sanguine.marrow.Marrow.ReplayControl.feed(purpose, some(6, n))
+        assert seal(code, sk, ctx, message, mut sig[..len - 1], mut written) == SHORT_BUFFER && written.to_u64() == len && untouched(sig)
+        assert seal(code, sk, ctx, message, mut sig, mut written) == OK && written.to_u64() == len && sig[len] == FILL
+        assert sanguine.marrow.Marrow.ReplayControl.remaining() == 0
+        assert seal_deterministic(code, sk, ctx, message, mut plain[..len - 1], mut written) == SHORT_BUFFER && untouched(plain)
+        assert seal_deterministic(code, sk, ctx, message, mut plain, mut written) == OK && written.to_u64() == len
+        assert plain != sig[..len]
+        assert verify(code, pk, ctx, message, sig[..len]) == OK && verify(code, pk, ctx, message, plain) == OK
+        assert verify(code, pk, [], message, plain) == INVALID_SIGNATURE && verify(code, pk, ctx, ctx, plain) == INVALID_SIGNATURE
+        assert sanguine.assay.Assay.AuditControl.count() == 0
+
+        assert verify(code, pk[1..], ctx, message, plain) == REJECTED_LENGTH && verify(code, pk, some(1, 256), message, plain) == REJECTED_RANGE
+        assert verify(code, pk, ctx, message, plain[1..]) == REJECTED_LENGTH
+        assert seal(code, sk, ctx, message, mut sig, mut written) == EXHAUSTED && written == 0 && cleared(sig[..len]) && sig[len] == FILL
+        assert seal(code, sk[1..], ctx, message, mut sig, mut written) == REJECTED_LENGTH
+        assert seal_deterministic(code, sk, some(1, 256), message, mut plain, mut written) == REJECTED_RANGE && written == 0 && cleared(plain)
+        assert sanguine.assay.Assay.AuditControl.count() == 5
+    }
+}
+
+test "abi.operations.signatures: ML-DSA signs and verifies through the facade" { for code in [0x0201u32, 0x0202, 0x0203] { check_signatures(code) } }
+
+@timeout(ms: 120000)
+test "abi.operations.signatures: SLH-DSA signs and verifies through the facade" { for code in [0x0303u32, 0x0304] { check_signatures(code) } }
+
+@tag("slow")
+@timeout(ms: 1800000)
+test "abi.operations.signatures.full: the other sets of SLH-DSA" { for code in [0x0301u32, 0x0302, 0x0305, 0x0306, 0x0307, 0x0308, 0x0309, 0x030a, 0x030b, 0x030c] { check_signatures(code) } }
+
+test "abi.operations.profiles: an export serves the profiles of its row and no other" {
+    let codes: [u32; 21] = [0x0101, 0x0102, 0x0103, 0x0201, 0x0202, 0x0203, 0x0301, 0x0302, 0x0303, 0x0304, 0x0305, 0x0306, 0x0307, 0x0308, 0x0309, 0x030a, 0x030b, 0x030c, 0x0401, 0x04f1, 0]
+    provide { sanguine.marrow.Marrow.KatReplay, sanguine.assay.Assay.Strict } {
+        for i in 0u64..21 {
+            let (code, written, a, b) = (codes[i], 77u32, [FILL; 8], [FILL; 8])
+            let (kem, signs) = (i < 3, i >= 3 && i < 18)
+            assert keygen(code, mut a, mut b) == (if kem || signs { SHORT_BUFFER } else { UNKNOWN_PROFILE })
+            assert transfuse(code, [], mut a, mut b) == (if kem { SHORT_BUFFER } else { UNKNOWN_PROFILE })
+            assert absorb(code, [], [], mut a) == (if kem { SHORT_BUFFER } else { UNKNOWN_PROFILE })
+            assert seal(code, [], [], [], mut a, mut written) == (if signs { SHORT_BUFFER } else { UNKNOWN_PROFILE })
+            assert seal_deterministic(code, [], [], [], mut a, mut written) == (if signs { SHORT_BUFFER } else { UNKNOWN_PROFILE })
+            assert (written == 77) == !signs
+            assert verify(code, [], [], [], []) == (if signs { REJECTED_LENGTH } else { UNKNOWN_PROFILE })
+            assert untouched(a) && untouched(b)
+        }
+    }
+}

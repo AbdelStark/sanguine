@@ -38,23 +38,9 @@ pub fn session_free(h: u64) -> i32 {
     sanguine.wasm.abi.OK
 }
 
-/// Selects the entropy layer: 0 live, 1 replay. The pending script and the draw log are cleared. Until an operation
-/// export draws, selecting live also draws 16 bytes and wipes them, which exercises the import.
+/// Selects the entropy layer: 0 live, 1 replay. The pending script and the draw log are cleared.
 @export("sg_marrow_mode")
-pub fn marrow_mode(h: u64, mode: u32) -> i32 {
-    let .Some(s) = std.hot.try_box_take<sanguine.wasm.abi.Session>(h) else { return sanguine.wasm.abi.NO_SESSION }
-    let status = sanguine.wasm.abi.marrow_mode(mut s, mode)
-    if status == sanguine.wasm.abi.OK && mode == 0 {
-        let bytes = [0u8; 16]
-        provide { Host } {
-            provide { HostMarrow } {
-                if (try sanguine.marrow.Marrow.draw(.ShrincsOptRand, mut bytes)) is .Err(_) { status = sanguine.wasm.abi.UNAVAILABLE }
-            }
-        }
-        sanguine.dialysis.scrub_bytes(mut bytes)
-    }
-    put_back(h, move s, status)
-}
+pub fn marrow_mode(h: u64, mode: u32) -> i32 { with_session(h) { mut s => sanguine.wasm.abi.marrow_mode(mut s, mode) } }
 
 /// Adds one segment to the script of a session in replay mode.
 @export("sg_marrow_feed")

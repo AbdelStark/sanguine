@@ -1,0 +1,316 @@
+namespace sanguine.wasm.abi
+
+// The points of ML-KEM, ML-DSA and SLH-DSA behind `sg_trace_point`, bound as RFC-0016 lists them. The functions trap on
+// a violated precondition, so each one is checked before the call. All members stand in ascending order of their names.
+
+@derive(Copy)
+enum Engine {
+    Sampler
+    MlKem { params: sanguine.mlkem.Params }
+    MlDsa { params: sanguine.mldsa.Params, k: u64, l: u64, c_tilde: u64 }
+    SlhDsa { params: sanguine.slhdsa.Params }
+}
+
+/// The parameter record that a profile code selects at a point. The two samplers take no profile. The codes from 0x10001
+/// are the test-only records `TOY-SLH-SHA2-16`, `-24`, `-32`, `TOY-SLH-SHAKE-16`, `-24` and `-32`, which no other export
+/// knows.
+fn engine_of(point: u32, profile: u32) -> Option<Engine> {
+    match (point / 100, profile) {
+        (3, 0) => if point <= 302 { .Some(.Sampler) } else { .None },
+        (3, 0x0101) => mlkem_engine(point, sanguine.mlkem.ml_kem_512()),
+        (3, 0x0102) => mlkem_engine(point, sanguine.mlkem.ml_kem_768()),
+        (3, 0x0103) => mlkem_engine(point, sanguine.mlkem.ml_kem_1024()),
+        (4, 0x0201) => .Some(.MlDsa { params: sanguine.mldsa.ml_dsa_44(), k: 4, l: 4, c_tilde: 32 }),
+        (4, 0x0202) => .Some(.MlDsa { params: sanguine.mldsa.ml_dsa_65(), k: 6, l: 5, c_tilde: 48 }),
+        (4, 0x0203) => .Some(.MlDsa { params: sanguine.mldsa.ml_dsa_87(), k: 8, l: 7, c_tilde: 64 }),
+        (5, _) => if slhdsa_params(profile) is .Some(params) { .Some(.SlhDsa { params }) } else { .None },
+        _ => .None,
+    }
+}
+
+fn mlkem_engine(point: u32, params: sanguine.mlkem.Params) -> Option<Engine> { if point <= 302 { .None } else { .Some(.MlKem { params }) } }
+
+fn slhdsa_params(profile: u32) -> Option<sanguine.slhdsa.Params> {
+    match profile {
+        0x0301 => .Some(sanguine.slhdsa.slh_dsa_sha2_128s()),
+        0x0302 => .Some(sanguine.slhdsa.slh_dsa_shake_128s()),
+        0x0303 => .Some(sanguine.slhdsa.slh_dsa_sha2_128f()),
+        0x0304 => .Some(sanguine.slhdsa.slh_dsa_shake_128f()),
+        0x0305 => .Some(sanguine.slhdsa.slh_dsa_sha2_192s()),
+        0x0306 => .Some(sanguine.slhdsa.slh_dsa_shake_192s()),
+        0x0307 => .Some(sanguine.slhdsa.slh_dsa_sha2_192f()),
+        0x0308 => .Some(sanguine.slhdsa.slh_dsa_shake_192f()),
+        0x0309 => .Some(sanguine.slhdsa.slh_dsa_sha2_256s()),
+        0x030a => .Some(sanguine.slhdsa.slh_dsa_shake_256s()),
+        0x030b => .Some(sanguine.slhdsa.slh_dsa_sha2_256f()),
+        0x030c => .Some(sanguine.slhdsa.slh_dsa_shake_256f()),
+        0x10001 => toy(.Sha2, 16),
+        0x10002 => toy(.Sha2, 24),
+        0x10003 => toy(.Sha2, 32),
+        0x10004 => toy(.Shake, 16),
+        0x10005 => toy(.Shake, 24),
+        0x10006 => toy(.Shake, 32),
+        _ => .None,
+    }
+}
+
+fn toy(family: sanguine.slhdsa.Family, n: u64) -> Option<sanguine.slhdsa.Params> { sanguine.slhdsa.Params.checked(family, n, 2, 3, 4, 4, 4) }
+
+/// A member of any length. The verification functions are total, so they take a signature of a wrong length too.
+const ANY: u64 = 0xffffffffffffffff
+
+const POLY: u64 = 1024
+
+/// The lengths of the `in` members and of the `out` members. `.None` if the engine has no such point.
+fn shape_of(point: u32, engine: Engine) -> Option<(Vec<u64>, Vec<u64>)> {
+    match engine {
+        .Sampler => match point {
+            301 => .Some(([34], [512])),
+            302 => .Some(([ANY, 8], [512])),
+            _ => .None,
+        },
+        .MlKem { params } => {
+            let (ek, dk, c) = (sanguine.mlkem.Params.ek_len(params), sanguine.mlkem.Params.dk_len(params), sanguine.mlkem.Params.ct_len(params))
+            let dk_pke = ek - 32
+            match point {
+                303 => .Some(([32], [dk_pke, ek])),
+                304 => .Some(([ek, 32, 32], [c])),
+                305 => .Some(([c, dk_pke], [32])),
+                306 => .Some(([32, 32], [dk, ek])),
+                307 => .Some(([ek, 32], [c, 32])),
+                308 => .Some(([c, dk], [32])),
+                _ => .None,
+            }
+        }
+        .MlDsa { params, k, l, c_tilde } => {
+            let (pk, sk, sig) = (sanguine.mldsa.Params.pk_len(params), sanguine.mldsa.Params.sk_len(params), sanguine.mldsa.Params.sig_len(params))
+            match point {
+                401 => .Some(([32], [POLY * k * l])),
+                402 => .Some(([64], [POLY * l, POLY * k])),
+                403 => .Some(([8, 64], [POLY * l])),
+                404 => .Some(([c_tilde], [POLY])),
+                405 => .Some(([POLY], [POLY, POLY])),
+                406 => .Some(([POLY], [POLY, POLY])),
+                407 => .Some(([POLY, POLY], [256])),
+                408 => .Some(([256, POLY], [POLY])),
+                409 => .Some(([32], [pk, sk])),
+                410 => .Some(([ANY, 32, sk], [sig])),
+                411 => .Some(([ANY, pk, ANY], [8])),
+                _ => .None,
+            }
+        }
+        .SlhDsa { params } => {
+            let (n, len, hp) = (sanguine.slhdsa.Params.n(params), sanguine.slhdsa.Params.len(params), sanguine.slhdsa.Params.hp(params))
+            let (a, k, xmss) = (sanguine.slhdsa.Params.a(params), sanguine.slhdsa.Params.k(params), n * (len + hp))
+            match point {
+                501 => .Some(([32, 8, n, 8, n], [n])),
+                502 => .Some(([32, n, n], [n])),
+                503 => .Some(([32, n, n, n * len], [n])),
+                504 => .Some(([32, 8, n, n, 8], [n])),
+                505 => .Some(([32, 8, n, n, xmss], [n])),
+                506 => .Some(([32, 8, n, n, 8], [n])),
+                507 => .Some(([32, (k * a + 7) >> 3, n, n * k * (a + 1)], [n])),
+                508 => .Some(([8, 8, n, n, n, sanguine.slhdsa.Params.d(params) * xmss], [8])),
+                509 => .Some(([n, n, n], [2 * n, 4 * n])),
+                // Without `addrnd` its place holds the length `0xFFFFFFFF`.
+                510 => .Some(([n, ANY, 4 * n], [sanguine.slhdsa.Params.sig_len(params)])),
+                511 => .Some(([ANY, 2 * n, ANY], [8])),
+                _ => .None,
+            }
+        }
+    }
+}
+
+/// Where each member stands in the framed input. `.None` if a length differs or bytes are left over. An absent
+/// `addrnd` has no bytes.
+fn split_members(point: u32, input: [u8], lengths: [u64]) -> Option<Vec<(u64, u64)>> {
+    let (at, found) = (0u64, Vec.new<(u64, u64)>())
+    if point == 510 && input.len() >= 4 && input[..4] == [255u8; 4] {
+        at = 4
+        found.push((4, 4))
+    }
+    for i in found.len()..lengths.len() {
+        let .Some(member) = next_field(input, mut at) else { return .None }
+        if lengths[i] != ANY && member.len() != lengths[i] { return .None }
+        found.push((at - member.len(), at))
+    }
+    if at == input.len() { .Some(found) } else { .None }
+}
+
+/// The framed input with the place of each member.
+@derive(Copy)
+struct Members { input: [u8], places: [(u64, u64)] }
+
+fn Members.get(m: Members, i: u64) -> [u8] from { m } { m.input[m.places[i].0..m.places[i].1] }
+
+fn Members.number(m: Members, i: u64) -> u64 {
+    let r = std.bytes.Reader.new(m.get(i))
+    r.u64_le() ?? 0
+}
+
+fn is_polynomial(b: [u8]) -> bool {
+    let c = [0i32; 256]
+    read_8380417(b, mut c)
+}
+
+fn is_address(b: [u8]) -> bool { b[4..8] == [0u8; 4] }
+
+/// The conditions on values. The lengths are right already.
+fn allows(point: u32, engine: Engine, m: Members) -> bool {
+    match engine {
+        .Sampler => point == 301 || ((m.number(1) == 2 || m.number(1) == 3) && m.get(0).len() == 64 * m.number(1)),
+        .MlKem { .. } => true,
+        .MlDsa { l, .. } => match point {
+            403 => m.number(0) <= 65536 - l,
+            405 => is_polynomial(m.get(0)),
+            406 => is_polynomial(m.get(0)),
+            407 => is_polynomial(m.get(0)) && is_polynomial(m.get(1)),
+            408 => is_polynomial(m.get(1)) && std.slice.all(m.get(0)) { bit => bit <= 1 },
+            _ => true,
+        },
+        .SlhDsa { params } => {
+            let (hp, a) = (sanguine.slhdsa.Params.hp(params), sanguine.slhdsa.Params.a(params))
+            if point <= 507 && !is_address(m.get(0)) { return false }
+            match point {
+                501 => {
+                    let w = 1u64 << sanguine.slhdsa.Params.lg_w(params)
+                    m.number(1) < w && m.number(3) < w - m.number(1)
+                }
+                504 => m.number(4) <= hp && m.number(1) < (1u64 << (hp - m.number(4))),
+                505 => m.number(1) < (1u64 << hp),
+                506 => m.number(4) <= a && m.number(1) < (sanguine.slhdsa.Params.k(params) << (a - m.number(4))),
+                508 => m.number(0) < (1u64 << hp),
+                _ => true,
+            }
+        }
+    }
+}
+
+/// Runs a point of a scheme. The bound function is called once every check has passed.
+fn scheme_point(point: u32, profile: u32, input: [u8], mut out: [u8], mut written: u32) -> i32 {
+    let .Some(engine) = engine_of(point, profile) else { return UNKNOWN_PROFILE }
+    let .Some((lengths, sizes)) = shape_of(point, engine) else { return INVALID_ARGUMENT }
+    let .Some(places) = split_members(point, input, lengths) else { return INVALID_ARGUMENT }
+    let m = Members { input, places }
+    if !allows(point, engine, m) { return INVALID_ARGUMENT }
+    let second = if sizes.len() == 2 { sizes[1] } else { 0 }
+    let required = 4 * sizes.len() + sizes[0] + second
+    let short = misuse(Arguments { capacity: out.len(), required }, mut written)
+    if short != OK { return short }
+    let (a, b) = (Vec.filled<u8>(sizes[0], 0u8), Vec.filled<u8>(second, 0u8))
+    let result = try { match engine {
+        .Sampler => run_sampler(point, m, mut a)?,
+        .MlKem { params } => run_mlkem(point, params, m, mut a, mut b)?,
+        .MlDsa { params, .. } => run_mldsa(point, params, m, mut a, mut b)?,
+        .SlhDsa { params } => run_slhdsa(point, params, m, mut a, mut b),
+    } }
+    let status = match result {
+        .Ok(_) => OK,
+        .Err(.LoopBound { .. }) => LOOP_BOUND,
+        .Err(.GrindExhausted) => GRIND_EXHAUSTED,
+    }
+    if status == OK {
+        put_u32_le(mut out, 0, sizes[0].to_u32())
+        write_output(mut out[4..], a)
+        if sizes.len() == 2 {
+            put_u32_le(mut out, 4 + sizes[0], second.to_u32())
+            write_output(mut out[8 + sizes[0]..], b)
+        }
+    }
+    clear_output(status, mut out, required)
+    written = scalar_output(status, required).to_u32()
+    // Some of these members are keys and shared secrets.
+    sanguine.dialysis.scrub_bytes(mut a)
+    sanguine.dialysis.scrub_bytes(mut b)
+    status
+}
+
+fn run_sampler(point: u32, m: Members, mut a: [u8]) fails { sanguine.Fault } {
+    let f = [0u16; 256]
+    defer { sanguine.dialysis.scrub_u16(mut f) }
+    if point == 301 { sanguine.mlkem.derand.sample_ntt(m.get(0), mut f)? } else { sanguine.mlkem.derand.sample_cbd(m.number(1), m.get(0), mut f) }
+    for i in 0u64..256 {
+        a[2 * i] = f[i].to_u8()
+        a[2 * i + 1] = (f[i] >> 8).to_u8()
+    }
+}
+
+fn run_mlkem(point: u32, params: sanguine.mlkem.Params, m: Members, mut a: [u8], mut b: [u8]) fails { sanguine.Fault } {
+    match point {
+        303 => sanguine.mlkem.derand.kpke_keygen(params, m.get(0), mut b, mut a)?,
+        304 => sanguine.mlkem.derand.kpke_encrypt(params, m.get(0), m.get(1), m.get(2), mut a)?,
+        305 => sanguine.mlkem.derand.kpke_decrypt(params, m.get(1), m.get(0), mut a),
+        306 => sanguine.mlkem.derand.keygen(params, m.get(0), m.get(1), mut b, mut a)?,
+        307 => sanguine.mlkem.derand.encaps(params, m.get(0), m.get(1), mut a, mut b)?,
+        308 => sanguine.mlkem.derand.decaps(params, m.get(1), m.get(0), mut a)?,
+        _ => {},
+    }
+}
+
+fn write_polynomials(w: [i32], mut out: [u8]) { for i in 0..w.len() { put_u32_le(mut out, 4 * i, w[i].to_u32()) } }
+
+fn run_mldsa(point: u32, params: sanguine.mldsa.Params, m: Members, mut a: [u8], mut b: [u8]) fails { sanguine.Fault } {
+    // The outputs of a point of polynomials, and its inputs.
+    let (x, y) = (Vec.filled<i32>(a.len() >> 2, 0i32), Vec.filled<i32>(b.len() >> 2, 0i32))
+    let (p, q) = ([0i32; 256], [0i32; 256])
+    defer {
+        sanguine.dialysis.scrub_i32(mut x)
+        sanguine.dialysis.scrub_i32(mut y)
+        sanguine.dialysis.scrub_i32(mut p)
+        sanguine.dialysis.scrub_i32(mut q)
+    }
+    match point {
+        401 => sanguine.mldsa.derand.expand_a(params, m.get(0), mut x)?,
+        402 => sanguine.mldsa.derand.expand_s(params, m.get(0), mut x, mut y)?,
+        403 => sanguine.mldsa.derand.expand_mask(params, m.get(1), m.number(0), mut x),
+        404 => sanguine.mldsa.derand.sample_in_ball(params, m.get(0), mut x)?,
+        405 => {
+            let _ = read_8380417(m.get(0), mut p)
+            sanguine.mldsa.derand.power2round(p, mut y, mut x)
+        }
+        406 => {
+            let _ = read_8380417(m.get(0), mut p)
+            sanguine.mldsa.derand.decompose(params, p, mut y, mut x)
+        }
+        407 => {
+            let _ = read_8380417(m.get(0), mut p)
+            let _ = read_8380417(m.get(1), mut q)
+            let _ = sanguine.mldsa.derand.make_hint(params, q, p, mut a)
+            return
+        }
+        408 => {
+            let _ = read_8380417(m.get(1), mut p)
+            sanguine.mldsa.derand.use_hint(params, m.get(0), p, mut x)
+        }
+        409 => return sanguine.mldsa.derand.keygen(params, m.get(0), mut a, mut b)?,
+        410 => return sanguine.mldsa.derand.sign(params, m.get(2), m.get(0), m.get(1), mut a)?,
+        411 => {
+            if sanguine.mldsa.derand.verify(params, m.get(1), m.get(0), m.get(2)) { a[0] = 1 }
+            return
+        }
+        _ => {},
+    }
+    write_polynomials(x, mut a)
+    write_polynomials(y, mut b)
+}
+
+fn run_slhdsa(point: u32, params: sanguine.slhdsa.Params, m: Members, mut a: [u8], mut b: [u8]) {
+    let adrs = if point <= 507 { sanguine.slhdsa.Adrs.from_full(m.get(0)) } else { sanguine.slhdsa.Adrs.zero() }
+    match point {
+        501 => sanguine.slhdsa.derand.chain(params, m.get(4), m.number(1), m.number(3), m.get(2), adrs, mut a),
+        502 => sanguine.slhdsa.derand.wots_pkgen(params, m.get(2), m.get(1), adrs, mut a),
+        503 => sanguine.slhdsa.derand.wots_pk_from_sig(params, m.get(3), m.get(1), m.get(2), adrs, mut a),
+        504 => sanguine.slhdsa.derand.xmss_node(params, m.get(3), m.number(1), m.number(4), m.get(2), adrs, mut a),
+        505 => sanguine.slhdsa.derand.xmss_pk_from_sig(params, m.number(1), m.get(4), m.get(2), m.get(3), adrs, mut a),
+        506 => sanguine.slhdsa.derand.fors_node(params, m.get(3), m.number(1), m.number(4), m.get(2), adrs, mut a),
+        507 => sanguine.slhdsa.derand.fors_pk_from_sig(params, m.get(3), m.get(1), m.get(2), adrs, mut a),
+        508 => {
+            let r = std.bytes.Reader.new(m.get(1))
+            if sanguine.slhdsa.derand.ht_verify(params, m.get(2), m.get(5), m.get(4), r.u64_be() ?? 0, m.number(0), m.get(3)) { a[0] = 1 }
+        }
+        509 => sanguine.slhdsa.derand.keygen(params, m.get(2), m.get(1), m.get(0), mut b, mut a),
+        510 => sanguine.slhdsa.derand.sign(params, m.get(1), m.get(2), if m.get(0).len() == 0 { .None } else { .Some(m.get(0)) }, mut a),
+        511 => if sanguine.slhdsa.derand.verify(params, m.get(0), m.get(2), m.get(1)) { a[0] = 1 },
+        _ => {},
+    }
+}
