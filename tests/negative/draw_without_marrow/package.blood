@@ -1,0 +1,7 @@
+Package {
+    name: "neg.draw_without_marrow"
+    version: "0.0.0"
+    entry: "neg.draw_without_marrow.main"
+    caps: []
+    deps: [Dep { name: "sanguine" }]
+}

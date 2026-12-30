@@ -1,0 +1,67 @@
+namespace sanguine.marrow
+
+/// The random variable of a standard that a draw supplies. Each has a code for the Wasm ABI and for the records of
+/// `marrow.draws`. A code is never given to another variable, and 0 is never valid. `n` is 16, 24 or 32, the security
+/// parameter of the SLH-DSA set.
+@derive(Copy, Eq, Show)
+pub enum Purpose {
+    /// Code 1, 32 bytes: `d` of FIPS 203 Algorithm 19.
+    MlKemD
+    /// Code 2, 32 bytes: `z` of FIPS 203 Algorithm 19.
+    MlKemZ
+    /// Code 3, 32 bytes: `m` of FIPS 203 Algorithm 20.
+    MlKemM
+    /// Code 4, 32 bytes: the seed `ξ` of FIPS 204 Algorithm 1.
+    MlDsaXi
+    /// Code 5, 32 bytes: `rnd` of FIPS 204 Algorithm 2.
+    MlDsaRnd
+    /// Code 6, `n` bytes: `SK.seed` of FIPS 205 Algorithm 21.
+    SlhSkSeed
+    /// Code 7, `n` bytes: `SK.prf` of FIPS 205 Algorithm 21.
+    SlhSkPrf
+    /// Code 8, `n` bytes: `PK.seed` of FIPS 205 Algorithm 21.
+    SlhPkSeed
+    /// Code 9, `n` bytes: `addrnd` of FIPS 205 Algorithm 22.
+    SlhAddRnd
+    /// Code 10, 48 bytes: `sk_seed`, `sk_prf` and `pk_seed` of BIP-363 key generation.
+    ShrincsSeed
+    /// Code 11, 16 bytes: `opt_rand` of BIP-363 stateless signing.
+    ShrincsOptRand
+}
+
+/// Why a draw gave no bytes.
+@derive(Copy, Eq, Show)
+pub enum Error {
+    /// A script has fewer bytes left than the draw asks for.
+    Exhausted { wanted: u64, left: u64 }
+    /// The next segment of a script has another purpose. Equal purposes mean that its length is another.
+    Mismatch { wanted: Purpose, scripted: Purpose }
+    /// The platform gave no entropy. The code is that of the platform, or `SHORT_READ`.
+    Unavailable { code: i32 }
+}
+
+/// The code of `Unavailable` when the platform returns another number of bytes than asked for.
+pub const SHORT_READ: i32 = -1
+
+/// One successful draw in the log of a replay. `offset` is the position in the whole script.
+@derive(Copy, Eq, Show)
+pub struct Draw { pub purpose: Purpose, pub len: u64, pub offset: u64 }
+
+/// The only way for a random byte to enter the library. It is not `shareable`, so the draws of one `provide` block
+/// happen on one thread, in the order of the program.
+pub service Marrow {
+    /// Writes every byte of `out`, or fails. After a failure every byte of `out` is zero, no scripted byte is used and
+    /// nothing is logged (MR-1). A draw of zero bytes succeeds and has no effect. A layer outside this library must
+    /// keep the same contract.
+    fn draw(purpose: Purpose, mut out: [u8]) fails { Error };
+}
+
+/// The script and the log of a layer that replays known bytes.
+pub service Marrow.ReplayControl {
+    /// Adds one segment to the end of the script. An empty one adds nothing.
+    fn feed(purpose: Purpose, bytes: [u8]);
+    /// The number of bytes in the script that no draw has used.
+    fn remaining() -> u64;
+    /// The successful draws, oldest first.
+    fn log() -> Vec<Draw>;
+}

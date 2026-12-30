@@ -1,0 +1,26 @@
+namespace sanguine.marrow
+
+// Counts up from 1 in each draw, and refuses a draw of more than 48 bytes, the longest of the schedule.
+layer Marrow.Counter: Marrow {
+    fn draw(_purpose: Purpose, mut out: [u8]) fails { Error } {
+        if out.len() > 48 {
+            for i in 0..out.len() { out[i] = 0 }
+            fail .Exhausted { wanted: out.len(), left: 48 }
+        }
+        for i in 0..out.len() { out[i] = (i + 1).to_u8() }
+    }
+}
+
+fn draw_of(purpose: Purpose, len: u64) -> Vec<u8> needs { Marrow } fails { Error } {
+    let out = Vec.filled<u8>(len, 0xffu8)
+    Marrow.draw(purpose, mut out)?
+    out
+}
+
+test "marrow.service: a layer supplies the bytes and the failure of a draw" {
+    provide { Marrow.Counter } {
+        assert draw_of(.MlKemD, 4)? == [1, 2, 3, 4]
+        assert draw_of(.SlhPkSeed, 0)?.is_empty()
+        assert (try draw_of(.ShrincsSeed, 49)) == .Err(.Exhausted { wanted: 49, left: 48 })
+    }
+}
