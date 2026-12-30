@@ -10,7 +10,7 @@ The licence itself is not confirmed yet ([#7](https://github.com/AbdelStark/sang
 
 ## Build and test
 
-Pinned tools: Blood 0.0.27 (`workspace.blood`) and Node.js 24 for the scripts. `tools/pins/check` compares the installed versions with the pins.
+Pinned tools: Blood 0.0.27 (`workspace.blood`), Lean 4.37.0 (`spec/lean-toolchain`) and Node.js 24 for the scripts. `tools/pins/check` compares the installed versions with the pins.
 
 ```sh
 blood pkg fetch     # locked packages; needed once
@@ -18,6 +18,7 @@ blood check
 blood lint
 blood test
 node --test '.github/scripts/*.test.mjs' 'tools/pins/*.test.mjs' 'tests/gates/*.test.mjs'
+(cd spec && lake build --wfail)     # every warning is an error
 ```
 
 ## Gates

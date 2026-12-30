@@ -1,0 +1,12 @@
+name = "sanguine"
+defaultTargets = ["Sanguine", "Sanguine.Proofs", "sanguine-spec"]
+
+[[lean_lib]]
+name = "Sanguine"
+
+[[lean_lib]]
+name = "Sanguine.Proofs"
+
+[[lean_exe]]
+name = "sanguine-spec"
+root = "Main"
