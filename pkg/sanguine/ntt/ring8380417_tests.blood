@@ -1,0 +1,94 @@
+namespace sanguine.ntt
+
+fn random_8380417(seed: u64) -> Poly8380417 {
+    let r = std.rand.seeded(seed)
+    let p = Poly8380417.zero()
+    for i in 0..256 { p.c[i] = (r.next() % 8380417).to_i32() }
+    p
+}
+
+test "ntt.reduce.edges_8380417: the residue at the bounds and around multiples of q" {
+    let q = 8380417u64
+    for x in [0u64, 1, q - 1, q, 2 * q - 1, (q - 1) * (q - 1), 70368744177663] { assert reduce_8380417(x).to_u64() == x % q }
+    let k = 1021u64
+    while k < 8396807 {
+        for x in [k * q - 1, k * q, k * q + 1] { assert reduce_8380417(x).to_u64() == x % q }
+        k = k + 1021
+    }
+}
+
+test "ntt.center.round_trip: signed representatives and canonical residues" {
+    for x in -1000i32..1001 { assert center_8380417(residue_8380417(x)) == x }
+    for x in [-4190208i32, 4190208] { assert center_8380417(residue_8380417(x)) == x }
+    assert residue_8380417(-1) == 8380416
+    assert residue_8380417(-8380416) == 1 && residue_8380417(8380416) == 8380416
+    assert center_8380417(4190209) == -4190208
+}
+
+test "ntt.assign.identities: addition and subtraction modulo 8380417" {
+    for seed in 0u64..32 {
+        let (a, b) = (random_8380417(seed), random_8380417(seed + 1000))
+        let acc = a.c
+        add_assign_8380417(mut acc, b.c)
+        for i in 0..256 { assert acc[i] == (a.c[i] + b.c[i]) % 8380417 }
+        sub_assign_8380417(mut acc, b.c)
+        assert acc == a.c
+        sub_assign_8380417(mut acc, a.c)
+        assert acc == Poly8380417.zero().c
+    }
+    let top = [8380416i32; 256]
+    let acc = top
+    add_assign_8380417(mut acc, top)
+    assert acc == [8380415i32; 256]
+}
+
+test "ntt.is_canonical: 0 and 8380416 bound the residues modulo 8380417, at every position" {
+    let w = [8380416i32; 256]
+    assert is_canonical_8380417(w) && is_canonical_8380417(Poly8380417.zero().c)
+    for i in 0..256 {
+        for bad in [8380417i32, -1] {
+            w[i] = bad
+            assert !is_canonical_8380417(w)
+        }
+        w[i] = 8380416
+    }
+}
+
+// The product in Z_8380417[X]/(X^256 + 1), from its definition.
+fn schoolbook_8380417(a: Poly8380417, b: Poly8380417) -> Poly8380417 {
+    let q = 8380417u64
+    let sums = [0u64; 256]
+    for i in 0u64..256 {
+        for j in 0u64..256 {
+            let p = a.c[i].to_u64() * b.c[j].to_u64()
+            if i + j < 256 { sums[i + j] = sums[i + j] + p } else { sums[i + j - 256] = sums[i + j - 256] + q * q - p }
+        }
+    }
+    let h = Poly8380417.zero()
+    for i in 0..256 { h.c[i] = (sums[i] % q).to_i32() }
+    h
+}
+
+fn transform_product_8380417(a: Poly8380417, b: Poly8380417) -> Poly8380417 {
+    let (x, y, h) = (a.clone(), b.clone(), Poly8380417.zero())
+    forward_8380417(mut x.c)
+    forward_8380417(mut y.c)
+    multiply_ntt_8380417(mut h.c, x.c, y.c)
+    inverse_8380417(mut h.c)
+    h
+}
+
+test "ntt.multiply.schoolbook: the transforms modulo 8380417 multiply polynomials" {
+    for seed in 0u64..100 {
+        let (a, b) = (random_8380417(seed), random_8380417(seed + 1000))
+        assert transform_product_8380417(a, b).c == schoolbook_8380417(a, b).c
+    }
+    let top = Poly8380417 { c: [8380416; 256] }
+    assert transform_product_8380417(top, top).c == schoolbook_8380417(top, top).c
+    // X^255 * X^255 = X^510 = -X^254.
+    let last = Poly8380417.zero()
+    last.c[255] = 1
+    let expected = Poly8380417.zero()
+    expected.c[254] = 8380416
+    assert transform_product_8380417(last, last).c == expected.c
+}

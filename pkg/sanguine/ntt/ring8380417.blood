@@ -1,0 +1,102 @@
+namespace sanguine.ntt
+
+// Arithmetic modulo q = 8380417 (FIPS 204). Every coefficient is the canonical residue in [0, q).
+pub const Q_DILITHIUM: i32 = 8380417i32
+
+// For public data and tests. Engines keep secret polynomials in their own heap cells.
+pub struct Poly8380417 { pub c: [i32; 256] }
+
+pub fn Poly8380417.zero() -> Poly8380417 { Poly8380417 { c: [0; 256] } }
+
+@overflow(wrap)
+priv fn csub_8380417(r: u64) -> u64 {
+    let d = r - 8380417u64
+    let mask = 0u64 - (d >> 63u64)
+    d + (8380417u64 & mask)
+}
+
+// Canonical residue. `t` is the quotient or one less (lemma barrett_8380417), so one masked subtraction is enough.
+pub fn reduce_8380417(x: u64) -> i32 requires x < 70368744177664u64 {
+    let t = ((x >> 22u64) * 8396807u64) >> 24u64
+    csub_8380417(x - t * 8380417u64).to_i32()
+}
+
+// Canonical residue of a signed integer in (-q, q).
+pub fn residue_8380417(x: i32) -> i32 requires x > -8380417i32 && x < 8380417i32 {
+    x + (8380417i32 & (x >> 31i32))
+}
+
+// The representative of a canonical residue in [-(q-1)/2, (q-1)/2].
+pub fn center_8380417(a: i32) -> i32 requires a >= 0i32 && a < 8380417i32 {
+    a - (8380417i32 & ((4190208i32 - a) >> 31i32))
+}
+
+@inline
+priv fn mul_8380417(a: i32, b: i32) -> i32 { reduce_8380417(a.to_u64() * b.to_u64()) }
+
+@inline
+priv fn add_8380417(a: i32, b: i32) -> i32 { reduce_8380417(a.to_u64() + b.to_u64()) }
+
+@inline
+priv fn sub_8380417(a: i32, b: i32) -> i32 { reduce_8380417(a.to_u64() + 8380417u64 - b.to_u64()) }
+
+pub fn add_assign_8380417(mut acc: [i32], a: [i32]) requires acc.len() == 256 && a.len() == 256 {
+    for i in 0..256 { acc[i] = add_8380417(acc[i], a[i]) }
+}
+
+pub fn sub_assign_8380417(mut acc: [i32], a: [i32]) requires acc.len() == 256 && a.len() == 256 {
+    for i in 0..256 { acc[i] = sub_8380417(acc[i], a[i]) }
+}
+
+// For coefficients from outside the library, which are public. It reads every element.
+pub fn is_canonical_8380417(w: [i32]) -> bool {
+    let outside = 0u64
+    for x in w { if x < 0i32 || x >= 8380417i32 { outside = outside + 1 } }
+    outside == 0
+}
+
+// FIPS 204 Algorithm 41.
+pub fn forward_8380417(mut w: [i32]) requires w.len() == 256 {
+    let m = 0u64
+    let len = 128u64
+    while len >= 1 {
+        let start = 0u64
+        while start < 256 {
+            m = m + 1
+            let z = ZETAS_8380417[m]
+            for j in start..start + len {
+                let t = mul_8380417(z, w[j + len])
+                w[j + len] = sub_8380417(w[j], t)
+                w[j] = add_8380417(w[j], t)
+            }
+            start = start + (len << 1)
+        }
+        len = len >> 1
+    }
+}
+
+// FIPS 204 Algorithm 42. 8347681 is the inverse of 256.
+pub fn inverse_8380417(mut w: [i32]) requires w.len() == 256 {
+    let m = 256u64
+    let len = 1u64
+    while len < 256 {
+        let start = 0u64
+        while start < 256 {
+            m = m - 1
+            let z = sub_8380417(0, ZETAS_8380417[m])
+            for j in start..start + len {
+                let t = w[j]
+                w[j] = add_8380417(t, w[j + len])
+                w[j + len] = mul_8380417(z, sub_8380417(t, w[j + len]))
+            }
+            start = start + (len << 1)
+        }
+        len = len << 1
+    }
+    for j in 0..256 { w[j] = mul_8380417(w[j], 8347681) }
+}
+
+// The product in the transform domain, used by FIPS 204 Algorithms 44 to 48.
+pub fn multiply_ntt_8380417(mut h: [i32], a: [i32], b: [i32]) requires h.len() == 256 && a.len() == 256 && b.len() == 256 {
+    for i in 0..256 { h[i] = mul_8380417(a[i], b[i]) }
+}
