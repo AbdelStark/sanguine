@@ -4,3 +4,4 @@ sanguine.shrincs.sign_leaf
 sanguine.shrincs.sign_stateful
 sanguine.slhdsa.derand.prf
 sanguine.slhdsa.derand.prf_msg
+sanguine.slhdsa.derand.wots_sign
