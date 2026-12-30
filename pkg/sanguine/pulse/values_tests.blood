@@ -1,0 +1,110 @@
+namespace sanguine.pulse
+
+fn refusal(class: sanguine.assay.Class, why: sanguine.assay.Rejection) -> Option<sanguine.assay.Rejected> {
+    .Some(sanguine.assay.Rejected { class, detail: .Some(why) })
+}
+
+// What the constructor answers: a refusal, or `.None` for a value that gives its bytes back.
+fn public<P: Encoding>(bytes: [u8]) -> Option<sanguine.assay.Rejected> needs { std.test.Asserts, sanguine.assay.Assay } {
+    try {
+        let pk = PublicKey.from_bytes<P>(bytes)?
+        assert PublicKey.as_bytes(pk) == bytes
+        assert PublicKey.to_bytes(pk) == bytes.to_vec()
+        .None
+    } catch { e => .Some(e) }
+}
+
+fn secret<P: Encoding>(bytes: [u8]) -> Option<sanguine.assay.Rejected> needs { std.test.Asserts, sanguine.assay.Assay } {
+    try {
+        let sk = SecretKey.from_bytes<P>(bytes)?
+        assert SecretKey.expose(sk) == bytes
+        SecretKey.retire(move sk)
+        .None
+    } catch { e => .Some(e) }
+}
+
+fn ciphertext<P: Encoding + KemProfile>(bytes: [u8]) -> Option<sanguine.assay.Rejected> needs { std.test.Asserts, sanguine.assay.Assay } {
+    try {
+        let ct = Ciphertext.from_bytes<P>(bytes)?
+        assert Ciphertext.as_bytes(ct) == bytes
+        assert Ciphertext.to_bytes(ct) == bytes.to_vec()
+        .None
+    } catch { e => .Some(e) }
+}
+
+fn check_keys<P: Encoding>() needs { std.test.Asserts, sanguine.assay.Assay } {
+    let s = Encoding.sizes<P>()
+    // The bytes that a constructor accepts today by their length alone.
+    let bytes = std.rand.stream_bytes(70, s.secret_key + 1)
+    for got in [s.public_key - 1, s.public_key + 1] { assert public<P>(bytes[0..got]) == refusal(.Length, .PublicKeyLength { got, want: s.public_key }) }
+    for got in [s.secret_key - 1, s.secret_key + 1] { assert secret<P>(bytes[0..got]) == refusal(.Length, .SecretKeyLength { got, want: s.secret_key }) }
+    assert public<P>(bytes[0..s.public_key]).is_none()
+    assert secret<P>(bytes[0..s.secret_key]).is_none()
+}
+
+fn check_ciphertext<P: Encoding + KemProfile>() needs { std.test.Asserts, sanguine.assay.Assay } {
+    let want = Encoding.sizes<P>().ciphertext
+    let bytes = std.rand.stream_bytes(71, want + 1)
+    for got in [want - 1, want + 1] { assert ciphertext<P>(bytes[0..got]) == refusal(.Length, .CiphertextLength { got, want }) }
+    assert ciphertext<P>(bytes[0..want]).is_none()
+}
+
+test "dispatch.lengths: each profile refuses a value one byte short or long and gives the bytes of others back" {
+    provide { sanguine.assay.Assay.Audit } {
+        check_keys<Profile<TypeO, RhNeg, MlKem>>()
+        check_keys<Profile<TypeA, RhNeg, MlKem>>()
+        check_keys<Profile<TypeAB, RhNeg, MlKem>>()
+        check_keys<Profile<TypeO, RhNeg, MlDsa>>()
+        check_keys<Profile<TypeA, RhNeg, MlDsa>>()
+        check_keys<Profile<TypeAB, RhNeg, MlDsa>>()
+        check_keys<Profile<TypeO, RhNeg, SlhSha2S>>()
+        check_keys<Profile<TypeO, RhNeg, SlhShakeS>>()
+        check_keys<Profile<TypeO, RhNeg, SlhSha2F>>()
+        check_keys<Profile<TypeO, RhNeg, SlhShakeF>>()
+        check_keys<Profile<TypeA, RhNeg, SlhSha2S>>()
+        check_keys<Profile<TypeA, RhNeg, SlhShakeS>>()
+        check_keys<Profile<TypeA, RhNeg, SlhSha2F>>()
+        check_keys<Profile<TypeA, RhNeg, SlhShakeF>>()
+        check_keys<Profile<TypeAB, RhNeg, SlhSha2S>>()
+        check_keys<Profile<TypeAB, RhNeg, SlhShakeS>>()
+        check_keys<Profile<TypeAB, RhNeg, SlhSha2F>>()
+        check_keys<Profile<TypeAB, RhNeg, SlhShakeF>>()
+        check_keys<Profile<TypeO, RhNeg, Shrincs>>()
+        check_keys<Profile<TypeO, RhNeg, ShrincsPlusRef>>()
+        check_ciphertext<Profile<TypeO, RhNeg, MlKem>>()
+        check_ciphertext<Profile<TypeA, RhNeg, MlKem>>()
+        check_ciphertext<Profile<TypeAB, RhNeg, MlKem>>()
+        assert sanguine.assay.Assay.AuditControl.count() == 86
+    }
+}
+
+// Lengths near the limits come up often, contents are arbitrary.
+fn arbitrary(mut r: std.rand.Rng, limit: u64) -> Vec<u8> {
+    let len = match r.next() % 4 { 0 => limit, 1 => limit - 1, 2 => limit + 1, _ => r.next() % (2 * limit) }
+    std.rand.stream_bytes(r.next(), len)
+}
+
+test "dispatch.constructors_total: 10,000 arbitrary inputs give a value or a refusal" {
+    let r = std.rand.seeded(70)
+    let accepted = 0u64
+    provide { sanguine.assay.Assay.Strict } {
+        for i in 0u64..10000 {
+            let answer = match i % 5 {
+                0 => public<Profile<TypeO, RhNeg, MlKem>>(arbitrary(mut r, 800)),
+                1 => secret<Profile<TypeO, RhNeg, MlKem>>(arbitrary(mut r, 1632)),
+                2 => ciphertext<Profile<TypeO, RhNeg, MlKem>>(arbitrary(mut r, 768)),
+                3 => public<Profile<TypeO, RhNeg, Shrincs>>(arbitrary(mut r, 48)),
+                _ => secret<Profile<TypeO, RhNeg, Shrincs>>(arbitrary(mut r, 82)),
+            }
+            if answer is .Some(e) { assert e == sanguine.assay.Rejected { class: .Length, detail: .None } } else { accepted += 1 }
+        }
+    }
+    assert accepted > 2000 && accepted < 3500
+}
+
+test "dispatch.shared_secret: a shared secret shows its bytes until it is retired" {
+    let bytes = std.rand.stream_bytes(72, SHARED_SECRET_BYTES)
+    let ss = SharedSecret { cell: sanguine.dialysis.WholeBlood.from_bytes(bytes.clone()) }
+    assert SharedSecret.expose(ss) == bytes
+    SharedSecret.retire(move ss)
+}

@@ -1,5 +1,6 @@
 namespace sanguine.pulse
 
+// All checks of untrusted bytes happen here, before a value exists. Everything after may rely on well-formed input.
 // `P` is the profile. It has no value: it stops a key of one profile from meeting a ciphertext of another. The fields
 // are private, so a value comes only from this namespace (PD-5).
 
@@ -14,3 +15,49 @@ pub struct Ciphertext<P> { priv bytes: Vec<u8> }
 
 /// The `SHARED_SECRET_BYTES` bytes that both sides of an encapsulation obtain.
 pub linear struct SharedSecret { priv cell: sanguine.dialysis.WholeBlood }
+
+pub fn PublicKey.from_bytes<P: Encoding>(bytes: [u8]) -> PublicKey<P> needs { sanguine.assay.Assay } fails { sanguine.assay.Rejected } {
+    if Encoding.check_public<P>(bytes) is .Some(why) { fail sanguine.assay.Assay.reject(why) }
+    PublicKey { bytes: bytes.to_vec() }
+}
+
+pub fn PublicKey.to_bytes<P>(pk: PublicKey<P>) -> Vec<u8> { pk.bytes.clone() }
+
+pub fn PublicKey.as_bytes<P>(pk: PublicKey<P>) -> [u8] from { pk } { pk.bytes.view_of() }
+
+/// The checks run on the bytes of the caller, so refused bytes are never copied. An accepted SHRINCS key has no state
+/// yet, so it signs on the stateless path only.
+pub fn SecretKey.from_bytes<P: Encoding>(bytes: [u8]) -> SecretKey<P> needs { sanguine.assay.Assay } fails { sanguine.assay.Rejected } {
+    if Encoding.check_secret<P>(bytes) is .Some(why) { fail sanguine.assay.Assay.reject(why) }
+    let cell = sanguine.dialysis.WholeBlood.zeroed(bytes.len())
+    cell.fill { mut b => for i in 0..b.len() { b[i] = bytes[i] } }
+    SecretKey { cell: move cell }
+}
+
+/// The caller must not copy the bytes to a place that outlives the key and is not wiped.
+pub fn SecretKey.expose<P>(sk: SecretKey<P>) -> [u8] from { sk } { sk.cell.expose() }
+
+/// Ends the life of the key and overwrites its bytes.
+pub fn SecretKey.retire<P>(move sk: SecretKey<P>) {
+    let SecretKey { cell } = move sk
+    sanguine.dialysis.scrub(move cell)
+}
+
+pub fn Ciphertext.from_bytes<P: Encoding + KemProfile>(bytes: [u8]) -> Ciphertext<P> needs { sanguine.assay.Assay } fails { sanguine.assay.Rejected } {
+    let want = Encoding.sizes<P>().ciphertext
+    if bytes.len() != want { fail sanguine.assay.Assay.reject(.CiphertextLength { got: bytes.len(), want }) }
+    Ciphertext { bytes: bytes.to_vec() }
+}
+
+pub fn Ciphertext.to_bytes<P>(ct: Ciphertext<P>) -> Vec<u8> { ct.bytes.clone() }
+
+pub fn Ciphertext.as_bytes<P>(ct: Ciphertext<P>) -> [u8] from { ct } { ct.bytes.view_of() }
+
+/// The caller must not copy the bytes to a place that outlives the secret and is not wiped.
+pub fn SharedSecret.expose(ss: SharedSecret) -> [u8] from { ss } { ss.cell.expose() }
+
+/// Ends the life of the secret and overwrites its bytes.
+pub fn SharedSecret.retire(move ss: SharedSecret) {
+    let SharedSecret { cell } = move ss
+    sanguine.dialysis.scrub(move cell)
+}

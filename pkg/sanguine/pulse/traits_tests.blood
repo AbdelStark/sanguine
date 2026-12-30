@@ -104,21 +104,3 @@ fn key_material<P: Encoding + Scheme>() -> u64 { sanguine.pulse.Encoding.sizes<P
 test "dispatch.two_bounds: a static call names its trait" {
     assert key_material<Profile<TypeA, RhNeg, MlKem>>() == 64
 }
-
-fn check_lengths<P: Encoding>() needs { std.test.Asserts } {
-    let s = Encoding.sizes<P>()
-    let zeros = Vec.filled<u8>(s.secret_key + 1, 0u8)
-    for n in [s.public_key - 1, s.public_key + 1] {
-        assert Encoding.check_public<P>(zeros[0..n]) == .Some(.PublicKeyLength { got: n, want: s.public_key })
-    }
-    for n in [s.secret_key - 1, s.secret_key + 1] {
-        assert Encoding.check_secret<P>(zeros[0..n]) == .Some(.SecretKeyLength { got: n, want: s.secret_key })
-    }
-    assert Encoding.check_public<P>(zeros[0..s.public_key]).is_none()
-    assert Encoding.check_secret<P>(zeros[0..s.secret_key]).is_none()
-}
-
-test "dispatch.check_length: a key one byte short or long is refused with both lengths" {
-    check_lengths<Profile<TypeA, RhNeg, MlDsa>>()
-    check_lengths<Profile<TypeAB, RhNeg, SlhShakeF>>()
-}

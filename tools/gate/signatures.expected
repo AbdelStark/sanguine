@@ -7,6 +7,9 @@ sanguine.pulse.absorb | P: sanguine.pulse.Encoding + sanguine.pulse.KemProfile |
 sanguine.clot.seal | P: sanguine.pulse.Encoding + sanguine.clot.SigProfile | sanguine.marrow.Marrow | sanguine.marrow.Error, sanguine.Fault
 sanguine.clot.seal_deterministic | P: sanguine.pulse.Encoding + sanguine.clot.SigProfile | none | sanguine.Fault
 sanguine.clot.verify | P: sanguine.pulse.Encoding + sanguine.clot.VerifyProfile | none | none
+sanguine.pulse.PublicKey.from_bytes | P: sanguine.pulse.Encoding | sanguine.assay.Assay | sanguine.assay.Rejected
+sanguine.pulse.SecretKey.from_bytes | P: sanguine.pulse.Encoding | sanguine.assay.Assay | sanguine.assay.Rejected
+sanguine.pulse.Ciphertext.from_bytes | P: sanguine.pulse.Encoding + sanguine.pulse.KemProfile | sanguine.assay.Assay | sanguine.assay.Rejected
 sanguine.clot.Signature.from_bytes | P: sanguine.pulse.Encoding + sanguine.clot.VerifyProfile | sanguine.assay.Assay | sanguine.assay.Rejected
 sanguine.clot.Context.from_bytes | none | sanguine.assay.Assay | sanguine.assay.Rejected
 sanguine.clot.Structure.unbalanced | none | sanguine.assay.Assay | sanguine.assay.Rejected
@@ -14,6 +17,7 @@ sanguine.clot.Structure.balanced | none | sanguine.assay.Assay | sanguine.assay.
 *.to_bytes | as declared | none | none
 *.as_bytes | as declared | none | none
 *.expose | as declared | none | none
+*.retire | as declared | none | none
 sanguine.dialysis.scrub* | as declared | none | none
 sanguine.dialysis.ct_* | as declared | none | none
 sanguine.pulse.ProfileId.from_code | none | none | none
