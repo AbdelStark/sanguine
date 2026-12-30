@@ -1,0 +1,30 @@
+namespace sanguine.slhdsa
+
+fn ceil8(bits: u64) -> u64 { (bits + 7) / 8 }
+
+test "slhdsa.params.table: the thirteen records and their lengths equal the data model" {
+    // n, h, d, h', a, k, lg_w, m, then the bytes of a public key, a secret key and a signature.
+    let rows: Vec<(Params, Params, [u64; 8], [u64; 3])> = [
+        (slh_dsa_sha2_128s(), slh_dsa_shake_128s(), [16, 63, 7, 9, 12, 14, 4, 30], [32, 64, 7856]),
+        (slh_dsa_sha2_128f(), slh_dsa_shake_128f(), [16, 66, 22, 3, 6, 33, 4, 34], [32, 64, 17088]),
+        (slh_dsa_sha2_192s(), slh_dsa_shake_192s(), [24, 63, 7, 9, 14, 17, 4, 39], [48, 96, 16224]),
+        (slh_dsa_sha2_192f(), slh_dsa_shake_192f(), [24, 66, 22, 3, 8, 33, 4, 42], [48, 96, 35664]),
+        (slh_dsa_sha2_256s(), slh_dsa_shake_256s(), [32, 64, 8, 8, 14, 22, 4, 47], [64, 128, 29792]),
+        (slh_dsa_sha2_256f(), slh_dsa_shake_256f(), [32, 68, 17, 4, 9, 35, 4, 49], [64, 128, 49856]),
+        (shrincs_stateless(), shrincs_stateless(), [16, 45, 5, 9, 13, 10, 4, 24], [32, 64, 5776]),
+    ]
+    for i in 0..rows.len() {
+        let (sha2, shake, fields, lengths) = rows[i]
+        assert sha2.family == .Sha2
+        assert i == 6 || shake.family == .Shake
+        for p in [sha2, shake] {
+            assert [p.n, p.h, p.d, p.hp, p.a, p.k, p.lg_w, p.m] == fields
+            assert [Params.pk_len(p), Params.sk_len(p), Params.sig_len(p)] == lengths
+            assert p.h == p.d * p.hp
+            assert p.m == ceil8(p.h - p.hp) + ceil8(p.hp) + ceil8(p.k * p.a)
+            // FIPS 205 Algorithm 1: the digits of the largest checksum in base 16.
+            assert p.len1 * p.lg_w == 8 * p.n
+            assert p.len1 * 15 >= 256 && p.len1 * 15 < 4096 && p.len2 == 3
+        }
+    }
+}

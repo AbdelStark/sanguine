@@ -1,0 +1,16 @@
+namespace sanguine.mldsa
+
+test "mldsa.params.table: the three records and their lengths equal the data model" {
+    let rows: Vec<(Params, [u64; 9], [u64; 3])> = [
+        (ml_dsa_44(), [4, 4, 2, 39, 128, 1 << 17, 8380416 / 88, 78, 80], [1312, 2560, 2420]),
+        (ml_dsa_65(), [6, 5, 4, 49, 192, 1 << 19, 8380416 / 32, 196, 55], [1952, 4032, 3309]),
+        (ml_dsa_87(), [8, 7, 2, 60, 256, 1 << 19, 8380416 / 32, 120, 75], [2592, 4896, 4627]),
+    ]
+    for (p, fields, lengths) in rows {
+        assert [p.k, p.l, p.eta, p.tau, p.lambda, p.gamma1, p.gamma2, p.beta, p.omega] == fields
+        assert p.beta == p.tau * p.eta
+        assert p.c_tilde_len * 4 == p.lambda
+        assert 1u64 << p.gamma1_bits == p.gamma1
+        assert [Params.pk_len(p), Params.sk_len(p), Params.sig_len(p)] == lengths
+    }
+}

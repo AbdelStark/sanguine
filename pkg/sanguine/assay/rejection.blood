@@ -1,0 +1,74 @@
+namespace sanguine.assay
+
+/// The kind of check that an input failed.
+@derive(Copy, Eq, Show)
+pub enum Class { Length, Encoding, Range, Structure }
+
+/// Why a constructor of the facade refused an input. The fields are lengths, small indices and bytes of a public
+/// header, never a byte string or a value computed from a secret (AS-4). RFC-0006 lists the checks.
+@derive(Copy, Eq, Show)
+pub enum Rejection {
+    /// `PublicKey.from_bytes`: the length of the profile. FIPS 203 section 7.2, FIPS 204 Table 2, FIPS 205 Table 2,
+    /// BIP-363 key format.
+    PublicKeyLength { got: u64, want: u64 }
+    /// `SecretKey.from_bytes`: the length of the profile. FIPS 203 section 7.3 and the key formats of the other schemes.
+    SecretKeyLength { got: u64, want: u64 }
+    /// `Ciphertext.from_bytes`: the length of the profile. FIPS 203 section 7.3.
+    CiphertextLength { got: u64, want: u64 }
+    /// `Signature.from_bytes`: a length outside the range of the profile. FIPS 204 Table 2, FIPS 205 Table 2, BIP-363
+    /// signature format.
+    SignatureLength { got: u64, min: u64, max: u64 }
+    /// `PublicKey.from_bytes` for ML-KEM: the index of the first coefficient that is not below 3329. FIPS 203
+    /// section 7.2, modulus check.
+    EncapsKeyModulus { coefficient: u64 }
+    /// `SecretKey.from_bytes` for ML-KEM: the stored hash is not that of the stored public key. FIPS 203 section 7.3,
+    /// hash check.
+    DecapsKeyHash
+    /// `SecretKey.from_bytes` for SHRINCS: a stored root is not the one that the seeds give. BIP-363, secret key import.
+    SecretKeyInconsistent
+    /// `Context.from_bytes`: more than 255 bytes. FIPS 204 Algorithms 2 and 3, FIPS 205 Algorithms 22 and 24, BIP-363
+    /// `ContextTooLong`.
+    ContextLength { got: u64 }
+    /// `SecretKey.from_bytes` for SHRINCS: the shape byte is not 0 or 1. BIP-363 `InvalidFxmssStructure`.
+    StructureShape { shape: u8 }
+    /// `SecretKey.from_bytes` for SHRINCS, `Structure.unbalanced` and `Structure.balanced`: a depth of 0, or above 20
+    /// for the balanced shape. BIP-363, `BXMSS_ACCEPTED_DEPTH`.
+    StructureDepth { shape: u8, depth: u8 }
+}
+
+/// The failure of every constructor that checks an input. The layer decides whether `detail` is present.
+@derive(Copy, Eq, Show)
+pub struct Rejected { pub class: Class, pub detail: Option<Rejection> }
+
+/// The only definition of the mapping.
+pub fn Rejection.class(why: Rejection) -> Class {
+    match why {
+        .PublicKeyLength { .. } => .Length,
+        .SecretKeyLength { .. } => .Length,
+        .CiphertextLength { .. } => .Length,
+        .SignatureLength { .. } => .Length,
+        .EncapsKeyModulus { .. } => .Encoding,
+        .DecapsKeyHash => .Encoding,
+        .SecretKeyInconsistent => .Encoding,
+        .ContextLength { .. } => .Range,
+        .StructureShape { .. } => .Structure,
+        .StructureDepth { .. } => .Structure,
+    }
+}
+
+/// The number of rejections that an audit log keeps (AS-6).
+pub const AUDIT_CAPACITY: u64 = 1024
+
+/// Turns the reason of a refusal into the failure of the constructor.
+pub service Assay {
+    /// It cannot fail and cannot accept the input. Every call has the form `fail Assay.reject(why)` (AS-1).
+    fn reject(why: Rejection) -> Rejected;
+}
+
+/// The log of a layer that keeps one.
+pub service Assay.AuditControl {
+    /// The kept rejections since the last call, oldest first.
+    fn drain() -> Vec<Rejection>;
+    /// The number of rejections since the last `drain`, kept or not.
+    fn count() -> u64;
+}

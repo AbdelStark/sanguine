@@ -1,0 +1,22 @@
+namespace sanguine.shrincs
+
+test "shrincs.params.table: the baseline record and the constants equal the data model" {
+    let p = baseline()
+    assert p.stateless == sanguine.slhdsa.shrincs_stateless()
+    assert p.chain_bits == 4 && p.chain_count == 32 && p.constant_sum == 240
+    assert p.tree_height == 255 && p.index_bits == 32 && p.balanced_max_depth == 32
+    assert p.grind_range == 1 << 16
+    assert HASH_BYTES == 16 && SHAPE_UNBALANCED == 0 && SHAPE_BALANCED == 1 && BXMSS_ACCEPTED_DEPTH == 20
+}
+
+test "shrincs.signature_len.table: the lengths of the size table and of a tree of height 6" {
+    let table: Vec<(u8, u64)> = [(254, 548), (247, 660), (246, 677), (239, 789), (238, 806), (231, 918), (230, 935), (0, 4615), (255, 5777)]
+    for (indicator, len) in table { assert signature_len(baseline(), indicator) == .Some(len) }
+    let p = baseline()
+    p.tree_height = 6
+    p.balanced_max_depth = 6
+    assert signature_len(p, 0) == .Some(628)
+    assert signature_len(p, 5) == .Some(548)
+    assert signature_len(p, 6) == .Some(5777)
+    assert signature_len(p, 7) == .None
+}

@@ -1,1 +1,26 @@
 namespace sanguine
+
+/// The loops whose number of steps depends on the output of a hash function. Each has a bound, so that every function
+/// of the library ends on every input. The engines define the bounds with the values of the Lean package.
+@derive(Copy, Eq, Show)
+pub enum Site {
+    /// FIPS 203 Algorithm 7, `MLKEM_SAMPLE_NTT_MAX_BYTES`.
+    MlKemSampleNtt
+    /// FIPS 204 Algorithm 30, `MLDSA_REJ_NTT_POLY_MAX_BYTES`.
+    MlDsaRejNttPoly
+    /// FIPS 204 Algorithm 31, `MLDSA_REJ_BOUNDED_POLY_MAX_BYTES`.
+    MlDsaRejBoundedPoly
+    /// FIPS 204 Algorithm 29, `MLDSA_SAMPLE_IN_BALL_MAX_BYTES`.
+    MlDsaSampleInBall
+    /// FIPS 204 Algorithm 7, `MLDSA_SIGN_MAX_ITERATIONS`.
+    MlDsaSignLoop
+}
+
+/// An event of negligible probability. It is no property of the input, and the outputs are zero after it (LN-4).
+@derive(Copy, Eq, Show)
+pub enum Fault {
+    /// A loop reached its bound.
+    LoopBound { site: Site }
+    /// The search for a WOTS+C counter in a SHRINCS signature found none.
+    GrindExhausted
+}
