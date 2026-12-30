@@ -5,6 +5,7 @@ import Sanguine.Hash.Sha3
 import Sanguine.Hash.Shake
 import Sanguine.MlDsa.Sign
 import Sanguine.MlKem.Kem
+import Sanguine.SlhDsa.Sign
 import Sanguine.Trace.Record
 
 /-! Known-answer runs over the ACVP files of `vectors/acvp.lock.json`: classification, mappings and report of
@@ -250,13 +251,49 @@ def mlDsaSigVer : Mapping := fun group test answer => do
   compareVerdict answer ((MlDsa.checkPk p pk).toBool && (MlDsa.checkSig p σ).toBool
     && MlDsa.verifyInternal p pk (← mlDsaMessage group test) σ)
 
-/-- The mapping of a scheme directory, by the algorithm and the mode of its lock entry. SLH-DSA has none yet. -/
+def slhDsaSets : List (String × SlhDsa.Params) :=
+  [("128s", SlhDsa.Params.slhDsa128s), ("128f", .slhDsa128f), ("192s", .slhDsa192s), ("192f", .slhDsa192f),
+    ("256s", .slhDsa256s), ("256f", .slhDsa256f)].flatMap fun (size, set) =>
+      [("SLH-DSA-SHA2-" ++ size, set .sha2), ("SLH-DSA-SHAKE-" ++ size, set .shake)]
+
+def slhDsaKeyGen : Mapping := fun group test answer => do
+  let p ← paramsOf slhDsaSets group
+  let (sk, pk) := SlhDsa.keygenInternal p (← getBytes test "skSeed") (← getBytes test "skPrf") (← getBytes test "pkSeed")
+  compare answer "sk" sk
+  compare answer "pk" pk
+
+/-- As `mlDsaMessage`. -/
+def slhDsaMessage (group test : Json) : Check ByteArray := do
+  let message ← getBytes test "message"
+  if (← get String group "signatureInterface") = "internal" then return message
+  let ctx ← getBytes test "context"
+  noRejection (SlhDsa.checkContext ctx)
+  return SlhDsa.formatMessage ctx message
+
+def slhDsaSigGen : Mapping := fun group test answer => do
+  let p ← paramsOf slhDsaSets group
+  let sk ← getBytes test "sk"
+  noRejection (SlhDsa.checkSk p sk)
+  let addrnd ← if ← get Bool group "deterministic" then pure none else some <$> getBytes test "additionalRandomness"
+  compare answer "signature" (SlhDsa.signInternal p (← slhDsaMessage group test) sk addrnd)
+
+def slhDsaSigVer : Mapping := fun group test answer => do
+  let p ← paramsOf slhDsaSets group
+  let pk ← getBytes test "pk"
+  let σ ← getBytes test "signature"
+  compareVerdict answer ((SlhDsa.checkPk p pk).toBool && (SlhDsa.checkSig p σ).toBool
+    && SlhDsa.verifyInternal p (← slhDsaMessage group test) σ pk)
+
+/-- The mapping of a scheme directory, by the algorithm and the mode of its lock entry. -/
 def schemeMapping? : String → String → Option Mapping
   | "ML-KEM", "keyGen" => mlKemKeyGen
   | "ML-KEM", "encapDecap" => mlKemEncapDecap
   | "ML-DSA", "keyGen" => mlDsaKeyGen
   | "ML-DSA", "sigGen" => mlDsaSigGen
   | "ML-DSA", "sigVer" => mlDsaSigVer
+  | "SLH-DSA", "keyGen" => slhDsaKeyGen
+  | "SLH-DSA", "sigGen" => slhDsaSigGen
+  | "SLH-DSA", "sigVer" => slhDsaSigVer
   | _, _ => none
 
 /-- The mapping of a hash directory, by the algorithm of its lock entry. -/

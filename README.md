@@ -91,7 +91,7 @@ ML-KEM, ML-DSA and SLH-DSA work in Blood. All official NIST cases that 0.1 cover
 | Linear secrets and wiping | | Yes |
 | ML-KEM-512, -768, -1024 (FIPS 203) | Yes | Yes |
 | ML-DSA-44, -65, -87 (FIPS 204) | Yes | Yes |
-| SLH-DSA, 12 parameter sets (FIPS 205) | Not yet | Yes |
+| SLH-DSA, 12 parameter sets (FIPS 205) | Yes | Yes |
 | SHRINCS (draft BIP-363, version 0.2.0) | Signer state | Not yet |
 
 There are no benchmarks and no audit. The [issues](https://github.com/AbdelStark/sanguine/issues) and the [implementation tracker](docs/roadmap/IMPLEMENTATION.md) show what comes next.

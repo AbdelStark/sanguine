@@ -171,8 +171,8 @@ test("--classify counts from metadata alone, before the lock file has counts", (
   assert.deepEqual([open.status, open.report.failures[0].reason, open.report.failures[0].member], [1, "missing_field", "externalMu"]);
   // A run needs the counts, and a mapping.
   assert.equal(kat(dir).status, 2);
-  const other = { algorithm: "SLH-DSA", mode: "keyGen", revision: "FIPS205" };
-  const run = kat(write(other, [one({ parameterSet: "SLH-DSA-SHA2-128s" })], [counts("SLH-DSA-SHA2-128s", 1)]));
+  const other = { algorithm: "LMS", mode: "keyGen", revision: "1.0" };
+  const run = kat(write(other, [one({ parameterSet: "LMS_SHA256_M24_H5" })], [counts("LMS_SHA256_M24_H5", 1)]));
   assert.deepEqual([run.status, run.stdout], [2, ""]);
   assert.match(run.stderr, /no mapping/);
 });
