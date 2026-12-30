@@ -1,0 +1,1 @@
+/-! Root of the proof library. Only `Audit.lean` imports it, so the executable links no proof (LP-3). -/

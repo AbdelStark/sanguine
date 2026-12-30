@@ -26,7 +26,11 @@ blood check
 blood test
 ```
 
-The Lean package will live in `spec/` and build with `lake build` on the release named in `spec/lean-toolchain`. It is not in the repository yet.
+The Lean package is in `spec/` and needs [elan](https://github.com/leanprover/elan), which installs the release named in `spec/lean-toolchain`:
+
+```sh
+cd spec && lake build --wfail
+```
 
 ## Documents
 
