@@ -3,6 +3,8 @@ import Std.Data.HashMap
 import Sanguine.Hash.Hmac
 import Sanguine.Hash.Sha3
 import Sanguine.Hash.Shake
+import Sanguine.MlDsa.Sign
+import Sanguine.MlKem.Kem
 import Sanguine.Trace.Record
 
 /-! Known-answer runs over the ACVP files of `vectors/acvp.lock.json`: classification, mappings and report of
@@ -168,8 +170,97 @@ def hmacMapping (mac : ByteArray → ByteArray → ByteArray) : Mapping := fun g
   let tag := mac key (← getPrefix test "msg" (← get Nat group "msgLen"))
   compare answer "mac" (tag.extract 0 ((← get Nat group "macLen") / 8))
 
-/-- The mapping of a directory, by the algorithm of its lock entry. The schemes have none yet. -/
-def mapping? : String → Option Mapping
+/-- The parameter set of a group. -/
+def paramsOf (sets : List (String × α)) (group : Json) : Check α := do
+  match sets.lookup (← get String group "parameterSet") with
+  | some p => return p
+  | none => throw (missing "parameterSet")
+
+/-- A `Fault` or a refused input fails the case (KAT-4). -/
+def noFault (r : Except Fault α) : Check α := r.mapError fun _ => { reason := "fault" }
+def noRejection (r : Except Rejection Unit) : Check Unit := r.mapError fun _ => { reason := "rejected" }
+
+/-- Compares a verdict with `testPassed`. -/
+def compareVerdict (answer : Json) (verdict : Bool) : Check Unit := do
+  if verdict ≠ (← get Bool answer "testPassed") then throw { reason := "mismatch", member := "testPassed" }
+
+/-- A key check: a refusal is a verdict only for the reason that the group tests (KAT-4). -/
+def compareKeyCheck (answer : Json) (r : Except Rejection Unit) (tested : Rejection → Bool) : Check Unit := do
+  match r with
+  | .ok _ => compareVerdict answer true
+  | .error why => if tested why then compareVerdict answer false else throw { reason := "rejected" }
+
+def mlKemSets : List (String × MlKem.Params) :=
+  [("ML-KEM-512", .mlKem512), ("ML-KEM-768", .mlKem768), ("ML-KEM-1024", .mlKem1024)]
+
+def mlKemKeyGen : Mapping := fun group test answer => do
+  let p ← paramsOf mlKemSets group
+  let (ek, dk) ← noFault (MlKem.keyGenInternal p (← getBytes test "d") (← getBytes test "z"))
+  compare answer "ek" ek
+  compare answer "dk" dk
+
+def mlKemEncapDecap : Mapping := fun group test answer => do
+  let p ← paramsOf mlKemSets group
+  match ← get String group "function" with
+  | "encapsulation" =>
+    let ek ← getBytes test "ek"
+    noRejection (MlKem.checkEk p ek)
+    let (k, c) ← noFault (MlKem.encapsInternal p ek (← getBytes test "m"))
+    compare answer "c" c
+    compare answer "k" k
+  | "decapsulation" =>
+    let dk ← getBytes test "dk"
+    let c ← getBytes test "c"
+    noRejection (MlKem.checkDk p dk)
+    noRejection (MlKem.checkCt p c)
+    compare answer "k" (← noFault (MlKem.decapsInternal p dk c))
+  | "encapsulationKeyCheck" => compareKeyCheck answer (MlKem.checkEk p (← getBytes test "ek")) (· matches .encapsKeyModulus _)
+  | "decapsulationKeyCheck" => compareKeyCheck answer (MlKem.checkDk p (← getBytes test "dk")) (· matches .decapsKeyHash)
+  | _ => throw (unknown "function")
+
+def mlDsaSets : List (String × MlDsa.Params) :=
+  [("ML-DSA-44", .mlDsa44), ("ML-DSA-65", .mlDsa65), ("ML-DSA-87", .mlDsa87)]
+
+def mlDsaKeyGen : Mapping := fun group test answer => do
+  let p ← paramsOf mlDsaSets group
+  let (pk, sk) ← noFault (MlDsa.keyGenInternal p (← getBytes test "seed"))
+  compare answer "pk" pk
+  compare answer "sk" sk
+
+/-- The message `M'`: the message itself for the internal interface (KAT-5), and the binding of the context for
+the external one. -/
+def mlDsaMessage (group test : Json) : Check ByteArray := do
+  let message ← getBytes test "message"
+  if (← get String group "signatureInterface") = "internal" then return message
+  let ctx ← getBytes test "context"
+  noRejection (MlDsa.checkContext ctx)
+  return MlDsa.formatMessage ctx message
+
+def mlDsaSigGen : Mapping := fun group test answer => do
+  let p ← paramsOf mlDsaSets group
+  let sk ← getBytes test "sk"
+  noRejection (MlDsa.checkSk p sk)
+  let rnd ← if ← get Bool group "deterministic" then pure ⟨.replicate 32 0⟩ else getBytes test "rnd"
+  compare answer "signature" (← noFault (MlDsa.signInternal p sk (← mlDsaMessage group test) rnd))
+
+def mlDsaSigVer : Mapping := fun group test answer => do
+  let p ← paramsOf mlDsaSets group
+  let pk ← getBytes test "pk"
+  let σ ← getBytes test "signature"
+  compareVerdict answer ((MlDsa.checkPk p pk).toBool && (MlDsa.checkSig p σ).toBool
+    && MlDsa.verifyInternal p pk (← mlDsaMessage group test) σ)
+
+/-- The mapping of a scheme directory, by the algorithm and the mode of its lock entry. SLH-DSA has none yet. -/
+def schemeMapping? : String → String → Option Mapping
+  | "ML-KEM", "keyGen" => mlKemKeyGen
+  | "ML-KEM", "encapDecap" => mlKemEncapDecap
+  | "ML-DSA", "keyGen" => mlDsaKeyGen
+  | "ML-DSA", "sigGen" => mlDsaSigGen
+  | "ML-DSA", "sigVer" => mlDsaSigVer
+  | _, _ => none
+
+/-- The mapping of a hash directory, by the algorithm of its lock entry. -/
+def hashMapping? : String → Option Mapping
   | "SHA2-256" => digestMapping Hash.Sha256.digest "alternate" (alternate Hash.Sha256.digest)
   | "SHA2-512" => digestMapping Hash.Sha512.digest "alternate" (alternate Hash.Sha512.digest)
   | "SHA3-256" => digestMapping Hash.Sha3.sha3_256 "standard" fun _ => standard Hash.Sha3.sha3_256
@@ -321,7 +412,7 @@ structure Report where
 /-- The gate rules KG-1 to KG-3 and the report. A classification runs no case and compares no count. It fails only
 on a case that has no class. -/
 def evaluate (r : Request) (e : Entry) (prompt : Json) (answers : Option Json) : Except String Report := do
-  let run ← match mapping? e.algorithm, r.classify with
+  let run ← match e.mode.elim (hashMapping? e.algorithm) (schemeMapping? e.algorithm), r.classify with
     | some run, _ => pure run
     | none, true => pure fun _ _ _ => return
     | none, false => throw s!"{e.name} has no mapping in this build"
