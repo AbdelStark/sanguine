@@ -179,7 +179,7 @@ Milestone names are the GitHub milestone titles. Exit criteria refine `PRD.md` s
 | Id | Assumption | If false |
 |---|---|---|
 | A-1 | Blood 0.0.27 remains obtainable at its pinned release for the duration of 0.1 development | Vendor the toolchain binary checksum and mirror the release artefact; see [RFC-0001](../rfcs/RFC-0001-toolchain-and-language-mapping.md) |
-| A-2 | The Blood Wasm backend links a `cdylib` for `wasm32-unknown-unknown` as documented | The Wasm spike issue fails early; S-12 to S-14 are replanned before M2 depends on Wasm parity |
+| A-2 | The Blood Wasm backend links a `cdylib` for `wasm32-unknown-unknown` as documented | Confirmed by the Wasm link spike of M0 ([RFC-0018](../rfcs/RFC-0018-wasm-abi-and-build.md#build)) |
 | A-3 | FIPS 203, 204 and 205 as published on 2024-08-13 are the normative texts; ACVP release v1.1.0.44 reflects them | Pin bump procedure in [RFC-0017](../rfcs/RFC-0017-kat-harness-and-vector-provenance.md) |
 | A-4 | BIP-363 at the pinned commit is internally consistent with its reference implementation | Divergences are recorded as findings; the reference implementation wins, as the BIP states |
 | A-VS | A `VeinState` store either cannot be rolled back or detects rollback and reports `Uncertain` | Undetected rollback is outside the model; the volatile layer shipped in 0.1 is never durable and says so |
@@ -191,7 +191,7 @@ Milestone names are the GitHub milestone titles. Exit criteria refine `PRD.md` s
 
 | Id | Risk | Likelihood | Impact | Resolution plan |
 |---|---|---|---|---|
-| R-1 | Wasm linking, export conventions or session storage differ from the toolchain documentation (not verifiable on the authoring machine, which lacked an LLVM with a wasm32 backend) | Medium | High for S-12 to S-14 | First Wasm issue is a spike in M0 that builds a module, calls one export from Node and records the working configuration; [RFC-0018](../rfcs/RFC-0018-wasm-abi-and-build.md) is amended if the result differs |
+| R-1 | Wasm linking, export conventions or session storage differ from the toolchain documentation | Closed | High for S-12 to S-14 | Resolved in M0: the link spike built a module on two hosts, called its exports from Node and recorded the working configuration in [RFC-0018](../rfcs/RFC-0018-wasm-abi-and-build.md#build) |
 | R-2 | Pre-alpha toolchain defects (miscompilation, missing features) | Medium | High | Pin; differential parity on two targets detects miscompilation of kernels; workarounds recorded per issue; upgrade procedure in [RFC-0001](../rfcs/RFC-0001-toolchain-and-language-mapping.md) |
 | R-3 | Peak stack measurement is not available on either target | Medium | Low | Spike issue in M6; fallback is a link-time bisection on stack size for Wasm and `null` with a reason for native (OQ-2) |
 | R-4 | shrincspl.us contract or BIP-363 changes during development | High | Medium | Both are pinned by commit; a change is a pin-bump pull request with regenerated vectors; the baseline profile type never changes meaning within a major version |

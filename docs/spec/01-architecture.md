@@ -219,8 +219,8 @@ constructs `Ciphertext<P>` from bytes.
 | Lean | `lake build` in `spec/` | Libraries and `sanguine-spec` executable |
 | Site | `blood run sanguine.site.main -- site site/dist` | `site/dist/` |
 
-RISK (R-1): the Wasm command is taken from toolchain documentation and has not been linked on the
-authoring machine. The Wasm spike issue records the working command.
+The Wasm command was confirmed by the link spike with LLVM 18 and 23
+([RFC-0018](../rfcs/RFC-0018-wasm-abi-and-build.md#build)).
 
 ## External dependencies
 

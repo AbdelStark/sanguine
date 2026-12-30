@@ -209,9 +209,8 @@ Lock {
 }
 ```
 
-RISK (R-1 in [spec 00](../spec/00-overview.md#risk-register)): the `ffi` value passed
-`blood check` with two symbols; linking a module was not possible on the authoring machine.
-Resolution: the Wasm spike issue of `v0.1-M0 Foundations`. RISK: the `md` dependency was found in
+The `ffi` value links: the Wasm spike built a module from it with five symbols
+([RFC-0018](RFC-0018-wasm-abi-and-build.md#build)). RISK: the `md` dependency was found in
 the first-party catalogue but not built. Resolution and fallback:
 [RFC-0020](RFC-0020-site-docs-and-playground.md).
 
@@ -558,8 +557,8 @@ The steps belong to `v0.1-M0 Foundations` unless a later milestone is named.
 The skeleton of step 2 was built during specification work with Blood 0.0.27 on a native target:
 with the `sanguine.wasm` manifest present, `blood check` loaded the five packages and the locked
 `verify` dependency, `blood lint` reported no finding, `blood test` ran the library test and both
-harness roots ran. Linking the Wasm module itself remains risk R-1
-([RFC-0018](RFC-0018-wasm-abi-and-build.md)). In that build `fault.blood` already held the `Site`
+harness roots ran. The Wasm module was first linked by the spike of
+[RFC-0018](RFC-0018-wasm-abi-and-build.md#build). In that build `fault.blood` already held the `Site`
 and `Fault` enums of [spec 02](../spec/02-public-api.md#sanguine--root) and the Wasm manifest
 already had its `ffi` key. A file with a namespace line and no item was not compiled; if the
 toolchain rejects one, the workspace issue commits the two enums as spec 02 lists them.
@@ -613,8 +612,7 @@ None.
 ## References
 
 - `PRD.md` section 3 (FR1, FR6), section 4 (module layout), section 5 (milestones).
-- [spec 00 — Overview](../spec/00-overview.md#reconciliation-with-the-prd): DEV-6, DEV-9, DEV-13;
-  risk R-1.
+- [spec 00 — Overview](../spec/00-overview.md#reconciliation-with-the-prd): DEV-6, DEV-9, DEV-13.
 - [spec 01 — Architecture](../spec/01-architecture.md#library-layering): LAY-1 to LAY-4,
   components and capabilities.
 - [spec 06 — Security](../spec/06-security.md#one-time-material): OT-1 to OT-3.
