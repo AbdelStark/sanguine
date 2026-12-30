@@ -357,7 +357,9 @@ theorem ntt_inverse_8380417 (f : Poly8380417) : intt8380417 (ntt8380417 f) = f :
 
 In the package this file is split: definitions go to `Sanguine/Ring/` in namespace
 `Sanguine.Ring`, lemmas and the two theorems to `Sanguine/Proofs/Ntt.lean` in namespace
-`Sanguine.Proofs`. The split is a rearrangement and has not been compiled separately. Two
+`Sanguine.Proofs`. The package differs from the listing in one point: the zetas come from a table
+that is computed once (`zeta3329` reads `zetas3329`), because a power per butterfly would dominate
+the running time of the oracle; `decide +kernel` proves the pairing facts over the table as well. Two
 observations fixed the proof technique: plain `decide` fails on `zeta_pairs` with "maximum
 recursion depth has been reached", and `decide +kernel` proves both pairing tables in about one
 second of CPU time on the authoring machine with `propext` as its only axiom.
