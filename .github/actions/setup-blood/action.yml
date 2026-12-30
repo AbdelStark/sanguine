@@ -1,0 +1,31 @@
+name: Set up Blood
+description: Installs the pinned Blood toolchain after checking its archive against tools/pins/blood.sha256.
+runs:
+  using: composite
+  steps:
+    - name: Install the pinned toolchain
+      shell: bash
+      env:
+        REPOSITORY: ${{ github.repository }}
+      run: |
+        pin=$(sed -n 's/.*toolchain: *"\([^"]*\)".*/\1/p' workspace.blood)
+        archive="blood-$pin-linux-x86_64.tar.gz"
+        digests="$PWD/tools/pins/blood.sha256"
+        prefix="$RUNNER_TEMP/blood"
+        mkdir -p "$prefix"
+        cd "$RUNNER_TEMP"
+        download() { curl -fsSL --retry 2 --retry-all-errors -o "$archive" "$1/$archive"; }
+        download "https://github.com/anomalyco/blood/releases/download/v$pin" ||
+          download "https://github.com/$REPOSITORY/releases/download/toolchain-$pin"
+        sha256sum -c --ignore-missing "$digests" || { rm -f "$archive"; exit 1; }
+        tar -xzf "$archive" -C "$prefix"
+        rm "$archive"
+        echo "$prefix" >> "$GITHUB_PATH"
+    - name: Compare the installed version with the pin
+      shell: bash
+      run: tools/pins/check blood
+    - name: Fetch the packages named by package.lock
+      shell: bash
+      run: |
+        for attempt in 1 2 3; do blood pkg fetch && exit 0; done
+        exit 1

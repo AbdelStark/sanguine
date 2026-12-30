@@ -569,7 +569,7 @@ with `sg_trace_point` for the 45 ids and the session exports for the other four 
 | `wasm.vein.faults` | Per fault kind on a fresh key | `lose`: path 1 and `present` 0. `mark_uncertain`: path 2. `exhaust`: path 3. `fail_next_write`: path 2 on this and every later call. Forward `seek`: `applied` 1. Backward `seek`: `applied` 0, counter unchanged |
 | `wasm.vein.no_reuse` | Three keys in one session, interleaved calls and faults from fixed seeds | No `(key, counter)` pair appears twice with path 0 |
 | `wasm.vein.short_buffer` | `sg_seal_vein` with a signature buffer one byte short | `-65`; `sg_vein_peek` shows the counter unchanged |
-| `wasm.exports.coverage` | Module export list after `node --test tools/wasm-host/` and the parity run | Every `sg_*` export was called at least once; `sg_ntt` is reached by the host tests, because no parity input uses it |
+| `wasm.exports.coverage` | Module export list after `node --test 'tools/wasm-host/*.test.mjs'` and the parity run | Every `sg_*` export was called at least once; `sg_ntt` is reached by the host tests, because no parity input uses it |
 | `wasm.sizes` | `sg_profile_sizes` for the 20 codes | Equal to [03 — Data model](../spec/03-data-model.md#profile-sizes) |
 | `abi.selectors.roundtrip` | Every `Purpose`, `Rejection`, `Class`, `Path` value | Number to value to number is the identity; unknown numbers map to nothing |
 | `abi.journal.replay_equivalence` | Random operation sequences from fixed seeds | A store driven directly and a store rebuilt by replay before every operation give identical results (WA-A1, WA-7) |

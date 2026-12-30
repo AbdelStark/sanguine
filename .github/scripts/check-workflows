@@ -1,0 +1,169 @@
+#!/usr/bin/env node
+// Checks the workflow files and local actions against the supply-chain and shape rules of RFC-0021.
+// Usage: check-workflows [--root DIR]    Exit: 0 passed, 1 violation, 2 could not run.
+import { readFileSync, readdirSync } from "node:fs";
+import { dirname, join, relative } from "node:path";
+
+const NAME = "check-workflows";
+let violations = 0;
+
+class Unreadable extends Error {}
+
+function fail(path, line, message) {
+  console.error(`${path}:${line}: ${NAME}: ${message}`);
+  violations++;
+}
+
+// Removes a trailing comment. A `#` inside quotes or without a space before it is text.
+function split(text) {
+  let quote = "";
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quote) quote = c === quote ? "" : quote;
+    else if (c === '"' || c === "'") quote = c;
+    else if (c === "#" && (i === 0 || /\s/.test(text[i - 1])))
+      return { code: text.slice(0, i).trimEnd(), comment: text.slice(i) };
+  }
+  return { code: text.trimEnd(), comment: "" };
+}
+
+const unquote = (s) => s.replace(/^(["'])(.*)\1$/, "$2");
+
+// Reads the block-style YAML that this repository uses into entries with a key path.
+// Anything else (tabs, flow mappings, anchors, merge keys) is refused, so no rule can be evaded with it.
+function parse(path, source) {
+  const entries = [];
+  const stack = [];
+  const lines = source.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const { code, comment } = split(lines[i]);
+    if (!code.trim()) continue;
+    if (/^\s*\t/.test(code)) throw new Unreadable(`${path}:${i + 1}: tab in the indentation`);
+    let indent = code.search(/\S/);
+    let rest = code.slice(indent);
+    let item = false;
+    while (/^-(\s|$)/.test(rest)) {
+      while (stack.length && stack.at(-1).indent >= indent) stack.pop();
+      stack.push({ indent, key: `[${i}]` });
+      const gap = rest.slice(1).search(/\S/);
+      item = true;
+      if (gap < 0) { rest = ""; break; }
+      indent += gap + 1;
+      rest = rest.slice(gap + 1);
+    }
+    if (!rest) continue;
+    const m = rest.match(/^("[^"]*"|'[^']*'|[^\s:#&*!{}[\]"'][^:]*?)\s*:(?:\s+(.*))?$/);
+    if (!m) {
+      if (item) { entries.push({ line: i + 1, path: stack.map((s) => s.key), key: "", value: unquote(rest), comment }); continue; }
+      throw new Unreadable(`${path}:${i + 1}: not a "key: value" line`);
+    }
+    while (stack.length && stack.at(-1).indent >= indent) stack.pop();
+    const key = unquote(m[1]);
+    let value = m[2] ?? "";
+    if (/^[{&*!]/.test(value) || key === "<<") throw new Unreadable(`${path}:${i + 1}: unsupported YAML form`);
+    const line = i + 1;
+    if (/^[|>][+-]?\d?$/.test(value)) {
+      const body = [];
+      while (i + 1 < lines.length && (!lines[i + 1].trim() || lines[i + 1].search(/\S/) > indent)) body.push(lines[++i]);
+      value = body.join("\n");
+    }
+    entries.push({ line, path: [...stack.map((s) => s.key), key], key, value: unquote(value), comment });
+    stack.push({ indent, key });
+  }
+  return entries;
+}
+
+const under = (entries, ...prefix) =>
+  entries.filter((e) => e.path.length > prefix.length && prefix.every((p, i) => e.path[i] === p));
+
+function checkAny(path, entries) {
+  for (const { line, key, value, comment } of entries) {
+    if (key === "uses" && !value.startsWith("./")) {
+      if (!/@[0-9a-f]{40}$/.test(value)) fail(path, line, `SUP-2 ${value} is not pinned to a commit`);
+      else if (!/^#\s*v\d/.test(comment)) fail(path, line, `SUP-1 ${value} has no comment with its version`);
+      if (!value.startsWith("actions/")) fail(path, line, `SUP-1 ${value} is not published by GitHub`);
+    }
+    if (key === "pull_request_target" || /\bpull_request_target\b/.test(value)) fail(path, line, "SUP-3 pull_request_target");
+    if (key === "secrets" || /\bsecrets\s*[.[]/.test(value) || /\bsecrets\b.*\}\}/.test(value)) fail(path, line, "SUP-3 a workflow uses a secret");
+    if (key === "paths" || key === "paths-ignore") fail(path, line, `CI-4 path filter ${key}`);
+    if (key === "continue-on-error") fail(path, line, "CI-4 continue-on-error");
+    if (key === "run") checkScript(path, line, value);
+  }
+  for (const step of entries.filter((e) => e.key === "uses" && e.value.includes("/download-artifact@"))) {
+    const prefix = step.path.slice(0, -1);
+    for (const e of under(entries, ...prefix, "with"))
+      if (["run-id", "repository", "github-token"].includes(e.key)) fail(path, e.line, `SUP-7 artefact download names another run (${e.key})`);
+  }
+}
+
+function checkScript(path, line, script) {
+  const joined = script.replace(/\\\n\s*/g, " ").replace(/\|\s*\n\s*/g, "| ");
+  const shell = String.raw`(?:sudo\s+)?(?:env\s+)?(?:/\S*/)?(?:ba|da|z|k)?sh\b`;
+  const fetch = String.raw`\b(?:curl|wget)\b`;
+  if (
+    new RegExp(`${fetch}[^\\n;]*\\|\\s*${shell}`).test(joined) ||
+    new RegExp(`${shell}[^\\n;|]*(?:<\\(|\\$\\(|\`)\\s*${fetch}`).test(joined) ||
+    new RegExp(`(?:\\beval|\\bsource|(?:^|\\s)\\.)\\s[^\\n;|]*(?:<\\(|\\$\\(|\`)\\s*${fetch}`).test(joined)
+  )
+    fail(path, line, "SUP-5 a download is piped into a shell");
+  if (/\bgh\s+run\s+download\b/.test(joined)) fail(path, line, "SUP-7 artefact download names another run (gh run download)");
+}
+
+function checkWorkflow(path, entries) {
+  const mayWrite = path.endsWith("/pages.yml") ? "deploy" : "";
+  const top = entries.filter((e) => e.path.length === 1 && e.key === "permissions");
+  const granted = under(entries, "permissions");
+  if (top.length !== 1 || top[0].value || granted.length !== 1 || granted[0].key !== "contents" || granted[0].value !== "read")
+    fail(path, granted[1]?.line ?? top[0]?.line ?? 1, "SUP-3 the workflow must grant contents: read and nothing else");
+  const jobs = new Map();
+  for (const e of under(entries, "jobs")) {
+    const name = e.path[1];
+    if (!jobs.has(name)) jobs.set(name, { line: e.line, keys: new Map() });
+    if (e.path.length === 3) jobs.get(name).keys.set(e.key, e);
+  }
+  if (!jobs.size) throw new Unreadable(`${path}: no jobs found`);
+  for (const [name, job] of jobs) {
+    const p = job.keys.get("permissions");
+    if (p && name !== mayWrite) fail(path, p.line, `SUP-3 job ${name} sets permissions`);
+    if (!job.keys.has("uses") && !job.keys.has("timeout-minutes")) fail(path, job.line, `CI-3 job ${name} has no timeout-minutes`);
+  }
+  if (!path.endsWith("/pages.yml")) return;
+  for (const e of entries)
+    if ((e.path[0] === "on" && e.key === "pull_request") || (e.path[0] === "on" && /\bpull_request\b/.test(e.value)))
+      fail(path, e.line, "CI-2 pages.yml has a pull_request trigger");
+  const calls = [...jobs].filter(([, j]) => j.keys.get("uses")?.value === "./.github/workflows/ci.yml").map(([n]) => n);
+  const deploy = jobs.get("deploy");
+  if (!deploy) return fail(path, 1, "CI-2 pages.yml has no job deploy");
+  const needs = [deploy.keys.get("needs")?.value ?? "", ...under(entries, "jobs", "deploy", "needs").map((e) => e.value)]
+    .join(",").replace(/[[\]]/g, "").split(",").map((s) => unquote(s.trim()));
+  if (!calls.some((c) => needs.includes(c))) fail(path, deploy.line, "CI-2 deploy does not need the ci.yml call");
+  const condition = deploy.keys.get("if");
+  if (condition && /\b(always|failure|cancelled)\s*\(/.test(condition.value)) fail(path, condition.line, "CI-2 deploy can run without the success of its needs");
+}
+
+function yamlFiles(dir) {
+  try {
+    return readdirSync(dir, { recursive: true }).filter((f) => /\.ya?ml$/.test(f)).sort().map((f) => join(dir, f));
+  } catch (e) {
+    if (e.code === "ENOENT") return [];
+    throw e;
+  }
+}
+
+try {
+  const args = process.argv.slice(2);
+  if (args.length && (args.length !== 2 || args[0] !== "--root")) throw new Unreadable(`usage: ${NAME} [--root DIR]`);
+  const root = args[1] ?? join(dirname(process.argv[1]), "../..");
+  const workflows = yamlFiles(join(root, ".github/workflows"));
+  if (!workflows.length) throw new Unreadable(`no workflow under ${join(root, ".github/workflows")}`);
+  for (const file of [...workflows, ...yamlFiles(join(root, ".github/actions"))]) {
+    const path = relative(root, file);
+    const entries = parse(path, readFileSync(file, "utf8"));
+    checkAny(path, entries);
+    if (workflows.includes(file)) checkWorkflow(path, entries);
+  }
+} catch (e) {
+  console.error(`${NAME}: ${e.message}`);
+  process.exit(2);
+}
+process.exit(violations ? 1 : 0);

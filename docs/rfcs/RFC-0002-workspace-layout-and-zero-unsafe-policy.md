@@ -101,7 +101,8 @@ tools/
   vectors  vectors.test.mjs     fetch, verify and lock; its Node tests
   wasm-host/                    Node host for Wasm parity tests
   migrations/<version>/         blood rewrite rule files shipped with releases
-  pins/                         blood.sha256, elan.sha256 (archive digests); check (version check)
+  pins/                         blood.sha256, elan.sha256 (archive digests); check (version
+                                check) and its Node tests
 docs/spec/  docs/rfcs/  docs/roadmap/
 .github/
   workflows/                    ci.yml, nightly.yml, pages.yml
