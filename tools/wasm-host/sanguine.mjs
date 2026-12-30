@@ -1,0 +1,122 @@
+// The host side of the Wasm ABI (RFC-0018, H-1 to H-7): loads the module, owns its buffers and turns a negative
+// status into an error. It runs in Node and in a browser, so it imports nothing.
+
+export const ABI_VERSION = 1;
+
+/** The module has another ABI version. */
+export class AbiError extends Error {}
+
+/** A negative status. `required` is the byte count that `written` held, for an export that has it. */
+export class StatusError extends Error {
+  constructor(name, code, required) {
+    super(`${name} returned ${code}`);
+    this.code = code;
+    this.required = required;
+  }
+}
+
+/** An exception left an export, now or earlier. The instance is gone, with its sessions and keys (H-4). */
+export class InstanceLost extends Error {}
+
+const systemEntropy = (view) => void crypto.getRandomValues(view);
+
+/** One instance. Methods have the name and the arguments of their export; an output is a `Uint8Array` that they fill. */
+export class Sanguine {
+  #sg;
+  #lost;
+
+  /** `entropy` fills the view that it gets. If it throws, the operation ends with the status -18. */
+  constructor(module, entropy = systemEntropy) {
+    const instance = new WebAssembly.Instance(module, {
+      env: {
+        sg_host_entropy: (pointer, length) => {
+          try {
+            entropy(new Uint8Array(this.#sg.memory.buffer, pointer >>> 0, length >>> 0));
+            return 0;
+          } catch {
+            return 1;
+          }
+        },
+      },
+    });
+    this.#sg = instance.exports;
+    if (this.#sg.__wasm_call_ctors) this.#enter("__wasm_call_ctors");
+    const version = this.#enter("sg_abi_version") >>> 0;
+    if (version !== ABI_VERSION) throw new AbiError(`the module has ABI version ${version}, not ${ABI_VERSION}`);
+  }
+
+  sessionNew() {
+    const handle = BigInt.asUintN(64, this.#enter("sg_session_new"));
+    if (handle === 0n) throw new Error("sg_session_new gave no session");
+    return handle;
+  }
+
+  sessionFree(h) {
+    this.#call("sg_session_free", [h]);
+  }
+
+  marrowMode(h, mode) {
+    this.#call("sg_marrow_mode", [h, mode]);
+  }
+
+  hash(alg, input, out) {
+    this.#call("sg_hash", [alg, input, { out }]);
+  }
+
+  /** Transforms `coeffs` in place. */
+  ntt(ring, op, coeffs, other = new Uint8Array()) {
+    this.#call("sg_ntt", [ring, op, { out: coeffs }, other]);
+  }
+
+  /** Returns the number of bytes written to `out`. */
+  tracePoint(point, profile, input, out) {
+    const written = new Uint8Array(4);
+    this.#call("sg_trace_point", [point, profile, input, { out }, { out: written }], written);
+    return u32(written);
+  }
+
+  // Runs an export that takes no buffer. Every way into the module goes through here.
+  #enter(name, ...args) {
+    if (this.#lost) throw new InstanceLost(`${name}: the instance is lost`, { cause: this.#lost });
+    try {
+      return this.#sg[name](...args);
+    } catch (e) {
+      this.#lost = e;
+      throw new InstanceLost(`${name}: ${e.message}`, { cause: e });
+    }
+  }
+
+  // An argument is an integer, the bytes of an input, or `{ out }`: bytes that go in and are replaced after the call.
+  // Each buffer is a block of its own (H-1), and no view outlives a call (H-2).
+  #call(name, args, written) {
+    const blocks = [];
+    const view = ({ pointer, bytes }) => new Uint8Array(this.#sg.memory.buffer, pointer, bytes.length);
+    try {
+      const raw = args.flatMap((a) => {
+        if (typeof a === "bigint" || (typeof a === "number" && a === a >>> 0)) return [a];
+        const bytes = a?.out ?? a;
+        if (!(bytes instanceof Uint8Array)) throw new TypeError(`${name}: an argument is not a u32, a BigInt or a Uint8Array`);
+        if (bytes.length === 0) return [0, 0];
+        const pointer = this.#enter("blood_alloc", bytes.length, 16) >>> 0;
+        if (pointer === 0) throw new Error(`${name}: no memory for ${bytes.length} bytes`);
+        const block = { pointer, bytes, out: a.out !== undefined };
+        blocks.push(block);
+        view(block).set(bytes);
+        return bytes === written ? [pointer] : [pointer, bytes.length];
+      });
+      const status = this.#enter(name, ...raw);
+      for (const b of blocks) if (b.out) b.bytes.set(view(b));
+      if (status < 0) throw new StatusError(name, status, written && u32(written));
+      return status;
+    } finally {
+      // All buffers are cleared, not only those that held secrets (H-5).
+      if (!this.#lost)
+        for (const b of blocks) {
+          view(b).fill(0);
+          this.#enter("blood_free", b.pointer, b.bytes.length);
+        }
+    }
+  }
+}
+
+const u32 = (b) => new DataView(b.buffer, b.byteOffset).getUint32(0, true);

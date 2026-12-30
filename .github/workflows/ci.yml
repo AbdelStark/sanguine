@@ -264,6 +264,14 @@ jobs:
           "$BLOOD_WASM_LD" --version
       - run: blood --frozen build sanguine.wasm --target wasm32-unknown-unknown --emit cdylib --release --wasm-stack-size 1048576 -o sanguine.wasm
       - run: node tools/wasm-host/surface.mjs sanguine.wasm | tee surface.log
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: vectors/cache
+          key: vectors-${{ hashFiles('vectors/acvp.lock.json') }}
+      - name: Fetch and verify the vectors
+        run: |
+          tools/vectors fetch
+          tools/vectors verify
       - run: node --test 'tools/wasm-host/*.test.mjs'
       - name: Summary
         if: always()

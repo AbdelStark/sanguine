@@ -462,7 +462,8 @@ growth inside an export is a trap.
 
 `tools/wasm-host/sanguine.mjs` implements these obligations once: it loads the module, allocates
 and frees buffers, exposes one function per export, and converts negative codes into a typed error
-carrying the code. The parity runner, the benchmark host and the playground Worker all use this
+carrying the code. It zero-fills every buffer before release, not only those of H-5, and an entropy
+source that throws becomes a nonzero return value of the import (H-3). The parity runner, the benchmark host and the playground Worker all use this
 file; the site build copies it unchanged.
 
 ### Invariants
