@@ -1,0 +1,127 @@
+namespace sanguine.pulse
+
+// `d`, `z` and `m` of case 1 of the golden file `mlkem.ndjson`, and the shared secret of the Lean model for ML-KEM-768.
+const D: str = "5ea0ebe2d26143fcb67105f3c32a741c500cd733c5d1a740e5a576c417e13d62"
+const Z: str = "eebac158a5c3433e1fc324bba3867ef4e4b4ca9cab8b9cda978ae516a0b771d9"
+const M: str = "e2d0d7408958d14be9ad3921ed5c44fd206b1ff4051765dac1952344d9233b1e"
+const SHARED: str = "4b3556a812ff7d7aae6f0867062a58ffdce21e5e66f6437fb37138d91e5fd0fe"
+
+fn unhex(text: str) -> Vec<u8> { std.enc.hex_decode_vec(text) ?? [] }
+
+fn joined(a: Vec<u8>, b: Vec<u8>) -> Vec<u8> {
+    let out = a.clone()
+    for x in b { out.push(x) }
+    out
+}
+
+fn draw(purpose: sanguine.marrow.Purpose, offset: u64) -> sanguine.marrow.Draw { sanguine.marrow.Draw { purpose, len: 32, offset } }
+
+fn feed_all() needs { sanguine.marrow.Marrow.ReplayControl } {
+    sanguine.marrow.Marrow.ReplayControl.feed(.MlKemD, unhex(D))
+    sanguine.marrow.Marrow.ReplayControl.feed(.MlKemZ, unhex(Z))
+    sanguine.marrow.Marrow.ReplayControl.feed(.MlKemM, unhex(M))
+}
+
+// The example of RFC-0003.
+fn kem_roundtrip() -> bool needs { sanguine.marrow.Marrow } fails { sanguine.marrow.Error, sanguine.Fault } {
+    let (dk, ek) = sanguine.marrow.keygen<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlKem>>()?
+    defer { sanguine.pulse.SecretKey.retire(move dk) }
+    let (ct, sent) = sanguine.pulse.transfuse(ek)?
+    defer { sanguine.pulse.SharedSecret.retire(move sent) }
+    let received = sanguine.pulse.absorb(dk, ct)?
+    defer { sanguine.pulse.SharedSecret.retire(move received) }
+    sanguine.dialysis.ct_eq(sanguine.pulse.SharedSecret.expose(sent), sanguine.pulse.SharedSecret.expose(received)) == 1u8
+}
+
+test "dispatch.explicit_argument: both sides of an exchange obtain the same secret, and the script is used up" {
+    provide { sanguine.marrow.Marrow.KatReplay } {
+        feed_all()
+        assert kem_roundtrip()?
+        assert sanguine.marrow.Marrow.ReplayControl.remaining() == 0
+    }
+}
+
+test "mlkem.sizes: the three profiles have the sizes of the parameter table" {
+    assert Encoding.sizes<Profile<TypeO, RhNeg, MlKem>>() == Sizes { public_key: 800, secret_key: 1632, ciphertext: 768, signature_min: 0, signature_max: 0, seed: 64 }
+    assert Encoding.sizes<Profile<TypeA, RhNeg, MlKem>>() == Sizes { public_key: 1184, secret_key: 2400, ciphertext: 1088, signature_min: 0, signature_max: 0, seed: 64 }
+    assert Encoding.sizes<Profile<TypeAB, RhNeg, MlKem>>() == Sizes { public_key: 1568, secret_key: 3168, ciphertext: 1568, signature_min: 0, signature_max: 0, seed: 64 }
+    assert sanguine.mlkem.SHARED_SECRET_BYTES == SHARED_SECRET_BYTES
+}
+
+// Runs the three operations and compares their outputs with the engine, and their draws with the rows of the schedule.
+fn check_exchange<P: Encoding + Scheme + KemProfile>() -> Vec<u8> needs { std.test.Asserts, sanguine.assay.Assay, sanguine.marrow.Marrow, sanguine.marrow.Marrow.ReplayControl } fails { sanguine.Fault, sanguine.marrow.Error, sanguine.assay.Rejected } {
+    let (p, s) = (KemProfile.kem<P>(), Encoding.sizes<P>())
+    let (ek, dk) = (Vec.filled<u8>(s.public_key, 0u8), Vec.filled<u8>(s.secret_key, 0u8))
+    sanguine.mlkem.derand.keygen(p, unhex(D), unhex(Z), mut ek, mut dk)?
+    let (ct, ss, back) = (Vec.filled<u8>(s.ciphertext, 0u8), Vec.filled<u8>(32, 0u8), Vec.filled<u8>(32, 0u8))
+    sanguine.mlkem.derand.encaps(p, ek, unhex(M), mut ct, mut ss)?
+    sanguine.mlkem.derand.decaps(p, dk, ct, mut back)?
+
+    feed_all()
+    let (secret_key, public_key) = sanguine.marrow.keygen<P>()?
+    defer { SecretKey.retire(move secret_key) }
+    assert sanguine.marrow.Marrow.ReplayControl.log() == [draw(.MlKemD, 0), draw(.MlKemZ, 32)]
+    let (ciphertext, sent) = transfuse(public_key)?
+    defer { SharedSecret.retire(move sent) }
+    let received = absorb(secret_key, ciphertext)?
+    defer { SharedSecret.retire(move received) }
+    assert sanguine.marrow.Marrow.ReplayControl.log() == [draw(.MlKemD, 0), draw(.MlKemZ, 32), draw(.MlKemM, 64)]
+    assert sanguine.marrow.Marrow.ReplayControl.remaining() == 0
+
+    assert PublicKey.as_bytes(public_key) == ek && SecretKey.expose(secret_key) == dk
+    assert Ciphertext.as_bytes(ciphertext) == ct
+    assert SharedSecret.expose(sent) == ss && SharedSecret.expose(received) == back && back == ss
+    // The constructors accept what key generation wrote.
+    assert public<P>(ek).is_none() && secret<P>(dk).is_none()
+    ss
+}
+
+test "marrow.schedule.mlkem: each operation makes the draws of its row and gives the bytes of the engine" {
+    provide { sanguine.marrow.Marrow.KatReplay, sanguine.assay.Assay.Audit } { let _ = check_exchange<Profile<TypeO, RhNeg, MlKem>>()? }
+    provide { sanguine.marrow.Marrow.KatReplay, sanguine.assay.Assay.Audit } { assert check_exchange<Profile<TypeA, RhNeg, MlKem>>()? == unhex(SHARED) }
+    provide { sanguine.marrow.Marrow.KatReplay, sanguine.assay.Assay.Audit } { let _ = check_exchange<Profile<TypeAB, RhNeg, MlKem>>()? }
+}
+
+test "marrow.schedule.mlkem_exhausted: without its last draw an operation fails and gives no output" {
+    provide { sanguine.marrow.Marrow.KatReplay } {
+        sanguine.marrow.Marrow.ReplayControl.feed(.MlKemD, unhex(D))
+        try {
+            let (dk, _) = sanguine.marrow.keygen<Profile<TypeA, RhNeg, MlKem>>()?
+            SecretKey.retire(move dk)
+            assert false
+        } catch { sanguine.marrow.Error.Exhausted { wanted, left } => assert wanted == 32 && left == 0, _ => assert false }
+    }
+    provide { sanguine.marrow.Marrow.KatReplay } {
+        sanguine.marrow.Marrow.ReplayControl.feed(.MlKemD, unhex(D))
+        sanguine.marrow.Marrow.ReplayControl.feed(.MlKemZ, unhex(Z))
+        let (dk, ek) = sanguine.marrow.keygen<Profile<TypeA, RhNeg, MlKem>>()?
+        SecretKey.retire(move dk)
+        try {
+            let (_, ss) = transfuse(ek)?
+            SharedSecret.retire(move ss)
+            assert false
+        } catch { sanguine.marrow.Error.Exhausted { wanted, left } => assert wanted == 32 && left == 0, _ => assert false }
+        assert sanguine.marrow.Marrow.ReplayControl.log().len() == 2
+    }
+}
+
+test "mlkem.key_checks: a key with an unreduced coefficient or a wrong hash is refused with its reason" {
+    let (secret_key, public_key) = (Vec.filled<u8>(2400, 0u8), Vec.filled<u8>(1184, 0u8))
+    Scheme.derive<Profile<TypeA, RhNeg, MlKem>>(joined(unhex(D), unhex(Z)), mut secret_key, mut public_key)?
+    // Coefficient 5 has the high half of byte 7 and byte 8. 3329 is 0xd01.
+    public_key[7] = (public_key[7] & 0x0f) | 0x10
+    public_key[8] = 0xd0
+    // The last coefficient, which is 767, has the high half of byte 1150 and byte 1151.
+    let last = public_key.clone()
+    for i in 0..1152 { last[i] = 0 }
+    last[1150] = 0x10
+    last[1151] = 0xd0
+    // The first byte of the stored hash.
+    secret_key[2336] = secret_key[2336] ^ 1
+    provide { sanguine.assay.Assay.Audit } {
+        assert public<Profile<TypeA, RhNeg, MlKem>>(public_key) == refusal(.Encoding, .EncapsKeyModulus { coefficient: 5 })
+        assert public<Profile<TypeA, RhNeg, MlKem>>(last) == refusal(.Encoding, .EncapsKeyModulus { coefficient: 767 })
+        assert secret<Profile<TypeA, RhNeg, MlKem>>(secret_key) == refusal(.Encoding, .DecapsKeyHash)
+        assert sanguine.assay.Assay.AuditControl.count() == 3
+    }
+}

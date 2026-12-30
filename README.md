@@ -82,14 +82,14 @@ std.sys.Stdio.write_out("${std.enc.hex_str(digest)}\n")?
 
 ## Status
 
-The foundations are in place. **No key exchange or signature scheme works in Blood yet.**
+ML-KEM works in Blood and gives the bytes of the Lean model. It has not run against the NIST vectors yet. **No signature scheme works in Blood yet.**
 
 | Part | Lean model | Blood |
 |---|---|---|
 | SHA-256, SHA-512, SHA3-256, SHA3-512, SHAKE, HMAC, MGF1 | Yes | Yes |
 | Ring arithmetic and NTT for ML-KEM and ML-DSA | Yes | Yes |
 | Linear secrets and wiping | | Yes |
-| ML-KEM-512, -768, -1024 (FIPS 203) | Yes | Not yet |
+| ML-KEM-512, -768, -1024 (FIPS 203) | Yes | Yes |
 | ML-DSA-44, -65, -87 (FIPS 204) | Not yet | Not yet |
 | SLH-DSA, 12 parameter sets (FIPS 205) | Not yet | Not yet |
 | SHRINCS (draft BIP-363, version 0.2.0) | Signer state | Not yet |
@@ -108,7 +108,7 @@ flowchart LR
 ```
 
 - **Two sources of truth, neither of them the code.** The library has to match the traces of the Lean model and the official NIST vectors. A gate keeps changes to the model and to the library in separate pull requests, so nobody can move the target and the arrow at once.
-- **Entropy comes from the caller.** The WebAssembly module already asks its host for it. For the schemes it will be a service that a function names in its signature, so a test can provide fixed bytes to the same code.
+- **Entropy comes from the caller.** The WebAssembly module already asks its host for it. For the schemes it is a service that a function names in its signature, so a test can provide fixed bytes to the same code.
 - **Programs that must not compile are tests.** [tests/negative](tests/negative) holds code that reaches for randomness, the host or foreign functions without permission, each with the diagnostic it has to produce.
 
 Eight theorems are proved, about the **models**: both NTTs invert, ML-KEM decapsulation is deterministic and rejects implicitly, and the SHRINCS signer never uses a leaf twice, among others. They do not cover the Blood code, which only testing connects to the model.
@@ -117,7 +117,7 @@ Eight theorems are proved, about the **models**: both NTTs invert, ML-KEM decaps
 
 | Directory | Contents |
 |---|---|
-| `pkg/sanguine/` | The library: `hash`, `ntt`, `dialysis` (secrets), `marrow` (entropy), `pulse` (profiles), `clot` (signatures), `mlkem`, `mldsa`, `slhdsa` and `shrincs` (parameter sets), `assay` (rejections, and the test harness in `assay/harness`), `wasm` |
+| `pkg/sanguine/` | The library: `hash`, `ntt`, `dialysis` (secrets), `marrow` (entropy), `pulse` (profiles), `clot` (signatures), `mlkem` (key exchange), `mldsa`, `slhdsa` and `shrincs` (parameter sets), `assay` (rejections, and the test harness in `assay/harness`), `wasm` |
 | `spec/` | Lean 4 models and proofs |
 | `vectors/` | Golden traces, and the lock file of the NIST vectors |
 | `tests/` | Programs that must not compile, and tests of the gates |

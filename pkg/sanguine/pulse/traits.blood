@@ -38,8 +38,27 @@ priv fn signature_sizes(public_key: u64, secret_key: u64, signature: u64, seed: 
     Sizes { public_key, secret_key, ciphertext: 0, signature_min: signature, signature_max: signature, seed }
 }
 
+// The two input checks of FIPS 203 sections 7.2 and 7.3 on keys.
+priv fn check_mlkem_public(params: sanguine.mlkem.Params, bytes: [u8]) -> Option<sanguine.assay.Rejection> {
+    let want = sanguine.mlkem.Params.ek_len(params)
+    if bytes.len() != want { return .Some(.PublicKeyLength { got: bytes.len(), want }) }
+    // The last 32 bytes are `rho`, which any bytes can be.
+    if sanguine.mlkem.derand.first_unreduced_coefficient(bytes[..want - 32]) is .Some(coefficient) { return .Some(.EncapsKeyModulus { coefficient }) }
+    .None
+}
+
+priv fn check_mlkem_secret(params: sanguine.mlkem.Params, bytes: [u8]) -> Option<sanguine.assay.Rejection> {
+    let want = sanguine.mlkem.Params.dk_len(params)
+    if bytes.len() != want { return .Some(.SecretKeyLength { got: bytes.len(), want }) }
+    if sanguine.mlkem.derand.embedded_hash_matches(params, bytes) { .None } else { .Some(.DecapsKeyHash) }
+}
+
+// The seed is `d || z`. The engine takes the public key first.
+priv fn derive_mlkem(params: sanguine.mlkem.Params, seed: [u8], mut secret: [u8], mut public: [u8]) fails { sanguine.Fault } {
+    sanguine.mlkem.derand.keygen(params, seed[..32], seed[32..64], mut public, mut secret)?
+}
+
 // Stand-ins: each traps until the engine of its scheme exists (RFC-0003, rollout step 2).
-priv fn derive_mlkem(params: sanguine.mlkem.Params, seed: [u8], mut secret: [u8], mut public: [u8]) fails { sanguine.Fault } { assert false }
 priv fn derive_mldsa(params: sanguine.mldsa.Params, seed: [u8], mut secret: [u8], mut public: [u8]) fails { sanguine.Fault } { assert false }
 priv fn derive_slhdsa(params: sanguine.slhdsa.Params, seed: [u8], mut secret: [u8], mut public: [u8]) fails { sanguine.Fault } { assert false }
 
@@ -47,6 +66,8 @@ priv fn derive_slhdsa(params: sanguine.slhdsa.Params, seed: [u8], mut secret: [u
 impl Encoding for Profile<TypeO, RhNeg, MlKem> {
     fn id() -> ProfileId { ProfileId { code: 0x0101 } }
     fn sizes() -> Sizes { kem_sizes(800, 1632, 768) }
+    fn check_public(bytes: [u8]) -> Option<sanguine.assay.Rejection> { check_mlkem_public(sanguine.mlkem.ml_kem_512(), bytes) }
+    fn check_secret(bytes: [u8]) -> Option<sanguine.assay.Rejection> { check_mlkem_secret(sanguine.mlkem.ml_kem_512(), bytes) }
 }
 impl KemProfile for Profile<TypeO, RhNeg, MlKem> {
     fn kem() -> sanguine.mlkem.Params { sanguine.mlkem.ml_kem_512() }
@@ -59,6 +80,8 @@ impl Scheme for Profile<TypeO, RhNeg, MlKem> {
 impl Encoding for Profile<TypeA, RhNeg, MlKem> {
     fn id() -> ProfileId { ProfileId { code: 0x0102 } }
     fn sizes() -> Sizes { kem_sizes(1184, 2400, 1088) }
+    fn check_public(bytes: [u8]) -> Option<sanguine.assay.Rejection> { check_mlkem_public(sanguine.mlkem.ml_kem_768(), bytes) }
+    fn check_secret(bytes: [u8]) -> Option<sanguine.assay.Rejection> { check_mlkem_secret(sanguine.mlkem.ml_kem_768(), bytes) }
 }
 impl KemProfile for Profile<TypeA, RhNeg, MlKem> {
     fn kem() -> sanguine.mlkem.Params { sanguine.mlkem.ml_kem_768() }
@@ -71,6 +94,8 @@ impl Scheme for Profile<TypeA, RhNeg, MlKem> {
 impl Encoding for Profile<TypeAB, RhNeg, MlKem> {
     fn id() -> ProfileId { ProfileId { code: 0x0103 } }
     fn sizes() -> Sizes { kem_sizes(1568, 3168, 1568) }
+    fn check_public(bytes: [u8]) -> Option<sanguine.assay.Rejection> { check_mlkem_public(sanguine.mlkem.ml_kem_1024(), bytes) }
+    fn check_secret(bytes: [u8]) -> Option<sanguine.assay.Rejection> { check_mlkem_secret(sanguine.mlkem.ml_kem_1024(), bytes) }
 }
 impl KemProfile for Profile<TypeAB, RhNeg, MlKem> {
     fn kem() -> sanguine.mlkem.Params { sanguine.mlkem.ml_kem_1024() }
