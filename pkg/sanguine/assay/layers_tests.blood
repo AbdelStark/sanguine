@@ -1,0 +1,51 @@
+namespace sanguine.assay
+
+fn variants() -> Vec<Rejection> {
+    [
+        .PublicKeyLength { got: 1, want: 2 },
+        .SecretKeyLength { got: 3, want: 4 },
+        .CiphertextLength { got: 5, want: 6 },
+        .SignatureLength { got: 7, min: 8, max: 9 },
+        .EncapsKeyModulus { coefficient: 10 },
+        .DecapsKeyHash,
+        .SecretKeyInconsistent,
+        .ContextLength { got: 256 },
+        .StructureShape { shape: 2 },
+        .StructureDepth { shape: 1, depth: 21 },
+    ]
+}
+
+test "assay.strict.class_only: the strict layer answers with the class of each variant" {
+    provide { Assay.Strict } {
+        for why in variants() { assert Assay.reject(why) == Rejected { class: Rejection.class(why), detail: .None } }
+    }
+}
+
+test "assay.audit.detail: the audit layer answers with the reason and keeps it" {
+    provide { Assay.Audit } {
+        for why in variants() { assert Assay.reject(why) == Rejected { class: Rejection.class(why), detail: .Some(why) } }
+        assert Assay.AuditControl.count() == 10
+        assert Assay.AuditControl.drain() == variants()
+        assert Assay.AuditControl.count() == 0
+        assert Assay.AuditControl.drain().is_empty()
+        let _ = Assay.reject(.DecapsKeyHash)
+        assert Assay.AuditControl.drain() == [.DecapsKeyHash]
+        let _ = Assay.reject(.DecapsKeyHash)
+    }
+    provide { Assay.Audit } {
+        assert Assay.AuditControl.count() == 0
+        assert Assay.AuditControl.drain().is_empty()
+    }
+}
+
+test "assay.audit.bounded: the log keeps the first 1,024 rejections and counts all" {
+    provide { Assay.Audit } {
+        for got in 0u64..1029 { let _ = Assay.reject(.ContextLength { got }) }
+        assert Assay.AuditControl.count() == 1029
+        let kept = Assay.AuditControl.drain()
+        assert kept.len() == 1024
+        for got in 0u64..1024 { assert kept[got] == .ContextLength { got } }
+        assert Assay.AuditControl.count() == 0
+        assert Assay.AuditControl.drain().is_empty()
+    }
+}

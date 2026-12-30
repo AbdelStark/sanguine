@@ -276,7 +276,7 @@ Three mechanisms, in increasing distance from the compiler:
 | GA-1 | `pulse.absorb` and `clot.verify` have no `needs`; each `from_bytes` and `Structure` constructor has exactly `needs { Assay }` and `fails { Rejected }` | AS-3 |
 | GA-2 | Every occurrence of `Assay.reject(`, with or without the qualifier `sanguine.assay.` in front of it, is immediately preceded by `fail ` | AS-1 |
 | GA-3 | `Assay.reject(` occurs only in files of `sanguine.pulse` and `sanguine.clot` | AS-2 |
-| GA-4 | A `Rejected { ... }` value is constructed only in `pkg/sanguine/assay/` | AS-1: a constructor cannot bypass the layer with a hand-built value |
+| GA-4 | A `Rejected` value is constructed only in `pkg/sanguine/assay/`. Outside it neither `Rejected {` nor the field name `detail` appears, because the type can be left out of a literal | AS-1: a constructor cannot bypass the layer with a hand-built value |
 | GA-5 | No `provide` block appears | The library never provides a layer for itself, so no function can hide a service behind a local layer |
 
 Ownership: GA-1 is checked by `tools/gate/signatures`; GA-2 to GA-5 are added to
@@ -415,7 +415,7 @@ order.
 | `assay.accept_is_silent` | One valid input per constructor, including a 255-byte context, `unbalanced(255)`, `balanced(20)`, and SHRINCS signatures of 548 and 5,777 bytes, under Audit | All accepted; `count()` is 0 |
 | `assay.audit.bounded` | 1,029 rejections without draining, the first 1,024 distinguishable by `got` | `count()` is 1029; `drain()` returns the first 1,024 in order; then `count()` is 0 and `drain()` is empty |
 | `negative.absorb_calls_assay` | Fixture `tests/negative/absorb_calls_assay/`, listed by [RFC-0001](RFC-0001-toolchain-and-language-mapping.md#testing-strategy): a copy of `absorb` that calls `Assay.reject` without declaring it | Passes rule NEG-3 of [RFC-0002](RFC-0002-workspace-layout-and-zero-unsafe-policy.md#negative-compile-fixtures) with code `service_wiring` |
-| `gate.layering.assay_rules` | Fixture trees under `tests/gates/layering/`: `let r = Assay.reject(why)` in a `pulse` file (GA-2); `fail Assay.reject(why)` in a `marrow` file (GA-3); a hand-built `Rejected { .. }` in a `pulse` file (GA-4); a `provide` block in a `clot` file (GA-5); a tree with none of these | Exit 1 with a line `path:line: layering: GA-n ...` naming the rule, for each of the first four; exit 0 for the last |
+| `gate.layering.assay_rules` | Fixture trees under `tests/gates/layering/`: `let r = Assay.reject(why)` in a `pulse` file (GA-2); `fail Assay.reject(why)` in a `marrow` file (GA-3); a hand-built `Rejected { .. }` in a `pulse` file, with the type and without it (GA-4); a `provide` block in a `clot` file (GA-5); a tree with none of these | Exit 1 with a line `path:line: layering: GA-n ...` naming the rule, for each of the first four; exit 0 for the last |
 
 GA-1 has no self-test of its own: `gate.signatures.rows` of
 [RFC-0021](RFC-0021-ci-gates-and-change-isolation.md#testing-strategy) covers a signature map in

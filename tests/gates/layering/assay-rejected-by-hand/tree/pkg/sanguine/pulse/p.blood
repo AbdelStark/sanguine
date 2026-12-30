@@ -1,0 +1,5 @@
+namespace sanguine.pulse
+
+fn p(why: sanguine.assay.Rejection) fails { sanguine.assay.Rejected } {
+    fail sanguine.assay.Rejected { class: .Length, ..earlier(why) }
+}

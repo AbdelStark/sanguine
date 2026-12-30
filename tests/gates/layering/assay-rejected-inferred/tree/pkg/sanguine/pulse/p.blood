@@ -1,0 +1,5 @@
+namespace sanguine.pulse
+
+fn p() fails { sanguine.assay.Rejected } {
+    fail same(.{ class: .Length, detail: .None })
+}

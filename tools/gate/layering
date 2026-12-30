@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Checks the edges between the folders of the library, and that its lower tiers use no service (LAY-1 and LAY-2 of RFC-0002).
+// Checks the edges between the folders of the library, that its lower tiers use no service (LAY-1 and LAY-2 of RFC-0002),
+// and that a refused input always goes through the service Assay (GA-2 to GA-5 of RFC-0006).
 // Usage: layering [--root DIR] [--map FILE]    FILE is the output of `blood --json map --deps`.
 // Exit: 0 passed, 1 violation, 2 could not run.
 import { spawnSync } from "node:child_process";
@@ -13,6 +14,9 @@ const LIBRARY = "pkg/sanguine";
 const LIMIT = "100000";
 // A reference is a full path; the compiler accepts r# before each name.
 const REFERENCE = new RegExp(`\\bsanguine${GAP}*\\.${GAP}*(?:r#)?(\\w+)`, "g");
+const REJECT = new RegExp(`(\\bfail${GAP}+)?(?:\\bsanguine${GAP}*\\.${GAP}*assay${GAP}*\\.${GAP}*)?\\bAssay${GAP}*\\.${GAP}*(?:r#)?reject\\b`, "g");
+// No other type has a field `detail`, so its name also finds a literal that leaves the type out.
+const REJECTED = new RegExp(`\\bRejected${GAP}*\\{|\\bdetail\\b`, "g");
 let violations = 0;
 
 function fail(path, line, message) {
@@ -55,6 +59,16 @@ function readMap(root, file) {
   return map;
 }
 
+function assayRules(path, name, tier, text) {
+  for (const m of text.matchAll(REJECT)) {
+    if (name !== "pulse" && name !== "clot") fail(path, lineAt(text, m.index), "GA-3 Assay.reject outside pulse and clot");
+    else if (!m[1]) fail(path, lineAt(text, m.index), "GA-2 Assay.reject without fail in front of it");
+  }
+  if (name !== "assay") for (const m of text.matchAll(REJECTED)) fail(path, lineAt(text, m.index), "GA-4 a Rejected value outside assay");
+  // Below tier 2 this is LAY-2.
+  if (tier === 2) for (const m of text.matchAll(new RegExp(`\\bprovide${GAP}*\\{`, "g"))) fail(path, lineAt(text, m.index), "GA-5 provide { in the library");
+}
+
 function run(root, file) {
   if (!existsSync(join(root, LIBRARY))) throw new CannotRun(`no ${LIBRARY} under ${root}`);
   const { tiers, packages } = readRules();
@@ -91,8 +105,10 @@ function run(root, file) {
 
   for (const path of sources(root, [LIBRARY])) {
     const rule = known(dirname(path));
-    if (!rule || rule.tier === 2) continue;
+    if (!rule) continue;
     const text = bare(readFileSync(join(root, path), "utf8"));
+    if (!path.endsWith("_tests.blood")) assayRules(path, folder(dirname(path)), rule.tier, text);
+    if (rule.tier === 2) continue;
     // The map leaves out references from `test` blocks and test files.
     for (const m of text.matchAll(REFERENCE)) {
       const to = tiers.has(m[1]) ? m[1] : ".";
