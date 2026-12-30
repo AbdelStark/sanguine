@@ -18,3 +18,12 @@ pub fn Params.dk_len(p: Params) -> u64 { 768 * p.k + 96 }
 
 /// Bytes of a ciphertext.
 pub fn Params.ct_len(p: Params) -> u64 { 32 * (p.du * p.k + p.dv) }
+
+/// Bytes of each of the seeds `d`, `z` and `m`.
+pub const SEED_BYTES: u64 = 32
+
+pub const SHARED_SECRET_BYTES: u64 = 32
+
+/// The bound of FIPS 203 Algorithm 7: 280 steps of 3 bytes, the least that Appendix B permits. A polynomial needs more
+/// with a probability of about 2^-261.
+pub const MLKEM_SAMPLE_NTT_MAX_BYTES: u64 = 840

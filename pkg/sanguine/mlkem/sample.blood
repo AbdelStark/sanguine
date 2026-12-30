@@ -1,0 +1,75 @@
+namespace sanguine.mlkem.derand
+
+// The samplers of FIPS 203 section 4.2.2.
+
+/// FIPS 203 Algorithm 7, SampleNTT, for the 34 bytes `rho || j || i`: the column comes before the row. The seed is
+/// public. The loop stops at `MLKEM_SAMPLE_NTT_MAX_BYTES` with a fault, and `a_hat` is zero then.
+pub fn sample_ntt(seed: [u8], mut a_hat: [u16]) fails { sanguine.Fault } { sample_ntt_core(seed, mut a_hat, sanguine.mlkem.MLKEM_SAMPLE_NTT_MAX_BYTES)? }
+
+// A test can lower the limit. No public function can.
+priv fn sample_ntt_core(seed: [u8], mut a_hat: [u16], limit: u64) fails { sanguine.Fault } requires seed.len() == 34 && a_hat.len() == 256 {
+    let xof = sanguine.hash.Shake128.new()
+    sanguine.hash.Shake128.absorb(mut xof, seed)
+    // One block of the sponge, which is 56 steps.
+    let block = [0u8; 168]
+    let (n, used, at) = (0u64, 0u64, 168u64)
+    while n < 256 && used + 3 <= limit {
+        if at == 168 {
+            sanguine.hash.Shake128.squeeze(mut xof, mut block)
+            at = 0
+        }
+        let (a, b, c) = (block[at].to_u16(), block[at + 1].to_u16(), block[at + 2].to_u16())
+        let d1 = a | ((b & 15) << 8)
+        let d2 = (b >> 4) | (c << 4)
+        if d1 < 3329 {
+            a_hat[n] = d1
+            n = n + 1
+        }
+        if d2 < 3329 && n < 256 {
+            a_hat[n] = d2
+            n = n + 1
+        }
+        at = at + 3
+        used = used + 3
+    }
+    sanguine.hash.Shake128.wipe(mut xof)
+    if n < 256 {
+        sanguine.dialysis.scrub_u16(mut a_hat)
+        fail .LoopBound { site: .MlKemSampleNtt }
+    }
+}
+
+// The matrix of FIPS 203 Algorithm 13 lines 3 to 7, row by row. After a fault the caller wipes what was written.
+priv fn expand_matrix_core(k: u64, rho: [u8], mut a_hat: [u16], limit: u64) fails { sanguine.Fault } requires rho.len() == 32 && a_hat.len() == 256 * k * k {
+    let seed = [0u8; 34]
+    for i in 0..32 { seed[i] = rho[i] }
+    for i in 0..k {
+        for j in 0..k {
+            seed[32] = j.to_u8()
+            seed[33] = i.to_u8()
+            let start = 256 * (k * i + j)
+            sample_ntt_core(seed, mut a_hat[start..start + 256], limit)?
+        }
+    }
+}
+
+/// FIPS 203 Algorithm 8, SamplePolyCBD: each coefficient is the sum of `eta` bits less the sum of the next `eta` bits.
+/// The bytes are secret.
+pub fn sample_cbd(eta: u64, bytes: [u8], mut f: [u16]) requires (eta == 2 || eta == 3) && bytes.len() == 64 * eta && f.len() == 256 {
+    let (acc, bits, at) = (0u64, 0u64, 0u64)
+    for i in 0..256 {
+        while bits < 2 * eta {
+            acc = acc | (bytes[at].to_u64() << bits)
+            bits = bits + 8
+            at = at + 1
+        }
+        let (x, y) = (0u64, 0u64)
+        for j in 0..eta {
+            x = x + ((acc >> j) & 1)
+            y = y + ((acc >> (eta + j)) & 1)
+        }
+        f[i] = sanguine.ntt.reduce_3329((x + 3329 - y).to_u32())
+        acc = acc >> (2 * eta)
+        bits = bits - 2 * eta
+    }
+}

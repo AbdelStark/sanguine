@@ -1,0 +1,109 @@
+namespace sanguine.mlkem.derand
+
+// `Sanguine.MlKem.sampleNTT` for the seeds `rho || j || i` with `rho` = 00 01 .. 1f: the bytes of the XOF that the model
+// reads, and SHA-256 of `encodePoly` of its result. Entry 4 * i + j is `A[i, j]`.
+const MATRIX: [(u64, str); 16] = [
+    (474, "f33853bb38308ff9e4df9b8781e5d1926206f248eb9338ae5625fda567496e77"),
+    (468, "b74ba796e4b5209abf1255bad75d6ccf18b3b9f71101785012e0d20e35fc0b21"),
+    (495, "a19bb9d5849c6cfb08fc464e7839c4930b1bb7b90cc192f83cda33c38af24b24"),
+    (486, "6c4e98c7239cb01966e10dc955ee837f0bb1fd5ca446b595ea6db6110d41270c"),
+    (477, "c0412c0b6ec9a74b0895ce614a847a3b8372988a6c4cfaafc298711347d0c9d1"),
+    (459, "d600669ee4934536952de1034f25a42c65cf8ddb23c37120b685beac25bb71cb"),
+    (477, "7f105aace339dea919fee9caa5031fec9585330b3185c0e476b433976fce6e7d"),
+    (459, "0dda3ee93307f949b81abd24139aa781e59f01d0d76f3651d61b6c04803acc07"),
+    (462, "173c6e9ccccbb044e64499590bc06b736285abc473f3c7efae21df729f995cab"),
+    (453, "d81c85f7f60feb7bda9ac9551594aad84b0fdd025df5a620465377a6540ba94c"),
+    (456, "61fd3166bdbb2975951966541d3380a0d20268d4ed96363d3e2e83b47e908ac5"),
+    (495, "66788d55366348f04b528c1be88c822dd18ec92aca6b1038eb33291f7d8b0aea"),
+    (471, "662fd30d5018636df2a786c00753bb06655c4202bea4305d0039f3abeac3ad7c"),
+    (486, "d77ce589990900a16b218b374b3834c524eaccab1991f08a86a960fff05a1df1"),
+    (480, "bc8833d58ac1e947fdf8c045c30951c84d32eee629b801758fa09ed1d672f8fe"),
+    (483, "8fe81e8f77fc6a1a94dfc909684ae5622c93001c35383ab36e47939008ed6505"),
+]
+
+const LIMIT: u64 = sanguine.mlkem.MLKEM_SAMPLE_NTT_MAX_BYTES
+
+fn counting(n: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..n { out.push(i.to_u8()) }
+    out
+}
+
+fn digest(f: [u16]) -> str {
+    let bytes = Vec.filled<u8>(384, 0u8)
+    encode_poly(12, f, mut bytes)
+    std.enc.hex_str(sanguine.hash.sha256(bytes))
+}
+
+fn seed_of(i: u64, j: u64) -> Vec<u8> {
+    let seed = counting(32)
+    seed.push(j.to_u8())
+    seed.push(i.to_u8())
+    seed
+}
+
+fn noise(eta: u64, bytes: Vec<u8>) -> Vec<u16> {
+    let f = Vec.filled<u16>(256, 0xaaaau16)
+    sample_cbd(eta, bytes, mut f)
+    f
+}
+
+test "mlkem.bound.constant: the bound is the least that FIPS 203 permits" { assert LIMIT == 840 }
+
+test "mlkem.sample_ntt.index_order: entry (i, j) of the matrix comes from the seed with the column first" {
+    let a = Vec.filled<u16>(16 * 256, 0xaaaau16)
+    expand_matrix_core(4, counting(32), mut a, LIMIT)?
+    for i in 0u64..4 { for j in 0u64..4 {
+        let start = 256 * (4 * i + j)
+        assert digest(a[start..start + 256]) == MATRIX[4 * i + j].1
+        let one = Vec.filled<u16>(256, 0xaaaau16)
+        sample_ntt(seed_of(i, j), mut one)?
+        assert one[..] == a[start..start + 256]
+        if i != j { assert MATRIX[4 * i + j].1 != MATRIX[4 * j + i].1 }
+    } }
+    // The stream of this seed has 3328 and 3329 at the first and at the second place of a step.
+    let edge = Vec.filled<u16>(256, 0xaaaau16)
+    sample_ntt(seed_of(238, 39), mut edge)?
+    assert digest(edge) == "0a5b8744a04c9167ded276f0fc44fc5b575f8e09bbebb2144a873839593dca06"
+    // A smaller matrix has the same entries at its own places.
+    let b = Vec.filled<u16>(4 * 256, 0u16)
+    expand_matrix_core(2, counting(32), mut b, LIMIT)?
+    assert digest(b[256..512]) == MATRIX[1].1 && digest(b[512..768]) == MATRIX[4].1
+}
+
+test "mlkem.fault.sample_ntt_bound: the loop reads as many bytes as the model, and fails with a zero output below that" {
+    let fault = sanguine.Fault.LoopBound { site: .MlKemSampleNtt }
+    for i in 0u64..4 { for j in 0u64..4 {
+        let (bytes, want) = MATRIX[4 * i + j]
+        let f = Vec.filled<u16>(256, 0xaaaau16)
+        sample_ntt_core(seed_of(i, j), mut f, bytes)?
+        assert digest(f) == want
+        for limit in [bytes - 1, bytes - 3, 381, 0] {
+            let g = Vec.filled<u16>(256, 0xaaaau16)
+            assert (try sample_ntt_core(seed_of(i, j), mut g, limit)) is .Err(e) && e == fault
+            assert g == Vec.filled<u16>(256, 0u16)
+        }
+    } }
+    let a = Vec.filled<u16>(4 * 256, 0u16)
+    assert (try expand_matrix_core(2, counting(32), mut a, 381)) is .Err(e) && e == fault
+}
+
+// The values of the last lines are those of `Sanguine.MlKem.samplePolyCBD`.
+test "mlkem.cbd.extremes: equal sums give 0, the extremes are eta and 3329 less eta, and a mixed input equals the model" {
+    for eta in [2u64, 3] {
+        for byte in [0u8, 0xffu8] { assert noise(eta, Vec.filled<u8>(64 * eta, byte)) == Vec.filled<u16>(256, 0u16) }
+    }
+    let (plus, minus): (Vec<u8>, Vec<u8>) = ([], [])
+    for _ in 0..64 {
+        for b in [0xc7u8, 0x71u8, 0x1cu8] { plus.push(b) }
+        for b in [0x38u8, 0x8eu8, 0xe3u8] { minus.push(b) }
+    }
+    assert noise(2, Vec.filled<u8>(128, 0x33u8)) == Vec.filled<u16>(256, 2u16)
+    assert noise(2, Vec.filled<u8>(128, 0xccu8)) == Vec.filled<u16>(256, 3327u16)
+    assert noise(3, plus) == Vec.filled<u16>(256, 3u16)
+    assert noise(3, minus) == Vec.filled<u16>(256, 3326u16)
+    let (two, three) = (noise(2, counting(128)), noise(3, counting(192)))
+    assert sanguine.ntt.is_canonical_3329(two) && sanguine.ntt.is_canonical_3329(three)
+    assert digest(two) == "49dee9fc80bf2c4678f9bf00d2bdf58378779c56ab48f09e4f024d56e6d3c336"
+    assert digest(three) == "66d1d40f66871b28165f248aed5b2db466d481e5ea199cc04cf96cbd49117f30"
+}
