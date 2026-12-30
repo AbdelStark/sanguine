@@ -1,0 +1,119 @@
+namespace sanguine.assay.harness
+
+// The run could not be carried out: exit code 2.
+@derive(Eq, Show)
+pub struct CannotRun { message: str }
+
+@derive(Eq, Show)
+pub struct Kat {
+    dir: str
+    lock: Option<str>
+    full: bool
+    parameter_set: Option<str>
+    case: Option<str>
+    report: Option<str>
+}
+
+@derive(Eq, Show)
+pub struct Check {
+    inputs: Vec<str>
+    nightly: bool
+    coverage_all: bool
+    point: Option<str>
+    case: Option<u64>
+    report: Option<str>
+}
+
+@derive(Eq, Show)
+pub struct Golf { file: str, report: Option<str> }
+
+@derive(Eq, Show)
+pub enum Command { Kat { args: Kat }, Check { args: Check }, Golf { args: Golf } }
+
+// The file of `--report`.
+pub fn Command.report(c: Command) -> Option<str> {
+    match c {
+        .Kat(a) => a.report.clone(),
+        .Check(a) => a.report.clone(),
+        .Golf(a) => a.report.clone(),
+    }
+}
+
+pub fn parse(args: Vec<str>) -> Command fails { CannotRun } {
+    if args.is_empty() { fail CannotRun { message: "no command; expected kat, check or golf" } }
+    let command = args[0].clone()
+    let rest = args.slice(1, args.len())
+    match command {
+        "kat" => {
+            let a = scan(rest, ["--lock", "--subset", "--parameter-set", "--case", "--report"])?
+            Command.Kat(Kat {
+                dir: a.single("directory")?
+                lock: a.value("--lock")
+                full: a.second_of("--subset", "pr", "full")?
+                parameter_set: a.value("--parameter-set")
+                case: a.value("--case")
+                report: a.value("--report")
+            })
+        }
+        "check" => {
+            let a = scan(rest, ["--tier", "--coverage", "--point", "--case", "--report"])?
+            if a.operands.is_empty() { fail CannotRun { message: "check: no input" } }
+            Command.Check(Check {
+                inputs: a.operands.clone()
+                nightly: a.second_of("--tier", "pr", "nightly")?
+                coverage_all: a.second_of("--coverage", "suite", "all")?
+                point: a.value("--point")
+                case: a.number("--case")?
+                report: a.value("--report")
+            })
+        }
+        "golf" => {
+            let a = scan(rest, ["--report"])?
+            Command.Golf(Golf { file: a.single("file")?, report: a.value("--report") })
+        }
+        _ => fail CannotRun { message: "unknown command $command; expected kat, check or golf" },
+    }
+}
+
+priv struct Scanned { operands: Vec<str>, values: Map<str, str> }
+
+// Every option takes one value and is given at most once.
+priv fn scan(args: Vec<str>, allowed: Vec<str>) -> Scanned fails { CannotRun } {
+    let out = Scanned { operands: [], values: Map.new<str, str>() }
+    let i = 0u64
+    while i < args.len() {
+        let name = args[i].clone()
+        if name == "-" || !name.starts_with("-") {
+            out.operands.push(name)
+            i = i + 1
+            continue
+        }
+        if !allowed.contains(name) { fail CannotRun { message: "unknown option $name" } }
+        if out.values.contains(name) { fail CannotRun { message: "option $name is given twice" } }
+        if i + 1 == args.len() || args[i + 1].starts_with("--") { fail CannotRun { message: "option $name has no value" } }
+        out.values.insert(name, args[i + 1].clone())
+        i = i + 2
+    }
+    out
+}
+
+priv fn Scanned.value(a: Scanned, name: str) -> Option<str> { a.values.lookup(name) }
+
+priv fn Scanned.single(a: Scanned, what: str) -> str fails { CannotRun } {
+    if a.operands.is_empty() { fail CannotRun { message: "no $what" } }
+    if a.operands.len() > 1 { fail CannotRun { message: "unexpected argument ${a.operands[1]}" } }
+    a.operands[0].clone()
+}
+
+// Whether the option has its second value. The first is the default.
+priv fn Scanned.second_of(a: Scanned, name: str, first: str, second: str) -> bool fails { CannotRun } {
+    let given = a.value(name) ?? first.clone()
+    if given != first && given != second { fail CannotRun { message: "$name $given: expected $first or $second" } }
+    given == second
+}
+
+priv fn Scanned.number(a: Scanned, name: str) -> Option<u64> fails { CannotRun } {
+    let .Some(text) = a.value(name) else { return .None }
+    let n = try { std.num.parse_u64(text)? } catch { _ => fail CannotRun { message: "$name $text: expected a number" } }
+    .Some(n)
+}

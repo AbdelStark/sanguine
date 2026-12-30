@@ -1,0 +1,41 @@
+namespace sanguine.assay.harness
+
+fn sample() -> std.json.Writer {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("schema", "sanguine.kat-report/v1")
+    w.field_str("b", "a \"quoted\" name")
+    w.field_u64("a", 18446744073709551615)
+    w.field_str("hash", std.enc.hex_str([0u8, 10u8, 255u8]))
+    w.end_object()
+    w
+}
+
+test "harness.report.bytes: standard output and --report receive the same bytes, in the order of the members" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        publish(sample(), .None)?
+        publish(sample(), .Some("report.json"))?
+        let printed = std.sys.Stdio.Capture.stdout_text()?
+        assert printed == "{\"schema\":\"sanguine.kat-report/v1\",\"b\":\"a \\\"quoted\\\" name\",\"a\":18446744073709551615,\"hash\":\"000aff\"}\n"
+        assert std.sys.Fs.read_text("report.json")? == printed
+    }
+}
+
+test "harness.report.unwritable: a report that cannot be written is not a pass" {
+    provide { std.sys.MemFs, std.sys.Stdio.Full } {
+        assert (try publish(sample(), .None)).is_err()
+        let .Err(e) = try publish(sample(), .Some("absent/report.json")) else { fail std.Malformed { at: 0 } }
+        assert e.message.starts_with("absent/report.json: ")
+    }
+}
+
+test "harness.input.read: a file, standard input and a missing file" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.write_text("f", "file")?
+        std.sys.Stdio.Capture.feed_text("input")
+        assert read_input("f")? == std.bytes.of_str("file")
+        assert read_input("-")? == std.bytes.of_str("input")
+        let .Err(e) = try read_input("absent") else { fail std.Malformed { at: 0 } }
+        assert e.message == "absent: No such file or directory"
+    }
+}
