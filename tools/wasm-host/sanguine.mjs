@@ -59,6 +59,43 @@ export class Sanguine {
     this.#call("sg_marrow_mode", [h, mode]);
   }
 
+  marrowFeed(h, purpose, bytes) {
+    this.#call("sg_marrow_feed", [h, purpose, bytes]);
+  }
+
+  /** Returns the number of bytes written to `out`: 16 for each draw. */
+  marrowLog(h, out) {
+    const written = new Uint8Array(4);
+    this.#call("sg_marrow_log", [h, { out }, { scalar: written }], written);
+    return u32(written);
+  }
+
+  assayMode(h, mode) {
+    this.#call("sg_assay_mode", [h, mode]);
+  }
+
+  /** Returns the number of bytes written to `out`: 32 for each rejection. */
+  assayDrain(h, out) {
+    const written = new Uint8Array(4);
+    this.#call("sg_assay_drain", [h, { out }, { scalar: written }], written);
+    return u32(written);
+  }
+
+  /** Returns whether the operation had an effect, which only a seek reports. `arg` is a BigInt. */
+  veinFault(h, key, kind, arg = 0n) {
+    const applied = new Uint8Array(4);
+    this.#call("sg_vein_fault", [h, key, kind, arg, { scalar: applied }]);
+    return u32(applied) === 1;
+  }
+
+  /** Returns the next counter of a key as a BigInt, or `undefined` if it has no active record. */
+  veinPeek(h, key) {
+    const present = new Uint8Array(4);
+    const counter = new Uint8Array(8);
+    this.#call("sg_vein_peek", [h, key, { scalar: present }, { scalar: counter }]);
+    return u32(present) === 1 ? new DataView(counter.buffer).getBigUint64(0, true) : undefined;
+  }
+
   hash(alg, input, out) {
     this.#call("sg_hash", [alg, input, { out }]);
   }
@@ -71,7 +108,7 @@ export class Sanguine {
   /** Returns the number of bytes written to `out`. */
   tracePoint(point, profile, input, out) {
     const written = new Uint8Array(4);
-    this.#call("sg_trace_point", [point, profile, input, { out }, { out: written }], written);
+    this.#call("sg_trace_point", [point, profile, input, { out }, { scalar: written }], written);
     return u32(written);
   }
 
@@ -86,7 +123,8 @@ export class Sanguine {
     }
   }
 
-  // An argument is an integer, the bytes of an input, or `{ out }`: bytes that go in and are replaced after the call.
+  // An argument is an integer, the bytes of an input, `{ out }`: bytes that go in and are replaced after the call, or
+  // `{ scalar }`: the same for one integer, which goes without its length.
   // Each buffer is a block of its own (H-1), and no view outlives a call (H-2).
   #call(name, args, written) {
     const blocks = [];
@@ -94,15 +132,15 @@ export class Sanguine {
     try {
       const raw = args.flatMap((a) => {
         if (typeof a === "bigint" || (typeof a === "number" && a === a >>> 0)) return [a];
-        const bytes = a?.out ?? a;
+        const bytes = a?.out ?? a?.scalar ?? a;
         if (!(bytes instanceof Uint8Array)) throw new TypeError(`${name}: an argument is not a u32, a BigInt or a Uint8Array`);
         if (bytes.length === 0) return [0, 0];
         const pointer = this.#enter("blood_alloc", bytes.length, 16) >>> 0;
         if (pointer === 0) throw new Error(`${name}: no memory for ${bytes.length} bytes`);
-        const block = { pointer, bytes, out: a.out !== undefined };
+        const block = { pointer, bytes, out: bytes !== a };
         blocks.push(block);
         view(block).set(bytes);
-        return bytes === written ? [pointer] : [pointer, bytes.length];
+        return a.scalar ? [pointer] : [pointer, bytes.length];
       });
       const status = this.#enter(name, ...raw);
       for (const b of blocks) if (b.out) b.bytes.set(view(b));

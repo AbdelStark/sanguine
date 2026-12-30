@@ -1,0 +1,59 @@
+namespace sanguine.wasm.abi
+
+// The counter store of a session. `VolatileControl` has no operation that loads a state, so a session keeps the
+// operations and replays them on an empty store in each export that touches it (WA-7). This is the only file of the
+// interface that calls `VeinState.enroll`: the layer passes on the call of `marrow.keygen_vein`, and `replay` repeats a
+// recorded one. No export enrols a key on its own (EN-1).
+
+/// One operation on the counter store of a session.
+@derive(Copy, Eq, Show)
+pub enum Event {
+    Enroll { key: sanguine.clot.KeyId, capacity: u64 }
+    Reserve { key: sanguine.clot.KeyId }
+    Lose { key: sanguine.clot.KeyId }
+    MarkUncertain { key: sanguine.clot.KeyId }
+    Exhaust { key: sanguine.clot.KeyId }
+    FailNextWrite
+    Seek { key: sanguine.clot.KeyId, counter: u64 }
+}
+
+/// The calls that passed through `Journal`.
+pub service Recorder {
+    /// Starts the record. Calls before it are not kept.
+    fn arm();
+    /// The calls since the last `arm` or `take`, oldest first.
+    fn take() -> Vec<Event>;
+}
+
+priv struct Record { armed: bool, events: Vec<Event> }
+
+/// Stands in front of a counter store, passes both calls on unchanged and records them.
+pub layer Journal: sanguine.clot.VeinState, Recorder needs { sanguine.clot.VeinState } {
+    let state: std.sync.Shared<std.sync.Mutex<Record>> = std.sync.Shared.new_mutex<Record>(Record { armed: false, events: [] })
+
+    fn enroll(key: sanguine.clot.KeyId, capacity: u64) -> sanguine.clot.Enrollment {
+        std.sync.Shared.with_mutex<Record, ()>(state) { mut r => if r.armed { r.events.push(.Enroll { key, capacity }) } }
+        sanguine.clot.VeinState.enroll(key, capacity)
+    }
+    fn reserve(key: sanguine.clot.KeyId) -> sanguine.clot.Reservation {
+        std.sync.Shared.with_mutex<Record, ()>(state) { mut r => if r.armed { r.events.push(.Reserve { key }) } }
+        sanguine.clot.VeinState.reserve(key)
+    }
+    fn arm() { std.sync.Shared.with_mutex<Record, ()>(state) { mut r => r.armed = true } }
+    fn take() -> Vec<Event> { std.sync.Shared.with_mutex<Record, Vec<Event>>(state) { mut r => std.mem.take(mut r.events) } }
+}
+
+/// Applies the events in order. The answers were given when they were recorded.
+pub fn replay(events: [Event]) needs { sanguine.clot.VeinState, sanguine.clot.VeinState.VolatileControl } {
+    for e in events {
+        match e {
+            .Enroll { key, capacity } => { let _ = sanguine.clot.VeinState.enroll(key, capacity) },
+            .Reserve { key } => { let _ = sanguine.clot.VeinState.reserve(key) },
+            .Lose { key } => sanguine.clot.VeinState.VolatileControl.lose(key),
+            .MarkUncertain { key } => sanguine.clot.VeinState.VolatileControl.mark_uncertain(key),
+            .Exhaust { key } => sanguine.clot.VeinState.VolatileControl.exhaust(key),
+            .FailNextWrite => sanguine.clot.VeinState.VolatileControl.fail_next_write(),
+            .Seek { key, counter } => { let _ = sanguine.clot.VeinState.VolatileControl.seek(key, counter) },
+        }
+    }
+}

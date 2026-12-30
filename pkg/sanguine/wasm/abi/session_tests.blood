@@ -1,0 +1,308 @@
+namespace sanguine.wasm.abi
+
+fn id(byte: u8) -> [u8; 16] { [byte; 16] }
+
+fn key(byte: u8) -> sanguine.clot.KeyId { sanguine.clot.KeyId { raw: id(byte) } }
+
+fn rejection_of(tag: u32, v: [u64; 3]) -> Option<sanguine.assay.Rejection> {
+    match tag {
+        1 => .Some(.PublicKeyLength { got: v[0], want: v[1] }),
+        2 => .Some(.SecretKeyLength { got: v[0], want: v[1] }),
+        3 => .Some(.CiphertextLength { got: v[0], want: v[1] }),
+        4 => .Some(.SignatureLength { got: v[0], min: v[1], max: v[2] }),
+        5 => .Some(.EncapsKeyModulus { coefficient: v[0] }),
+        6 => .Some(.DecapsKeyHash),
+        7 => .Some(.SecretKeyInconsistent),
+        8 => .Some(.ContextLength { got: v[0] }),
+        9 => .Some(.StructureShape { shape: v[0].to_u8() }),
+        10 => .Some(.StructureDepth { shape: v[0].to_u8(), depth: v[1].to_u8() }),
+        _ => .None,
+    }
+}
+
+fn class_of(code: u32) -> Option<sanguine.assay.Class> {
+    match code { 1 => .Some(.Length), 2 => .Some(.Encoding), 3 => .Some(.Range), 4 => .Some(.Structure), _ => .None }
+}
+
+fn path_of(code: u32) -> Option<sanguine.clot.Path> {
+    match code {
+        0 => .Some(.Stateful { counter: 9 }),
+        1 => .Some(.Stateless { reason: .Missing }),
+        2 => .Some(.Stateless { reason: .Uncertain }),
+        3 => .Some(.Stateless { reason: .Exhausted }),
+        4 => .Some(.Stateless { reason: .OutOfRange }),
+        _ => .None,
+    }
+}
+
+// The matches of the library are exhaustive, so a code for each number of the table and for no other covers every value.
+test "abi.selectors.roundtrip: a number gives its value and the value gives the number, and no other number has one" {
+    // The values of a rejection that has all three. The others leave a part at 0.
+    let used: [u64; 11] = [0, 2, 2, 2, 3, 1, 0, 0, 1, 1, 2]
+    for code in 0u32..300 {
+        if purpose_of(code) is .Some(p) { assert purpose_code(p) == code && code >= 1 && code <= 11 } else { assert code == 0 || code > 11 }
+        if class_of(code) is .Some(c) { assert class_code(c) == code } else { assert code == 0 || code > 4 }
+        if path_of(code) is .Some(p) { assert path_code(p) == code } else { assert code > 4 }
+        let v: [u64; 3] = [201, 202, 203]
+        if rejection_of(code, v) is .Some(why) {
+            for i in used[code.to_u64()]..3 { v[i] = 0 }
+            assert rejection_fields(why) == (code, v)
+        } else {
+            assert code == 0 || code > 10
+        }
+    }
+    assert purpose_of(0xffffffff).is_none()
+    assert [marrow_mode_of(0), marrow_mode_of(1), marrow_mode_of(2)] == [Option<MarrowMode>.Some(.Live), .Some(.Replay), .None]
+    assert [assay_mode_of(0), assay_mode_of(1), assay_mode_of(2)] == [Option<AssayMode>.Some(.Strict), .Some(.Audit), .None]
+}
+
+test "abi.selectors.faults: each kind is one operation, and takes only its own arguments" {
+    let k = key(3)
+    assert fault_of(1, id(3), 0) == .Some(.Lose { key: k })
+    assert fault_of(2, id(3), 0) == .Some(.MarkUncertain { key: k })
+    assert fault_of(3, id(3), 0) == .Some(.Exhaust { key: k })
+    assert fault_of(4, [], 0) == .Some(.FailNextWrite)
+    assert fault_of(5, id(3), 7) == .Some(.Seek { key: k, counter: 7 })
+    assert fault_of(0, id(3), 0).is_none() && fault_of(6, id(3), 0).is_none()
+    assert fault_of(4, id(3), 0).is_none() && fault_of(4, [], 1).is_none()
+    for kind in [1u32, 2, 3] { assert fault_of(kind, id(3), 1).is_none() }
+    for kind in [1u32, 2, 3, 5] { assert fault_of(kind, id(3)[..15], 0).is_none() && fault_of(kind, [], 0).is_none() }
+}
+
+@derive(Copy, Eq, Show)
+enum Answer { Enrolled(sanguine.clot.Enrollment), Reserved(sanguine.clot.Reservation), Applied(bool) }
+
+// Calls the store itself and not `replay`, which is under test.
+fn answer_of(op: Event) -> Answer needs { sanguine.clot.VeinState, sanguine.clot.VeinState.VolatileControl } {
+    match op {
+        .Enroll { key, capacity } => .Enrolled(sanguine.clot.VeinState.enroll(key, capacity)),
+        .Reserve { key } => .Reserved(sanguine.clot.VeinState.reserve(key)),
+        .Seek { key, counter } => .Applied(sanguine.clot.VeinState.VolatileControl.seek(key, counter)),
+        .Lose { key } => {
+            sanguine.clot.VeinState.VolatileControl.lose(key)
+            .Applied(true)
+        },
+        .MarkUncertain { key } => {
+            sanguine.clot.VeinState.VolatileControl.mark_uncertain(key)
+            .Applied(true)
+        },
+        .Exhaust { key } => {
+            sanguine.clot.VeinState.VolatileControl.exhaust(key)
+            .Applied(true)
+        },
+        .FailNextWrite => {
+            sanguine.clot.VeinState.VolatileControl.fail_next_write()
+            .Applied(true)
+        },
+    }
+}
+
+// The same operation as an export does it: the store is made from the journal, and the journal grows.
+fn session_answer(mut s: Session, op: Event) -> Answer {
+    let applied = 9u32
+    let status = match op {
+        .Lose { key } => vein_fault(mut s, key.raw, 1, 0, mut applied),
+        .MarkUncertain { key } => vein_fault(mut s, key.raw, 2, 0, mut applied),
+        .Exhaust { key } => vein_fault(mut s, key.raw, 3, 0, mut applied),
+        .FailNextWrite => vein_fault(mut s, [], 4, 0, mut applied),
+        .Seek { key, counter } => vein_fault(mut s, key.raw, 5, counter, mut applied),
+        _ => {
+            let answer = Answer.Applied(false)
+            provide { sanguine.clot.VeinState.Volatile } {
+                provide { Journal } {
+                    replay(s.events)
+                    Recorder.arm()
+                    answer = answer_of(op)
+                    for e in Recorder.take() { s.events.push(e) }
+                }
+            }
+            return answer
+        },
+    }
+    if status == OK && applied <= 1 { .Applied(applied == 1) } else { .Applied(false) }
+}
+
+fn any_event(mut r: std.rand.Rng) -> Event {
+    let k = key((r.next() % 3).to_u8())
+    match r.next() % 16 {
+        0 => .Lose { key: k },
+        1 => .MarkUncertain { key: k },
+        2 => .Exhaust { key: k },
+        3 => .FailNextWrite,
+        4 => .Seek { key: k, counter: r.next() % 12 },
+        5 => .Seek { key: k, counter: r.next() % 12 },
+        6 => .Enroll { key: k, capacity: r.next() % 12 },
+        7 => .Enroll { key: k, capacity: r.next() % 12 },
+        8 => .Enroll { key: k, capacity: 12 },
+        _ => .Reserve { key: k },
+    }
+}
+
+test "abi.journal.replay_equivalence: a store made from the journal before each operation answers as one that stays" {
+    let (reserved, moved) = (0u64, 0u64)
+    for seed in 0u64..60 {
+        let r = std.rand.seeded(1030 + seed)
+        let s = new_session()
+        provide { sanguine.clot.VeinState.Volatile } {
+            for step in 0u64..40 {
+                let op = any_event(mut r)
+                let answer = answer_of(op)
+                assert session_answer(mut s, op) == answer
+                assert s.events.len() == step + 1 && s.events[step] == op
+                if answer is .Reserved(.Reserved { .. }) { reserved += 1 }
+                if op is .Seek { .. } && answer == Answer.Applied(true) { moved += 1 }
+                for k in 0u8..3 {
+                    let (present, counter) = (9u32, 9u64)
+                    assert vein_peek(s, id(k), mut present, mut counter) == OK
+                    let next = sanguine.clot.VeinState.VolatileControl.peek(key(k))
+                    assert (present == 1) == next.is_some() && counter == (next ?? 0)
+                }
+            }
+        }
+        retire_session(move s)
+    }
+    // The sequences reach the answers that matter.
+    assert reserved > 100 && moved > 10
+}
+
+test "abi.journal.recorder: calls before arm are not kept, and take empties the record" {
+    provide { sanguine.clot.VeinState.Volatile } {
+        provide { Journal } {
+            let _ = sanguine.clot.VeinState.enroll(key(1), 5)
+            assert Recorder.take().len() == 0
+            Recorder.arm()
+            assert sanguine.clot.VeinState.reserve(key(1)) == .Reserved { counter: 0 }
+            assert sanguine.clot.VeinState.enroll(key(2), 1) == .Enrolled
+            assert Recorder.take() == [Event.Reserve { key: key(1) }, .Enroll { key: key(2), capacity: 1 }]
+            assert Recorder.take().len() == 0
+        }
+    }
+}
+
+// Stands in for an operation export: one draw and one refused input.
+fn operation(mut d: [u8]) -> Option<sanguine.marrow.Error> needs { sanguine.marrow.Marrow, sanguine.assay.Assay } {
+    let _ = sanguine.assay.Assay.reject(.PublicKeyLength { got: 799, want: 800 })
+    match try sanguine.marrow.Marrow.draw(.MlKemD, mut d) { .Ok(_) => .None, .Err(e) => .Some(e) }
+}
+
+fn run_replay(mut s: Session, mut d: [u8]) -> Option<sanguine.marrow.Error> {
+    let failure: Option<sanguine.marrow.Error> = .None
+    provide { sanguine.marrow.Marrow.KatReplay } {
+        feed_script(s)
+        match s.assay {
+            .Strict => provide { sanguine.assay.Assay.Strict } { failure = operation(mut d) },
+            .Audit => provide { sanguine.assay.Assay.Audit } {
+                failure = operation(mut d)
+                keep_rejections(mut s)
+            },
+        }
+        keep_draws(mut s)
+    }
+    failure
+}
+
+fn drained(mut s: Session) -> Vec<u8> needs { std.test.Asserts } {
+    let (out, written) = ([7u8; 96], 0u32)
+    assert assay_drain(mut s, mut out, mut written) == OK
+    for i in written.to_u64()..96 { assert out[i] == 7 }
+    out[..written.to_u64()].to_vec()
+}
+
+fn logged(s: Session) -> Vec<u8> needs { std.test.Asserts } {
+    let (out, written) = ([7u8; 96], 0u32)
+    assert marrow_log(s, mut out, mut written) == OK
+    for i in written.to_u64()..96 { assert out[i] == 7 }
+    out[..written.to_u64()].to_vec()
+}
+
+test "abi.session.replay: an operation uses its segments, and the log and the audit outlive its layers" {
+    let s = new_session()
+    let d = [0u8; 32]
+    assert marrow_mode(mut s, 1) == OK
+    assert marrow_feed(mut s, 1, [5u8; 32]) == OK && marrow_feed(mut s, 2, [6u8; 32]) == OK && marrow_feed(mut s, 3, []) == OK
+    assert run_replay(mut s, mut d).is_none() && d == [5u8; 32]
+    assert logged(s) == draw_record(1, 32, 0).to_vec()
+    assert drained(mut s).len() == 0
+
+    // `(2, 32)` stays pending. It is not the segment that the next operation wants.
+    assert s.segments == [(sanguine.marrow.Purpose.MlKemZ, 32u64)] && s.script == [6u8; 32].to_vec()
+    assert assay_mode(mut s, 1) == OK
+    assert run_replay(mut s, mut d) == .Some(.Mismatch { wanted: .MlKemD, scripted: .MlKemZ }) && d == [0u8; 32]
+    assert logged(s).len() == 0 && s.script.len() == 32
+
+    // Both logs keep their contents until they are read or their mode is set.
+    assert run_replay(mut s, mut d).is_some()
+    let record = rejection_record(1, 1, 799, 800, 0)
+    let (short, written) = ([7u8; 63], 0u32)
+    assert assay_drain(mut s, mut short, mut written) == SHORT_BUFFER && written == 64 && short == [7u8; 63]
+    let both = record.to_vec()
+    both.push_bytes(record)
+    assert drained(mut s) == both
+    assert drained(mut s).len() == 0
+
+    assert marrow_mode(mut s, 1) == OK && marrow_feed(mut s, 1, [8u8; 32]) == OK
+    assert run_replay(mut s, mut d).is_none()
+    assert marrow_log(s, mut short[..15], mut written) == SHORT_BUFFER && written == 16 && short == [7u8; 63]
+    assert assay_mode(mut s, 1) == OK && drained(mut s).len() == 0
+    assert marrow_mode(mut s, 0) == OK && logged(s).len() == 0
+    assert marrow_feed(mut s, 1, [8u8; 32]) == INVALID_ARGUMENT
+    retire_session(move s)
+}
+
+test "abi.session.script: each segment keeps its own bytes" {
+    let s = new_session()
+    let (d, z) = ([0u8; 32], [0u8; 16])
+    assert marrow_mode(mut s, 1) == OK
+    assert marrow_feed(mut s, 1, [5u8; 32]) == OK && marrow_feed(mut s, 2, [6u8; 16]) == OK
+    provide { sanguine.marrow.Marrow.KatReplay } {
+        feed_script(s)
+        let first = try sanguine.marrow.Marrow.draw(.MlKemD, mut d)
+        let second = try sanguine.marrow.Marrow.draw(.MlKemZ, mut z)
+        assert first.is_ok() && second.is_ok()
+        keep_draws(mut s)
+    }
+    assert d == [5u8; 32] && z == [6u8; 16] && s.segments.len() == 0
+    let log = draw_record(1, 32, 0).to_vec()
+    log.push_bytes(draw_record(2, 16, 32))
+    assert logged(s) == log
+    retire_session(move s)
+}
+
+test "abi.session.limits: a refused segment or event changes nothing, and a full audit log keeps its first entries" {
+    let s = new_session()
+    assert marrow_mode(mut s, 1) == OK
+    for _ in 0u64..63 { assert marrow_feed(mut s, 11, [1u8; 16]) == OK }
+    let rest = Vec.filled<u8>(4096 - 63 * 16 + 1, 2u8)
+    assert marrow_feed(mut s, 10, rest) == INVALID_ARGUMENT
+    assert s.segments.len() == 63 && s.script.len() == 63 * 16
+    assert marrow_feed(mut s, 10, rest[1..]) == OK
+    assert marrow_feed(mut s, 10, [1]) == INVALID_ARGUMENT
+    assert s.segments.len() == MAX_SEGMENTS && s.script.len() == MAX_SCRIPT_BYTES
+
+    assert assay_mode(mut s, 1) == OK
+    provide { sanguine.assay.Assay.Audit } {
+        for got in 0u64..300 { let _ = sanguine.assay.Assay.reject(.ContextLength { got }) }
+        keep_rejections(mut s)
+    }
+    assert s.audit.len() == MAX_AUDIT && s.audit[255] == .ContextLength { got: 255 }
+    retire_session(move s)
+}
+
+// Returns 7 after it wrote some bytes.
+layer FailingImport: sanguine.marrow.Marrow {
+    fn draw(_purpose: sanguine.marrow.Purpose, mut out: [u8]) fails { sanguine.marrow.Error } {
+        for i in 0..out.len() { out[i] = 0xaa }
+        check_entropy(7, mut out)?
+    }
+}
+
+test "abi.session.live: a nonzero return of the import fails the draw and leaves zeros" {
+    let s = new_session()
+    let d = [9u8; 32]
+    provide { FailingImport, sanguine.assay.Assay.Strict } { assert operation(mut d) == .Some(.Unavailable { code: 7 }) }
+    assert d == [0u8; 32] && logged(s).len() == 0
+    retire_session(move s)
+    d = [9u8; 32]
+    check_entropy(0, mut d)?
+    assert d == [9u8; 32]
+}
