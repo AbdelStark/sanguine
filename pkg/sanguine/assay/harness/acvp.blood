@@ -56,15 +56,18 @@ pub fn classify(algorithm: str, mode: Option<str>, group: std.json.Value, t: std
     .InScope
 }
 
-priv fn classify_hash(algorithm: str, kind: str, group: std.json.Value, t: std.json.Value) -> Class fails { MissingField } {
+priv fn classify_hash(algorithm: str, kind: str, group: std.json.Value, t: std.json.Value) -> Class fails { MissingField, UnknownGroup } {
     if kind == "LDT" { return .Skipped(2) }
-    if kind == "MCT" { let _ = text_of(group, "mctVersion")? }
+    // A listed value that the mapping of the directory does not have is an unknown shape too.
+    let is_xof = algorithm.starts_with("SHAKE")
+    if kind == "VAL" || (kind == "VOT" && !is_xof) || (kind == "MCT" && algorithm.starts_with("HMAC")) { fail UnknownGroup { member: "testType" } }
+    if kind == "MCT" && text_of(group, "mctVersion")? != (if algorithm.starts_with("SHA2") { "alternate" } else { "standard" }) { fail UnknownGroup { member: "mctVersion" } }
     let bits: Vec<u64> = []
     if algorithm.starts_with("HMAC") {
         for member in ["keyLen", "msgLen", "macLen"] { bits.push(number_of(group, member)?) }
     } else {
         bits.push(number_of(t, "len")?)
-        if algorithm.starts_with("SHAKE") && kind != "MCT" { bits.push(number_of(t, "outLen")?) }
+        if is_xof && kind != "MCT" { bits.push(number_of(t, "outLen")?) }
     }
     for n in bits { if n % 8 != 0 { return .Skipped(3) } }
     .InScope

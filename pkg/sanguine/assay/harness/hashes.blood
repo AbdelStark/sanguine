@@ -1,0 +1,204 @@
+namespace sanguine.assay.harness
+
+// The field mappings of the hash and HMAC directories (RFC-0017).
+
+pub fn hash_mapping(algorithm: str) -> Option<Mapping> {
+    match algorithm {
+        "SHA2-256" => .Some(Mapping { run: sha2_256_case }),
+        "SHA2-512" => .Some(Mapping { run: sha2_512_case }),
+        "SHA3-256" => .Some(Mapping { run: sha3_256_case }),
+        "SHA3-512" => .Some(Mapping { run: sha3_512_case }),
+        "SHAKE-128" => .Some(Mapping { run: shake128_case }),
+        "SHAKE-256" => .Some(Mapping { run: shake256_case }),
+        "HMAC-SHA2-256" => .Some(Mapping { run: hmac_sha256_case }),
+        "HMAC-SHA2-512" => .Some(Mapping { run: hmac_sha512_case }),
+        _ => .None,
+    }
+}
+
+// The two interfaces of one function. Each fills `out` from the message.
+@derive(Copy)
+priv struct Hash { one_shot: fn([u8], mut [u8]) -> (), chunked: fn([u8], mut [u8]) -> () }
+
+// Splits `0..len` into chunks of 1, 7, 64 and 137 bytes in rotation (KAT-6).
+priv fn each_chunk(len: u64, f: (u64, u64) -> () from { f }) {
+    let sizes: [u64; 4] = [1, 7, 64, 137]
+    let at = 0u64
+    let turn = 0u64
+    while at < len {
+        let end = std.num.min(at + sizes[turn % 4], len)
+        f(at, end)
+        at = end
+        turn += 1
+    }
+}
+
+priv fn sha256_chunked(data: [u8], mut out: [u8]) {
+    let h = sanguine.hash.Sha256.new()
+    each_chunk(data.len()) { at, end => sanguine.hash.Sha256.update(mut h, data[at..end]) }
+    sanguine.hash.Sha256.finish_into(mut h, mut out)
+}
+
+priv fn sha512_chunked(data: [u8], mut out: [u8]) {
+    let h = sanguine.hash.Sha512.new()
+    each_chunk(data.len()) { at, end => sanguine.hash.Sha512.update(mut h, data[at..end]) }
+    sanguine.hash.Sha512.finish_into(mut h, mut out)
+}
+
+priv fn sha3_256_chunked(data: [u8], mut out: [u8]) {
+    let h = sanguine.hash.Sha3_256.new()
+    each_chunk(data.len()) { at, end => sanguine.hash.Sha3_256.update(mut h, data[at..end]) }
+    sanguine.hash.Sha3_256.finish_into(mut h, mut out)
+}
+
+priv fn sha3_512_chunked(data: [u8], mut out: [u8]) {
+    let h = sanguine.hash.Sha3_512.new()
+    each_chunk(data.len()) { at, end => sanguine.hash.Sha3_512.update(mut h, data[at..end]) }
+    sanguine.hash.Sha3_512.finish_into(mut h, mut out)
+}
+
+// The output is taken in the same chunks as the message.
+priv fn shake128_chunked(data: [u8], mut out: [u8]) {
+    let x = sanguine.hash.Shake128.new()
+    each_chunk(data.len()) { at, end => sanguine.hash.Shake128.absorb(mut x, data[at..end]) }
+    each_chunk(out.len()) { at, end => sanguine.hash.Shake128.squeeze(mut x, mut out[at..end]) }
+}
+
+priv fn shake256_chunked(data: [u8], mut out: [u8]) {
+    let x = sanguine.hash.Shake256.new()
+    each_chunk(data.len()) { at, end => sanguine.hash.Shake256.absorb(mut x, data[at..end]) }
+    each_chunk(out.len()) { at, end => sanguine.hash.Shake256.squeeze(mut x, mut out[at..end]) }
+}
+
+// The first `bits / 8` bytes of a member. The files write a string of no bits as one zero byte.
+priv fn prefix_of(v: std.json.Value, member: str, bits: u64) -> Vec<u8> fails { MissingField } {
+    let bytes = bytes_of(v, member)?
+    if bytes.len() < bits / 8 { fail MissingField { member: member.clone() } }
+    bytes.truncate(bits / 8)
+    bytes
+}
+
+priv fn run_hash(hash: fn([u8], mut [u8]) -> (), input: [u8], len: u64) -> Vec<u8> {
+    let out = Vec.filled<u8>(len, 0u8)
+    hash(input, mut out)
+    out
+}
+
+// Both interfaces against the one expected value.
+priv fn both(hash: Hash, input: [u8], len: u64) -> CaseResult {
+    CaseResult { outcome: .Completed, members: [("md", Computed.Bytes(run_hash(hash.one_shot, input, len))), ("md", Computed.Bytes(run_hash(hash.chunked, input, len)))] }
+}
+
+priv fn digest_case(c: Case, hash: Hash, len: u64, next: fn(fn([u8], mut [u8]) -> (), u64, u64, Vec<u8>) -> Vec<u8>) -> CaseResult fails { MissingField } {
+    let input = prefix_of(c.prompt, "msg", number_of(c.prompt, "len")?)?
+    if text_of(c.group, "testType")? != "MCT" { return both(hash, input, len) }
+    let seed_len = input.len()
+    let rounds: Vec<Vec<(str, Computed)>> = []
+    for _ in 0u64..100 {
+        input = next(hash.one_shot, len, seed_len, input)
+        rounds.push([("md", Computed.Bytes(input.clone()))])
+    }
+    CaseResult { outcome: .Completed, members: [], rounds }
+}
+
+// One outer round of the Monte Carlo procedure `alternate`: 1,000 digests of `A || B || C`, cut or padded with
+// zero bytes to the length of the first seed.
+priv fn alternate(hash: fn([u8], mut [u8]) -> (), len: u64, seed_len: u64, seed: Vec<u8>) -> Vec<u8> {
+    let (a, b, d) = (seed.clone(), seed.clone(), seed.clone())
+    for _ in 0u64..1000 {
+        let m = move a
+        m.push_bytes(b)
+        m.push_bytes(d)
+        m.resize_u8(seed_len, 0u8)
+        a = move b
+        b = move d
+        d = run_hash(hash, m, len)
+    }
+    d
+}
+
+// One outer round of the procedure `standard` of SHA-3: 1,000 digests, each of the one before.
+priv fn standard(hash: fn([u8], mut [u8]) -> (), len: u64, _seed_len: u64, seed: Vec<u8>) -> Vec<u8> {
+    let d = seed.clone()
+    for _ in 0u64..1000 { d = run_hash(hash, d, len) }
+    d
+}
+
+priv fn xof_case(c: Case, hash: Hash) -> CaseResult fails { MissingField } {
+    let d = prefix_of(c.prompt, "msg", number_of(c.prompt, "len")?)?
+    if text_of(c.group, "testType")? != "MCT" { return both(hash, d, number_of(c.prompt, "outLen")? / 8) }
+    // The procedure `standard` of SHAKE. The last two bytes of an output give the length of the next one.
+    let low = (number_of(c.group, "minOutLen")? + 7) / 8
+    let high = number_of(c.group, "maxOutLen")? / 8
+    if low < 2 { fail MissingField { member: "minOutLen" } }
+    if high < low { fail MissingField { member: "maxOutLen" } }
+    let len = high
+    let rounds: Vec<Vec<(str, Computed)>> = []
+    for _ in 0u64..100 {
+        for _ in 0u64..1000 {
+            d.resize_u8(16, 0u8)
+            d = run_hash(hash.one_shot, d, len)
+            let last = d[len - 2].to_u64() * 256 + d[len - 1].to_u64()
+            len = low + last % (high - low + 1)
+        }
+        rounds.push([("md", Computed.Bytes(d.clone())), ("outLen", Computed.Number(8 * d.len()))])
+    }
+    CaseResult { outcome: .Completed, members: [], rounds }
+}
+
+priv fn sha2_256_case(c: Case) -> Result<CaseResult, MissingField> {
+    try { digest_case(c, Hash { one_shot: { data, mut out => sanguine.hash.sha256_into(data, mut out) }, chunked: sha256_chunked }, 32, alternate)? }
+}
+
+priv fn sha2_512_case(c: Case) -> Result<CaseResult, MissingField> {
+    try { digest_case(c, Hash { one_shot: { data, mut out => sanguine.hash.sha512_into(data, mut out) }, chunked: sha512_chunked }, 64, alternate)? }
+}
+
+priv fn sha3_256_case(c: Case) -> Result<CaseResult, MissingField> {
+    try { digest_case(c, Hash { one_shot: { data, mut out => sanguine.hash.sha3_256_into(data, mut out) }, chunked: sha3_256_chunked }, 32, standard)? }
+}
+
+priv fn sha3_512_case(c: Case) -> Result<CaseResult, MissingField> {
+    try { digest_case(c, Hash { one_shot: { data, mut out => sanguine.hash.sha3_512_into(data, mut out) }, chunked: sha3_512_chunked }, 64, standard)? }
+}
+
+priv fn shake128_case(c: Case) -> Result<CaseResult, MissingField> {
+    try { xof_case(c, Hash { one_shot: sanguine.hash.shake128, chunked: shake128_chunked })? }
+}
+
+priv fn shake256_case(c: Case) -> Result<CaseResult, MissingField> {
+    try { xof_case(c, Hash { one_shot: sanguine.hash.shake256, chunked: shake256_chunked })? }
+}
+
+// The key, the message and the leading bytes of the tag, at most `tag_len`.
+priv fn hmac_input(c: Case, tag_len: u64) -> (Vec<u8>, Vec<u8>, u64) fails { MissingField } {
+    let len = number_of(c.group, "macLen")? / 8
+    if len > tag_len { fail MissingField { member: "macLen" } }
+    (prefix_of(c.prompt, "key", number_of(c.group, "keyLen")?)?, prefix_of(c.prompt, "msg", number_of(c.group, "msgLen")?)?, len)
+}
+
+priv fn hmac_sha256_case(c: Case) -> Result<CaseResult, MissingField> {
+    try {
+        let (key, message, len) = hmac_input(c, 32)?
+        let whole = Vec.filled<u8>(len, 0u8)
+        sanguine.hash.hmac_sha256(key, message, mut whole)
+        let parts = Vec.filled<u8>(len, 0u8)
+        let m = sanguine.hash.HmacSha256.new(key)
+        each_chunk(message.len()) { at, end => sanguine.hash.HmacSha256.update(mut m, message[at..end]) }
+        sanguine.hash.HmacSha256.finish_into(mut m, mut parts)
+        CaseResult { outcome: .Completed, members: [("mac", Computed.Bytes(whole)), ("mac", Computed.Bytes(parts))] }
+    }
+}
+
+priv fn hmac_sha512_case(c: Case) -> Result<CaseResult, MissingField> {
+    try {
+        let (key, message, len) = hmac_input(c, 64)?
+        let whole = Vec.filled<u8>(len, 0u8)
+        sanguine.hash.hmac_sha512(key, message, mut whole)
+        let parts = Vec.filled<u8>(len, 0u8)
+        let m = sanguine.hash.HmacSha512.new(key)
+        each_chunk(message.len()) { at, end => sanguine.hash.HmacSha512.update(mut m, message[at..end]) }
+        sanguine.hash.HmacSha512.finish_into(mut m, mut parts)
+        CaseResult { outcome: .Completed, members: [("mac", Computed.Bytes(whole)), ("mac", Computed.Bytes(parts))] }
+    }
+}

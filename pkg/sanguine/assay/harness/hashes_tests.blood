@@ -1,0 +1,102 @@
+namespace sanguine.assay.harness
+
+const SHA2: str = r#""algorithm":"SHA2-256","revision":"1.0""#
+
+// The directory T with one group, run by the command: passed and failed cases, and the first failure.
+fn run_one(head: str, set: str, n: [u64; 5], prompt: str, answer: str) -> (u64, u64, str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, CannotRun, MissingField, std.json.Bad } {
+    setup(head, counts(set, n), "\"$set\"", prompt, answer)?
+    let .Kat(a) = parse("kat c/T --lock l".split(" "))? else { fail CannotRun { message: "not a kat command" } }
+    let r = std.json.Value.parse(kat(a)?.report.finish())?
+    let failures = items_of(r, "failures")?
+    let first = if failures.is_empty() { "" } else { "${text_of(failures[0], "reason")?} ${text_of(failures[0], "member")?}" }
+    let s = summary(r)?
+    assert s.3
+    (s.0, s.1, first)
+}
+
+fn hex(b: [u8]) -> str { std.enc.hex_str(b) }
+
+fn md_answer(md: [u8]) -> str { "{\"tgId\":1,\"tests\":[{\"tcId\":1,\"md\":\"${hex(md)}\"}]}" }
+
+fn hmac_prompt(tag_bits: u64) -> str {
+    "{\"tgId\":1,\"testType\":\"AFT\",\"keyLen\":16,\"msgLen\":8,\"macLen\":$tag_bits,\"tests\":[{\"tcId\":1,\"key\":\"010203\",\"msg\":\"0405\"}]}"
+}
+
+test "harness.kat.zero_length_message: a message of length 0 is empty, although the file writes one zero byte" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let prompt = r#"{"tgId":1,"testType":"AFT","tests":[{"tcId":1,"msg":"00","len":0}]}"#
+        assert run_one(SHA2, "SHA2-256", [1, 0, 0, 0, 0], prompt, md_answer(std.crypto.sha256([])))? == (1, 0, "")
+        assert run_one(SHA2, "SHA2-256", [1, 0, 0, 0, 0], prompt, md_answer(std.crypto.sha256([0u8])))? == (0, 1, "mismatch md")
+    }
+}
+
+test "harness.kat.hmac_lengths: the group gives the lengths of the key, the message and the tag" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let head = r#""algorithm":"HMAC-SHA2-256","revision":"1.0""#
+        let m = std.crypto.HmacSha256.new([1u8, 2])
+        m.update([4u8])
+        let answer = "{\"tgId\":1,\"tests\":[{\"tcId\":1,\"mac\":\"${hex(m.finish()[..10])}\"}]}"
+        assert run_one(head, "HMAC-SHA2-256", [1, 0, 0, 0, 0], hmac_prompt(80), answer)? == (1, 0, "")
+        assert run_one(head, "HMAC-SHA2-256", [1, 0, 0, 0, 0], hmac_prompt(264), answer)? == (0, 1, "missing_field macLen")
+    }
+}
+
+test "harness.kat.unknown_group: a listed value that a hash directory does not have" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        for (group, member) in [("\"testType\":\"VAL\"", "testType"), ("\"testType\":\"VOT\"", "testType"), ("\"testType\":\"MCT\",\"mctVersion\":\"standard\"", "mctVersion")] {
+            let prompt = "{\"tgId\":1,$group,\"tests\":[{\"tcId\":1,\"msg\":\"00\",\"len\":8}]}"
+            assert run_one(SHA2, "SHA2-256", [1, 0, 0, 0, 0], prompt, r#"{"tgId":1,"tests":[{"tcId":1,"md":"00"}]}"#)? == (0, 1, "unknown_group $member")
+        }
+    }
+}
+
+fn two_rounds(_c: Case) -> Result<CaseResult, MissingField> {
+    .Ok(CaseResult { outcome: .Completed, members: [], rounds: [[("md", Computed.Bytes([1u8])), ("outLen", Computed.Number(8))], [("md", Computed.Bytes([2u8, 3])), ("outLen", Computed.Number(16))]] })
+}
+
+test "harness.kat.results_array: every entry is compared, and a failure names its place" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        for (entries, reason) in [
+            ("{\"md\":\"01\",\"outLen\":8},{\"md\":\"0203\",\"outLen\":16}", ""),
+            ("{\"md\":\"01\",\"outLen\":8},{\"md\":\"0204\",\"outLen\":16}", "{\"reason\":\"mismatch\",\"member\":\"resultsArray[1].md\",\"offset\":1}"),
+            ("{\"md\":\"01\",\"outLen\":9},{\"md\":\"0203\",\"outLen\":16}", "{\"reason\":\"mismatch\",\"member\":\"resultsArray[0].outLen\"}"),
+            ("{\"md\":\"01\",\"outLen\":8}", "{\"reason\":\"missing_field\",\"member\":\"resultsArray\"}"),
+        ] {
+            setup(SHA2, counts("SHA2-256", [1, 0, 0, 0, 0]), "\"SHA2-256\"", r#"{"tgId":1,"testType":"AFT","tests":[{"tcId":1,"len":8}]}"#, "{\"tgId\":1,\"tests\":[{\"tcId\":1,\"resultsArray\":[$entries]}]}")?
+            if reason == "" { assert go("kat c/T --lock l", two_rounds)?.0 } else { assert failure_of(two_rounds)? == reason }
+        }
+    }
+}
+
+test "harness.kat.both_interfaces: a wrong result of the incremental interface alone is a mismatch (KAT-6)" {
+    let hash = Hash { one_shot: { data, mut out => sanguine.hash.sha256_into(data, mut out) }, chunked: { _data, mut _out => () } }
+    let result = both(hash, [1u8, 2, 3], 32)
+    let answer = std.json.Value.parse("{\"md\":\"${hex(std.crypto.sha256([1u8, 2, 3]))}\"}")?
+    assert result.members.len() == 2
+    assert judge(move result, answer)? is .Failed(_)
+    let ends: Vec<u64> = []
+    each_chunk(300) { _at, end => ends.push(end) }
+    assert ends == [1u64, 8, 72, 209, 210, 217, 281, 300]
+}
+
+test "harness.kat.short_shake_rounds: outputs shorter than the input of 16 bytes are padded with zero bytes" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        // Outputs of 17 to 270 bits: 3 to 33 bytes. The pinned files have none below 16 bytes.
+        let entries = ""
+        let d: Vec<u8> = [5u8, 6]
+        let len = 33u64
+        for _ in 0u64..100 {
+            for _ in 0u64..1000 {
+                let input = Vec.filled<u8>(16, 0u8)
+                for i in 0..std.num.min(d.len(), 16) { input[i] = d[i] }
+                d = std.crypto.shake128(input, len)
+                len = 3 + (d[d.len() - 2].to_u64() * 256 + d[d.len() - 1].to_u64()) % 31
+            }
+            if entries != "" { entries.push(",") }
+            entries.push("{\"md\":\"${hex(d)}\",\"outLen\":${8 * d.len()}}")
+        }
+        let prompt = r#"{"tgId":1,"testType":"MCT","mctVersion":"standard","minOutLen":17,"maxOutLen":270,"tests":[{"tcId":1,"msg":"0506","len":16}]}"#
+        let answer = "{\"tgId\":1,\"tests\":[{\"tcId\":1,\"resultsArray\":[$entries]}]}"
+        assert run_one(r#""algorithm":"SHAKE-128","revision":"1.0""#, "SHAKE-128", [1, 0, 0, 0, 0], prompt, answer)? == (1, 0, "")
+    }
+}
