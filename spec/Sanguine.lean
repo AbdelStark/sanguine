@@ -23,5 +23,6 @@ import Sanguine.Trace.Catalogue
 import Sanguine.Trace.Gen
 import Sanguine.Trace.Golden
 import Sanguine.Trace.IterNtt
+import Sanguine.Trace.Plan
 import Sanguine.Trace.Points
 import Sanguine.Trace.Record

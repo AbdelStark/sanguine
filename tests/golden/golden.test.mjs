@@ -7,17 +7,16 @@ import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { fileURLToPath } from "node:url";
+import { canonical, root, run, valid } from "./trace.mjs";
 
-const root = fileURLToPath(new URL("../../", import.meta.url));
 const committed = join(root, "vectors/golden");
 const scratch = mkdtempSync(join(tmpdir(), "golden-"));
 after(() => rmSync(scratch, { recursive: true }));
 
 function generate(name) {
   const dir = join(scratch, name);
-  const run = spawnSync(join(root, "spec/.lake/build/bin/sanguine-spec"), ["golden", "--out", dir], { encoding: "utf8" });
-  assert.equal(run.status, 0, run.error?.message ?? run.stderr);
+  const { status, stderr } = run("golden", "--out", dir);
+  assert.equal(status, 0, stderr);
   return dir;
 }
 
@@ -54,45 +53,17 @@ test("the comparison reports a changed byte, a missing file and an additional fi
   assert.equal(compare(fresh, additional), 1);
 });
 
-const schema = JSON.parse(readFileSync(join(root, "vectors/schema/trace.v1.schema.json"), "utf8"));
-const known = new Set(["$schema", "$id", "$defs", "$ref", "type", "required", "additionalProperties", "properties",
-  "const", "enum", "minimum", "maximum", "pattern", "oneOf"]);
-
-// The part of JSON Schema that the trace schema uses. A keyword outside it is an error, not a pass.
-function valid(value, rule) {
-  for (const keyword of Object.keys(rule)) assert.ok(known.has(keyword), `keyword ${keyword} is not supported`);
-  if (rule.$ref) return valid(value, schema.$defs[rule.$ref.replace("#/$defs/", "")]);
-  if ("const" in rule && value !== rule.const) return false;
-  if (rule.enum && !rule.enum.includes(value)) return false;
-  if (rule.oneOf && rule.oneOf.filter((option) => valid(value, option)).length !== 1) return false;
-  if (rule.type === "integer")
-    return Number.isInteger(value) && value >= (rule.minimum ?? -Infinity) && value <= (rule.maximum ?? Infinity);
-  if (rule.type === "string") return typeof value === "string" && new RegExp(rule.pattern ?? "").test(value);
-  if (rule.type !== "object") return true;
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
-  return (rule.required ?? []).every((name) => name in value) && Object.entries(value).every(([name, member]) => {
-    const own = rule.properties?.[name] ?? rule.additionalProperties;
-    return own === false ? false : own === undefined || valid(member, own);
-  });
-}
-
-// Rules TR-2 and TR-3 of RFC-0016.
-function canonical({ v, suite, case: number, point, profile, in: input, out, expect, seed }) {
-  const sorted = (members) => Object.fromEntries(Object.entries(members).sort(([a], [b]) => (a < b ? -1 : 1)));
-  return JSON.stringify({ v, suite, case: number, point, profile, in: sorted(input), out: sorted(out), expect, seed });
-}
-
 test("every line satisfies the schema and is in canonical form", () => {
   for (const { path } of manifest.files)
     for (const [i, line] of lines(path).entries()) {
       const record = JSON.parse(line);
-      assert.ok(valid(record, schema), `${path}:${i + 1} violates the schema`);
+      assert.ok(valid(record), `${path}:${i + 1} violates the schema`);
       assert.ok(canonical(record) === line, `${path}:${i + 1} is not in canonical form`);
     }
   const [sample] = records;
   for (const wrong of [{ ...sample, x: 1 }, { ...sample, v: 2 }, { ...sample, suite: "kem" }, { ...sample, case: -1 },
     { ...sample, in: { state: null } }, { ...sample, seed: "0" }, { ...sample, out: undefined, point: "hash" }])
-    assert.ok(!valid(wrong, schema));
+    assert.ok(!valid(wrong));
 });
 
 test("the manifest describes the files and holds the five loop bounds", () => {

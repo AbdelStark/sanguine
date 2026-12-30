@@ -31,25 +31,17 @@ def hash : List Record :=
 
 /-- Zero, all `q - 1`, four basis polynomials and two seeded cases, at the five kernels. -/
 def ntt : List Record :=
-  let kernels (f g : Poly3329) (h : Poly8380417) : List Record :=
-    [forward3329 f, inverse3329 f, multiply3329 f g, forward8380417 h, inverse8380417 h]
   let constant (q : Nat) [NeZero q] (c : Fin q) : Blk q 8 := .ofFn 8 fun _ => c
   let basis (q : Nat) [NeZero q] (i : Nat) : Blk q 8 := .ofFn 8 fun j => if j = i then 1 else 0
   let last := constant 3329 (-1)
   let boundary := kernels (.zero 8) last (.zero 8) :: kernels last last (constant 8380417 (-1))
     :: [0, 1, 2, 255].map fun i => kernels (basis 3329 i) (basis 3329 1) (basis 8380417 i)
-  let seeded := (List.range 2).map fun i => runCase "ntt" seed (boundary.length + i) do
-    return kernels (← polynomial 3329) (← polynomial 3329) (← polynomial 8380417)
+  let seeded := (List.range 2).map fun i => runCase "ntt" seed (boundary.length + i) nttScript
   number "ntt" (boundary ++ seeded)
 
 /-- Every parameter set end to end, then the five refused inputs, on the smallest set. -/
 def mlkem : Except Fault (List Record) := do
-  let flows ← (mlKemSets.zipIdx).mapM fun (s, i) => runCase "mlkem" seed i do
-    let d ← take 32
-    let z ← take 32
-    let m ← take 32
-    let index ← below s.params.ctLen
-    return mlKemFlow s d z m index (1 + (← below 255)).toUInt8
+  let flows ← (mlKemSets.zipIdx).mapM fun (s, i) => runCase "mlkem" seed i (mlKemScript s)
   let some s := mlKemSets.head? | return []
   let p := s.params
   let m := fill 32 3

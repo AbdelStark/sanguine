@@ -344,6 +344,16 @@ drawn from the operating system by the CI step that calls the generator. It is p
 not the run passes. Until `v0.1-M5` the job passes no fresh seed and `gen` writes the fixed seeds
 only. The generator itself reads no ambient randomness (rule DT-1 of RFC-0015).
 
+Members of the plan: `schema`, `kind`, `fresh` (fresh seeds per tier, `pr` and `nightly`) and
+`suites`, an array of objects with `suite`, `seeds` (two hexadecimal strings) and `cases` (counts
+per tier). Fixed seed `i`, 0 or 1, of suite `S` is the SHA-256 digest of the text
+`sanguine.fuzz/S/i`. A plan with an unknown suite, with a seed outside 4 to 64 bytes, or with two
+seeds that give one file name is refused with exit code 2 before anything is written.
+
+A `signer` script uses trees of depth 1 to 4, so that it can use up its counters and a replay can
+build them. Requests are drawn most often, and `lose`, `mark_uncertain` and `exhaust` seldom,
+because they end the stateful path of a key.
+
 | Suite | Cases per seed, `pr` | Cases per seed, `nightly` |
 |---|---|---|
 | `hash`, `ntt` | 256 | 4,096 |
@@ -354,7 +364,9 @@ only. The generator itself reads no ambient randomness (rule DT-1 of RFC-0015).
 
 RISK (R-5): these counts are chosen before any timing exists. Resolution: the first differential
 issue of each milestone records measured times and adjusts the plan file; counts are data, not
-part of this RFC's contract.
+part of this RFC's contract. Measured for generation of the four M1 suites with the fixed seeds on
+macOS arm64: 7 s of processor time and 15 MB for `pr`, 108 s and 233 MB for `nightly`. The time of a
+replay is still unknown.
 
 ### Golden set
 
