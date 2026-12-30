@@ -12,6 +12,65 @@ def zetasJson : String :=
 #guard (zetasJson.splitOn "], \"q8380417\": [")[1]!.startsWith
   "1, 4808194, 3765607, 3761513, 5178923, 5496691, 5234739, 5178987, 7778734, "
 
+/-- A usage error: a message on standard error and exit code 2. -/
+def refuse (message : String) : IO UInt32 := do
+  IO.eprintln s!"sanguine-spec: {message}"
+  return 2
+
+/-- Pairs each option with its value. Only `--fresh` may occur more than once. -/
+def parseOptions (allowed : List String) : List String → Except String (List (String × String))
+  | [] => .ok []
+  | [name] => .error (if allowed.contains name then s!"{name} needs a value" else s!"unknown argument {name}")
+  | name :: value :: rest => do
+    unless allowed.contains name do throw s!"unknown argument {name}"
+    let options ← parseOptions allowed rest
+    if name ≠ "--fresh" && (options.lookup name).isSome then throw s!"{name} is given twice"
+    return (name, value) :: options
+
+def required (options : List (String × String)) (name : String) : Except String String :=
+  match options.lookup name with
+  | some value => .ok value
+  | none => .error s!"{name} is missing"
+
+def parseSeed (name value : String) : Except String ByteArray :=
+  match Sanguine.Trace.unhex value with
+  | some seed =>
+    if 1 ≤ seed.size ∧ seed.size ≤ 64 then .ok seed else .error s!"{name} takes 1 to 64 bytes of hexadecimal"
+  | none => .error s!"{name} takes 1 to 64 bytes of hexadecimal"
+
+/-- The two forms of `gen`. -/
+inductive GenRequest where
+  | suite (name : String) (seed : ByteArray) (count : Nat)
+  | plan (file tier out : String) (fresh : List ByteArray)
+
+def parseGen (args : List String) : Except String GenRequest := do
+  if args.contains "--plan" then
+    let options ← parseOptions ["--plan", "--tier", "--out", "--fresh"] args
+    let tier ← required options "--tier"
+    unless ["pr", "nightly"].contains tier do throw "--tier takes pr or nightly"
+    let fresh ← (options.filter (·.1 = "--fresh")).mapM fun (name, value) => parseSeed name value
+    return .plan (← required options "--plan") tier (← required options "--out") fresh
+  else
+    let options ← parseOptions ["--suite", "--seed", "--count"] args
+    let suite ← required options "--suite"
+    unless Sanguine.Trace.suites.contains suite do throw s!"unknown suite {suite}"
+    let seed ← parseSeed "--seed" (← required options "--seed")
+    let count ← required options "--count"
+    match count.toNat? with
+    | some n => return .suite suite seed n
+    | none => throw "--count takes a decimal number"
+
+def gen (args : List String) : IO UInt32 :=
+  match parseGen args with
+  | .error message => refuse message
+  | .ok (.suite name _ _) => refuse s!"suite {name} is not implemented yet"
+  | .ok (.plan ..) => refuse "gen --plan is not implemented yet"
+
+def golden (args : List String) : IO UInt32 :=
+  match parseOptions ["--out"] args >>= (required · "--out") with
+  | .error message => refuse message
+  | .ok _ => refuse "golden is not implemented yet"
+
 def zetas (args : List String) : IO UInt32 := do
   unless args.isEmpty do
     IO.eprintln "usage: sanguine-spec zetas"
@@ -21,7 +80,7 @@ def zetas (args : List String) : IO UInt32 := do
 
 /-- The subcommands of RFC-0015. One without an action is not implemented yet. -/
 def subcommands : List (String × Option (List String → IO UInt32)) :=
-  [("gen", none), ("golden", none), ("kat", none), ("zetas", some zetas), ("cost", none)]
+  [("gen", some gen), ("golden", some golden), ("kat", none), ("zetas", some zetas), ("cost", none)]
 
 def run (args : List String) : IO UInt32 := do
   match args.head?.bind (subcommands.lookup ·) with

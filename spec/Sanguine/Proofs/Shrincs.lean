@@ -4,7 +4,7 @@ import Sanguine.Shrincs.Signer
 to distinct leaves. -/
 
 namespace Sanguine.Proofs
-open Sanguine.Shrincs
+open Sanguine.Shrincs Sanguine.Shrincs.Signer
 
 /-- What the record of `k` guarantees about the counters still to come: none is below `n`. A key without
 a record starts at 0, so it guarantees nothing more. -/
