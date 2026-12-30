@@ -1,0 +1,227 @@
+namespace sanguine.wasm.abi
+
+// The bodies of `sg_hash`, `sg_ntt` and `sg_trace_point`. A kernel traps on a violated precondition, so everything
+// that a host chooses is checked before the call (WA-4).
+
+@derive(Copy, Eq, Show)
+enum Hash { Sha256, Sha512, Sha3_256, Sha3_512, Shake128, Shake256 }
+
+fn hash_of(alg: u32) -> Option<Hash> {
+    match alg {
+        1 => .Some(.Sha256),
+        2 => .Some(.Sha512),
+        3 => .Some(.Sha3_256),
+        4 => .Some(.Sha3_512),
+        5 => .Some(.Shake128),
+        6 => .Some(.Shake256),
+        _ => .None,
+    }
+}
+
+/// Algorithms 1 to 4 write a digest at the start of `out`. SHAKE fills `out`.
+pub fn hash(alg: u32, input: [u8], mut out: [u8]) -> i32 {
+    let .Some(h) = hash_of(alg) else { return INVALID_ARGUMENT }
+    let required = match h { .Sha256 => 32u64, .Sha3_256 => 32, .Sha512 => 64, .Sha3_512 => 64, .Shake128 => out.len(), .Shake256 => out.len() }
+    let unused = 0u32
+    let status = misuse(Arguments { capacity: out.len(), required }, mut unused)
+    if status != OK { return status }
+    match h {
+        .Sha256 => sanguine.hash.sha256_into(input, mut out[..32]),
+        .Sha512 => sanguine.hash.sha512_into(input, mut out[..64]),
+        .Sha3_256 => sanguine.hash.sha3_256_into(input, mut out[..32]),
+        .Sha3_512 => sanguine.hash.sha3_512_into(input, mut out[..64]),
+        .Shake128 => sanguine.hash.shake128(input, mut out),
+        .Shake256 => sanguine.hash.shake256(input, mut out),
+    }
+    OK
+}
+
+@derive(Copy, Eq, Show)
+enum Transform { Forward3329, Inverse3329, Multiply3329, Forward8380417, Inverse8380417 }
+
+fn transform_of(ring: u32, op: u32) -> Option<Transform> {
+    match (ring, op) {
+        (1, 1) => .Some(.Forward3329),
+        (1, 2) => .Some(.Inverse3329),
+        (1, 3) => .Some(.Multiply3329),
+        (2, 1) => .Some(.Forward8380417),
+        (2, 2) => .Some(.Inverse8380417),
+        _ => .None,
+    }
+}
+
+/// The size of a polynomial in bytes.
+fn Transform.bytes(t: Transform) -> u64 {
+    match t { .Forward3329 => 512, .Inverse3329 => 512, .Multiply3329 => 512, .Forward8380417 => 1024, .Inverse8380417 => 1024 }
+}
+
+/// Reads a polynomial modulo 3329. `false` if its size or a coefficient is outside the domain.
+fn read_3329(b: [u8], mut c: [u16; 256]) -> bool {
+    if b.len() != 512 { return false }
+    for i in 0u64..256 { c[i] = b[2 * i].to_u16() | (b[2 * i + 1].to_u16() << 8) }
+    sanguine.ntt.is_canonical_3329(c)
+}
+
+/// The same modulo 8380417. A word with the top bit set is negative and so outside the domain.
+fn read_8380417(b: [u8], mut c: [i32; 256]) -> bool {
+    if b.len() != 1024 { return false }
+    let words = std.bytes.Reader.new(b)
+    for i in 0..256 { c[i] = words.i32_le() ?? -1 }
+    sanguine.ntt.is_canonical_8380417(c)
+}
+
+/// Runs a transform on `a`, and on `b` for the product. `b` is empty otherwise. The result stands at the start of
+/// `result`. `false` if an operand is outside the domain; no kernel has run then.
+fn run_transform(t: Transform, a: [u8], b: [u8], mut result: [u8; 1024]) -> bool {
+    if t != Transform.Multiply3329 && b.len() != 0 { return false }
+    if t.bytes() == 1024 {
+        let w = [0i32; 256]
+        if !read_8380417(a, mut w) { return false }
+        if t == Transform.Forward8380417 { sanguine.ntt.forward_8380417(mut w) } else { sanguine.ntt.inverse_8380417(mut w) }
+        for i in 0u64..256 { put_u32_le(mut result, 4 * i, w[i].to_u32()) }
+        return true
+    }
+    let f = [0u16; 256]
+    if !read_3329(a, mut f) { return false }
+    if t == Transform.Multiply3329 {
+        let (g, h) = ([0u16; 256], [0u16; 256])
+        if !read_3329(b, mut g) { return false }
+        sanguine.ntt.multiply_ntts_3329(mut h, f, g)
+        f = h
+    } else if t == Transform.Forward3329 { sanguine.ntt.forward_3329(mut f) } else { sanguine.ntt.inverse_3329(mut f) }
+    for i in 0u64..256 {
+        result[2 * i] = f[i].to_u8()
+        result[2 * i + 1] = (f[i] >> 8).to_u8()
+    }
+    true
+}
+
+/// Transforms `coeffs` in place. `other` is the second operand of the product and empty otherwise.
+pub fn ntt(ring: u32, op: u32, mut coeffs: [u8], other: [u8]) -> i32 {
+    let .Some(t) = transform_of(ring, op) else { return INVALID_ARGUMENT }
+    let result = [0u8; 1024]
+    if !run_transform(t, coeffs, other, mut result) { return INVALID_ARGUMENT }
+    write_output(mut coeffs, result[..t.bytes()])
+    OK
+}
+
+/// The member of a framed record at `at`: a length of 4 bytes, then the bytes. `.None` if the input ends before.
+fn next_field(input: [u8], mut at: u64) -> Option<[u8]> from { input } {
+    let r = std.bytes.Reader.new(input[at..])
+    let .Some(len) = r.u32_le() else { return .None }
+    if len.to_u64() > r.remaining() { return .None }
+    let start = at + 4
+    at = start + len.to_u64()
+    .Some(input[start..at])
+}
+
+fn next_integer(input: [u8], mut at: u64) -> Option<u64> {
+    let .Some(b) = next_field(input, mut at) else { return .None }
+    if b.len() != 8 { return .None }
+    let r = std.bytes.Reader.new(b)
+    r.u64_le()
+}
+
+/// Writes one framed member and the count, or gives `SHORT_BUFFER` with the count that is needed.
+fn finish_record(bytes: [u8], mut out: [u8], mut written: u32) -> i32 {
+    let status = misuse(Arguments { capacity: out.len(), required: 4 + bytes.len() }, mut written)
+    if status != OK { return status }
+    put_u32_le(mut out, 0, bytes.len().to_u32())
+    write_output(mut out[4..], bytes)
+    written = (4 + bytes.len()).to_u32()
+    OK
+}
+
+/// Runs the function behind a trace point on the framed `in` members, in ascending order of their names, and writes
+/// the framed `out` members. The points of this version take no profile.
+pub fn trace_point(point: u32, profile: u32, input: [u8], mut out: [u8], mut written: u32) -> i32 {
+    if profile != 0 { return UNKNOWN_PROFILE }
+    match point {
+        101 => sha256_point(input, mut out, mut written),
+        102 => sha512_point(input, mut out, mut written),
+        103 => keccak_point(input, mut out, mut written),
+        104 => squeeze_point(input, mut out, mut written),
+        201 => transform_point(.Forward3329, input, mut out, mut written),
+        202 => transform_point(.Inverse3329, input, mut out, mut written),
+        203 => transform_point(.Multiply3329, input, mut out, mut written),
+        204 => transform_point(.Forward8380417, input, mut out, mut written),
+        205 => transform_point(.Inverse8380417, input, mut out, mut written),
+        _ => INVALID_ARGUMENT,
+    }
+}
+
+fn sha256_point(input: [u8], mut out: [u8], mut written: u32) -> i32 {
+    let at = 0u64
+    let .Some(block) = next_field(input, mut at) else { return INVALID_ARGUMENT }
+    let .Some(words) = next_field(input, mut at) else { return INVALID_ARGUMENT }
+    if block.len() != 64 || words.len() != 32 || at != input.len() { return INVALID_ARGUMENT }
+    let (state, bytes) = ([0u32; 8], [0u8; 32])
+    let from_words = std.bytes.Reader.new(words)
+    for i in 0..8 { state[i] = from_words.u32_be() ?? 0 }
+    sanguine.hash.sha256_compress(mut state, block)
+    for i in 0u64..32 { bytes[i] = (state[i >> 2] >> (24 - 8 * (i & 3)).to_u32()).to_u8() }
+    finish_record(bytes, mut out, mut written)
+}
+
+fn sha512_point(input: [u8], mut out: [u8], mut written: u32) -> i32 {
+    let at = 0u64
+    let .Some(block) = next_field(input, mut at) else { return INVALID_ARGUMENT }
+    let .Some(words) = next_field(input, mut at) else { return INVALID_ARGUMENT }
+    if block.len() != 128 || words.len() != 64 || at != input.len() { return INVALID_ARGUMENT }
+    let (state, bytes) = ([0u64; 8], [0u8; 64])
+    let from_words = std.bytes.Reader.new(words)
+    for i in 0..8 { state[i] = from_words.u64_be() ?? 0 }
+    sanguine.hash.sha512_compress(mut state, block)
+    for i in 0u64..64 { bytes[i] = (state[i >> 3] >> (56 - 8 * (i & 7))).to_u8() }
+    finish_record(bytes, mut out, mut written)
+}
+
+fn keccak_point(input: [u8], mut out: [u8], mut written: u32) -> i32 {
+    let at = 0u64
+    let .Some(lanes) = next_field(input, mut at) else { return INVALID_ARGUMENT }
+    if lanes.len() != 200 || at != input.len() { return INVALID_ARGUMENT }
+    let (state, bytes) = ([0u64; 25], [0u8; 200])
+    let from_lanes = std.bytes.Reader.new(lanes)
+    for i in 0..25 { state[i] = from_lanes.u64_le() ?? 0 }
+    sanguine.hash.keccak_f1600(mut state)
+    for i in 0u64..25 { put_u64_le(mut bytes, 8 * i, state[i]) }
+    finish_record(bytes, mut out, mut written)
+}
+
+/// One `absorb` and two `squeeze` calls, straight into `out`: `total` is chosen by the host and sizes no allocation.
+fn squeeze_point(input: [u8], mut out: [u8], mut written: u32) -> i32 {
+    let at = 0u64
+    let .Some(bits) = next_integer(input, mut at) else { return INVALID_ARGUMENT }
+    let .Some(data) = next_field(input, mut at) else { return INVALID_ARGUMENT }
+    let .Some(first) = next_integer(input, mut at) else { return INVALID_ARGUMENT }
+    let .Some(total) = next_integer(input, mut at) else { return INVALID_ARGUMENT }
+    if at != input.len() || (bits != 128 && bits != 256) || first > total { return INVALID_ARGUMENT }
+    // The framed output must have a length that `written` can hold.
+    if total > 4294967291 { return INVALID_ARGUMENT }
+    let status = misuse(Arguments { capacity: out.len(), required: 4 + total }, mut written)
+    if status != OK { return status }
+    put_u32_le(mut out, 0, total.to_u32())
+    if bits == 128 {
+        let x = sanguine.hash.Shake128.new()
+        sanguine.hash.Shake128.absorb(mut x, data)
+        sanguine.hash.Shake128.squeeze(mut x, mut out[4..4 + first])
+        sanguine.hash.Shake128.squeeze(mut x, mut out[4 + first..4 + total])
+    } else {
+        let x = sanguine.hash.Shake256.new()
+        sanguine.hash.Shake256.absorb(mut x, data)
+        sanguine.hash.Shake256.squeeze(mut x, mut out[4..4 + first])
+        sanguine.hash.Shake256.squeeze(mut x, mut out[4 + first..4 + total])
+    }
+    written = (4 + total).to_u32()
+    OK
+}
+
+fn transform_point(t: Transform, input: [u8], mut out: [u8], mut written: u32) -> i32 {
+    let at = 0u64
+    let .Some(a) = next_field(input, mut at) else { return INVALID_ARGUMENT }
+    let b = input[..0]
+    if t == Transform.Multiply3329 { b = next_field(input, mut at) ?? b }
+    let result = [0u8; 1024]
+    if at != input.len() || !run_transform(t, a, b, mut result) { return INVALID_ARGUMENT }
+    finish_record(result[..t.bytes()], mut out, mut written)
+}

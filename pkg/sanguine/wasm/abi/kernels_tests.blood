@@ -1,0 +1,187 @@
+namespace sanguine.wasm.abi
+
+fn le(x: u64, n: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..n { out.push((x >> (8 * i)).to_u8()) }
+    out
+}
+
+fn zeros(n: u64) -> Vec<u8> { Vec.filled<u8>(n, 0u8) }
+
+fn frame(fields: Vec<Vec<u8>>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for f in fields {
+        out.push_bytes(le(f.len(), 4))
+        out.push_bytes(f)
+    }
+    out
+}
+
+// A polynomial whose coefficients are the bytes of a word of `width` bytes each.
+fn poly_bytes(seed: u64, q: u64, width: u64) -> Vec<u8> {
+    let r = std.rand.seeded(seed)
+    let out: Vec<u8> = []
+    for _ in 0..256 { out.push_bytes(le(r.next() % q, width)) }
+    out
+}
+
+// `b` with the coefficient at `i` replaced.
+fn with_word(b: Vec<u8>, i: u64, x: u64, width: u64) -> Vec<u8> {
+    let out = b.clone()
+    let word = le(x, width)
+    for j in 0..width { out[width * i + j] = word[j] }
+    out
+}
+
+test "abi.hash: each algorithm equals the function it wraps, and refusals leave the buffer" {
+    let long = std.rand.stream_bytes(1, 300)
+    for input in [Vec.new<u8>(), long] {
+        let (a, b, c, d) = ([7u8; 33], [7u8; 65], [7u8; 32], [7u8; 64])
+        assert hash(1, input, mut a) == 0 && a[..32] == sanguine.hash.sha256(input)[..] && a[32] == 7
+        assert hash(2, input, mut b) == 0 && b[..64] == sanguine.hash.sha512(input)[..] && b[64] == 7
+        assert hash(3, input, mut c) == 0 && c == sanguine.hash.sha3_256(input)
+        assert hash(4, input, mut d) == 0 && d == sanguine.hash.sha3_512(input)
+        for alg in [5u32, 6] {
+            let (x, y) = ([7u8; 200], [7u8; 200])
+            assert hash(alg, input, mut x) == 0
+            if alg == 5 { sanguine.hash.shake128(input, mut y) } else { sanguine.hash.shake256(input, mut y) }
+            assert x == y
+            assert hash(alg, input, mut x[..0]) == 0 && x == y
+        }
+    }
+    let out = [7u8; 64]
+    for alg in [0u32, 7, 4294967295] { assert hash(alg, [], mut out) == -67 }
+    for (alg, size) in [(1u32, 32u64), (2, 64), (3, 32), (4, 64)] { assert hash(alg, [], mut out[..size - 1]) == -65 }
+    assert out == [7u8; 64]
+}
+
+test "abi.ntt: each transform equals the kernel it wraps" {
+    let (f, g) = (poly_bytes(1, 3329, 2), poly_bytes(2, 3329, 2))
+    let (p, q) = (sanguine.ntt.Poly3329.zero(), sanguine.ntt.Poly3329.zero())
+    for i in 0u64..256 {
+        p.c[i] = f[2 * i].to_u16() + 256 * f[2 * i + 1].to_u16()
+        q.c[i] = g[2 * i].to_u16() + 256 * g[2 * i + 1].to_u16()
+    }
+    for op in [1u32, 2, 3] {
+        let (coeffs, want, h) = (f.clone(), p.clone(), sanguine.ntt.Poly3329.zero())
+        let other = if op == 3 { g[..] } else { g[..0] }
+        assert ntt(1, op, mut coeffs, other) == 0
+        if op == 1 { sanguine.ntt.forward_3329(mut want.c) }
+        if op == 2 { sanguine.ntt.inverse_3329(mut want.c) }
+        if op == 3 {
+            sanguine.ntt.multiply_ntts_3329(mut h.c, p.c, q.c)
+            want = h.clone()
+        }
+        for i in 0u64..256 { assert coeffs[2 * i].to_u16() + 256 * coeffs[2 * i + 1].to_u16() == want.c[i] }
+    }
+    let w = poly_bytes(3, 8380417, 4)
+    let v = sanguine.ntt.Poly8380417.zero()
+    let words = std.bytes.Reader.new(w)
+    for i in 0..256 { v.c[i] = words.i32_le() ?? -1 }
+    for op in [1u32, 2] {
+        let (coeffs, want) = (w.clone(), v.clone())
+        assert ntt(2, op, mut coeffs, []) == 0
+        if op == 1 { sanguine.ntt.forward_8380417(mut want.c) } else { sanguine.ntt.inverse_8380417(mut want.c) }
+        let out = std.bytes.Reader.new(coeffs)
+        for i in 0..256 { assert (out.i32_le() ?? -1) == want.c[i] }
+    }
+}
+
+test "abi.ntt: an argument outside the domain gives -67 and leaves the coefficients" {
+    let (f, w) = (poly_bytes(1, 3329, 2), poly_bytes(3, 8380417, 4))
+    let none = Vec.new<u8>()
+    let longer = w.clone()
+    longer.push_bytes(le(0, 4))
+    for (ring, op, coeffs, other) in [
+        (3u32, 1u32, f.clone(), none.clone()), (0, 1, f.clone(), none.clone()), (1, 0, f.clone(), none.clone()), (1, 4, f.clone(), none.clone()),
+        (2, 3, w.clone(), w.clone()), (2, 3, w.clone(), none.clone()), (2, 1, longer, none.clone()), (1, 1, f[..511].to_vec(), none.clone()), (1, 1, w.clone(), none.clone()), (2, 1, f.clone(), none.clone()),
+        (1, 1, f.clone(), f.clone()), (2, 2, w.clone(), w.clone()), (1, 3, f.clone(), none.clone()), (1, 3, f.clone(), f[..510].to_vec()),
+        (1, 1, with_word(f, 0, 3329, 2), none.clone()), (1, 2, with_word(f, 255, 65535, 2), none.clone()),
+        (1, 3, f.clone(), with_word(f, 7, 3329, 2)), (1, 3, with_word(f, 7, 3329, 2), f.clone()),
+        (2, 1, with_word(w, 255, 8380417, 4), none.clone()), (2, 2, with_word(w, 0, 4294967295, 4), none.clone()), (2, 2, with_word(w, 9, 2147483648, 4), none.clone()),
+    ] {
+        let work = coeffs.clone()
+        assert ntt(ring, op, mut work, other) == -67
+        assert work == coeffs
+    }
+}
+
+// Runs a point with a buffer of exactly `size` bytes, after a check that one byte less is refused with the size.
+fn run_point(point: u32, input: Vec<u8>, size: u64) -> Vec<u8> needs { std.test.Asserts } {
+    let (out, written) = (Vec.filled<u8>(size, 7u8), 99u32)
+    assert trace_point(point, 0, input, mut out[..size - 1], mut written) == -65
+    assert written.to_u64() == size && out == Vec.filled<u8>(size, 7u8)
+    written = 99
+    assert trace_point(point, 0, input, mut out, mut written) == 0
+    assert written.to_u64() == size
+    out
+}
+
+test "abi.trace_point: each point frames the result of its kernel" {
+    // The block of an empty message on the initial values gives its digest.
+    let (iv256, iv512) = (Vec.new<u8>(), Vec.new<u8>())
+    for x in sanguine.hash.SHA256_INITIAL { iv256.push_u32_be(x) }
+    for x in sanguine.hash.SHA512_INITIAL { iv512.push_u64_be(x) }
+    let (b64, b128) = (Vec.filled<u8>(64, 0u8), Vec.filled<u8>(128, 0u8))
+    b64[0] = 128
+    b128[0] = 128
+    assert run_point(101, frame([b64.clone(), iv256.clone()]), 36) == frame([sanguine.hash.sha256([])[..].to_vec()])
+    assert run_point(102, frame([b128.clone(), iv512.clone()]), 68) == frame([sanguine.hash.sha512([])[..].to_vec()])
+    // The padded empty message of SHA3-256 is the state 06 .. 80 over a rate of 136 bytes.
+    let lanes = Vec.filled<u8>(200, 0u8)
+    lanes[0] = 6
+    lanes[135] = 128
+    let state = [0u64; 25]
+    state[0] = 6
+    state[16] = 0x8000000000000000
+    sanguine.hash.keccak_f1600(mut state)
+    let permuted: Vec<u8> = []
+    for x in state { permuted.push_u64_le(x) }
+    assert permuted[..32] == sanguine.hash.sha3_256([])[..]
+    assert run_point(103, frame([lanes]), 204) == frame([permuted])
+    let data = std.rand.stream_bytes(5, 200)
+    for bits in [128u64, 256] {
+        for first in [0u64, 1, 168, 300] {
+            let want = Vec.filled<u8>(300, 0u8)
+            if bits == 128 { sanguine.hash.shake128(data, mut want) } else { sanguine.hash.shake256(data, mut want) }
+            assert run_point(104, frame([le(bits, 8), data.clone(), le(first, 8), le(300, 8)]), 304) == frame([want])
+        }
+    }
+    let (f, g, w) = (poly_bytes(1, 3329, 2), poly_bytes(2, 3329, 2), poly_bytes(3, 8380417, 4))
+    for (point, ring, op, a, b) in [(201u32, 1u32, 1u32, f.clone(), Vec.new<u8>()), (202, 1, 2, f.clone(), Vec.new<u8>()), (203, 1, 3, f.clone(), g.clone()), (204, 2, 1, w.clone(), Vec.new<u8>()), (205, 2, 2, w.clone(), Vec.new<u8>())] {
+        let want = a.clone()
+        assert ntt(ring, op, mut want, b) == 0
+        let fields: Vec<Vec<u8>> = [a.clone()]
+        if op == 3 { fields.push(b.clone()) }
+        assert run_point(point, frame(fields), 4 + a.len()) == frame([want])
+    }
+}
+
+test "abi.trace_point: a refused record writes nothing" {
+    let (f, w) = (poly_bytes(1, 3329, 2), poly_bytes(3, 8380417, 4))
+    let sound = frame([zeros(64), zeros(32)])
+    let trailing = sound.clone()
+    trailing.push(0)
+    let big = 18446744073709551615u64
+    for (point, input) in [
+        (0u32, sound.clone()), (105, sound.clone()), (206, frame([f.clone()])), (4294967295, sound.clone()),
+        (101, frame([zeros(64), zeros(31)])), (101, frame([zeros(63), zeros(32)])), (101, trailing), (101, sound[..99].to_vec()), (101, sound[..3].to_vec()), (101, Vec.new<u8>()), (101, frame([zeros(64)])),
+        (102, frame([zeros(128), zeros(63)])), (102, frame([zeros(127), zeros(64)])), (103, frame([zeros(199)])), (103, frame([zeros(200), zeros(0)])),
+        (104, frame([le(127, 8), zeros(0), le(0, 8), le(1, 8)])), (104, frame([le(128, 8), zeros(0), le(2, 8), le(1, 8)])),
+        (104, frame([le(128, 4), zeros(0), le(0, 8), le(1, 8)])), (104, frame([with_word(zeros(9), 0, 128, 1), zeros(0), le(0, 8), le(1, 8)])), (104, frame([le(128, 8), zeros(0), le(big, 8), le(big, 8)])),
+        (104, frame([le(128, 8), zeros(0), le(0, 8), le(4294967292, 8)])), (104, frame([le(128, 8), zeros(0), le(0, 8)])),
+        (201, frame([with_word(f, 3, 3329, 2)])), (202, frame([with_word(f, 3, 3329, 2)])), (201, frame([f.clone(), f.clone()])), (201, frame([w.clone()])),
+        (203, frame([f.clone()])), (203, frame([f.clone(), with_word(f, 3, 3329, 2)])),
+        (204, frame([with_word(w, 3, 8380417, 4)])), (205, frame([with_word(w, 3, 8380417, 4)])), (204, frame([f.clone()])),
+    ] {
+        let (out, written) = ([7u8; 1100], 99u32)
+        assert trace_point(point, 0, input, mut out, mut written) == -67
+        assert out == [7u8; 1100] && written == 99
+        assert trace_point(point, 0x0101, input, mut out, mut written) == -66
+        assert out == [7u8; 1100] && written == 99
+    }
+    // The largest output that `written` can count needs a buffer, and none is allocated for it.
+    let (out, written) = ([7u8; 8], 99u32)
+    assert trace_point(104, 0, frame([le(128, 8), zeros(0), le(0, 8), le(4294967291, 8)]), mut out, mut written) == -65
+    assert written == 4294967295 && out == [7u8; 8]
+}

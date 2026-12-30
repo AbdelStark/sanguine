@@ -1,0 +1,15 @@
+namespace sanguine.wasm
+
+/// Algorithms 1 SHA-256, 2 SHA-512, 3 SHA3-256, 4 SHA3-512, 5 SHAKE128, 6 SHAKE256.
+@export("sg_hash")
+pub fn hash(alg: u32, input: [u8], mut out: [u8]) -> i32 { sanguine.wasm.abi.hash(alg, input, mut out) }
+
+/// Rings 1 (q = 3329) and 2 (q = 8380417). Transforms 1 forward, 2 inverse, 3 pointwise product (ring 1 only).
+@export("sg_ntt")
+pub fn ntt(ring: u32, op: u32, mut coeffs: [u8], other: [u8]) -> i32 { sanguine.wasm.abi.ntt(ring, op, mut coeffs, other) }
+
+/// Runs the function behind one trace point of RFC-0016.
+@export("sg_trace_point")
+pub fn trace_point(point: u32, profile: u32, input: [u8], mut out: [u8], mut written: u32) -> i32 {
+    sanguine.wasm.abi.trace_point(point, profile, input, mut out, mut written)
+}
