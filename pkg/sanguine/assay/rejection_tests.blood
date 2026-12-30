@@ -1,0 +1,18 @@
+namespace sanguine.assay
+
+test "assay.class_total: each of the ten variants has the class of the table" {
+    let table: Vec<(Rejection, Class)> = [
+        (.PublicKeyLength { got: 1, want: 2 }, .Length),
+        (.SecretKeyLength { got: 1, want: 2 }, .Length),
+        (.CiphertextLength { got: 1, want: 2 }, .Length),
+        (.SignatureLength { got: 1, min: 2, max: 3 }, .Length),
+        (.EncapsKeyModulus { coefficient: 1 }, .Encoding),
+        (.DecapsKeyHash, .Encoding),
+        (.SecretKeyInconsistent, .Encoding),
+        (.ContextLength { got: 256 }, .Range),
+        (.StructureShape { shape: 2 }, .Structure),
+        (.StructureDepth { shape: 1, depth: 21 }, .Structure),
+    ]
+    assert table.len() == 10
+    for (why, class) in table { assert Rejection.class(why) == class }
+}

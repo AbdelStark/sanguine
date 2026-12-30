@@ -117,7 +117,7 @@ Eight theorems are proved, about the **models**: both NTTs invert, ML-KEM decaps
 
 | Directory | Contents |
 |---|---|
-| `pkg/sanguine/` | The library: `hash`, `ntt`, `dialysis` (secrets), `assay` (test harness), `wasm` |
+| `pkg/sanguine/` | The library: `hash`, `ntt`, `dialysis` (secrets), `pulse` (profiles), `assay` (rejections, and the test harness in `assay/harness`), `wasm` |
 | `spec/` | Lean 4 models and proofs |
 | `vectors/` | Golden traces, and the lock file of the NIST vectors |
 | `tests/` | Programs that must not compile, and tests of the gates |
