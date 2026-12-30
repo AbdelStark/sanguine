@@ -1,0 +1,56 @@
+namespace sanguine.mldsa.derand
+
+// What an algorithm computes beside its outputs. FIPS 204 section 3.6.3 lets none of it survive, so the whole record is
+// wiped, with its public parts. It is linear: the compiler refuses a path that does not end in `destroy` (MD-6).
+priv linear struct Workspace {
+    // The matrix, row by row, in the NTT domain.
+    matrix: Vec<i32>
+    s1: Vec<i32>
+    s2: Vec<i32>
+    t0: Vec<i32>
+    t1: Vec<i32>
+    // `s1` in the NTT domain.
+    s1_hat: Vec<i32>
+    // One polynomial each: a product, and the sum of a row.
+    product: Vec<i32>
+    sum: Vec<i32>
+    // `rho || rho' || K`.
+    seeds: Vec<u8>
+    // The hash of the public key.
+    tr: Vec<u8>
+}
+
+priv fn new_workspace(params: sanguine.mldsa.Params) -> Workspace {
+    let (k, l) = (256 * params.k, 256 * params.l)
+    Workspace {
+        matrix: Vec.filled<i32>(k * params.l, 0i32)
+        s1: Vec.filled<i32>(l, 0i32)
+        s2: Vec.filled<i32>(k, 0i32)
+        t0: Vec.filled<i32>(k, 0i32)
+        t1: Vec.filled<i32>(k, 0i32)
+        s1_hat: Vec.filled<i32>(l, 0i32)
+        product: Vec.filled<i32>(256, 0i32)
+        sum: Vec.filled<i32>(256, 0i32)
+        seeds: Vec.filled<u8>(128, 0u8)
+        tr: Vec.filled<u8>(64, 0u8)
+    }
+}
+
+// Apart from `destroy`, so that a test can read the cells after the wipe.
+priv fn wipe(mut w: Workspace) {
+    sanguine.dialysis.scrub_i32(mut w.matrix)
+    sanguine.dialysis.scrub_i32(mut w.s1)
+    sanguine.dialysis.scrub_i32(mut w.s2)
+    sanguine.dialysis.scrub_i32(mut w.t0)
+    sanguine.dialysis.scrub_i32(mut w.t1)
+    sanguine.dialysis.scrub_i32(mut w.s1_hat)
+    sanguine.dialysis.scrub_i32(mut w.product)
+    sanguine.dialysis.scrub_i32(mut w.sum)
+    sanguine.dialysis.scrub_bytes(mut w.seeds)
+    sanguine.dialysis.scrub_bytes(mut w.tr)
+}
+
+priv fn destroy(move w: Workspace) {
+    wipe(mut w)
+    let Workspace { .. } = move w
+}

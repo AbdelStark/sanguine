@@ -1,0 +1,55 @@
+namespace sanguine.mldsa.derand
+
+/// FIPS 204 Algorithm 6, ML-DSA.KeyGen_internal. After a fault both outputs are zero.
+pub fn keygen(params: sanguine.mldsa.Params, xi: [u8], mut pk: [u8], mut sk: [u8]) fails { sanguine.Fault } { keygen_core(params, xi, mut pk, mut sk, standard_limits())? }
+
+priv fn keygen_core(params: sanguine.mldsa.Params, xi: [u8], mut pk: [u8], mut sk: [u8], limits: Limits) fails { sanguine.Fault }
+    requires xi.len() == 32 && pk.len() == sanguine.mldsa.Params.pk_len(params) && sk.len() == sanguine.mldsa.Params.sk_len(params)
+{
+    let w = new_workspace(params)
+    defer { destroy(move w) }
+    errdefer {
+        sanguine.dialysis.scrub_bytes(mut pk)
+        sanguine.dialysis.scrub_bytes(mut sk)
+    }
+    keygen_body(params, xi, mut w, mut pk, mut sk, limits)?
+}
+
+priv fn keygen_body(params: sanguine.mldsa.Params, xi: [u8], mut w: Workspace, mut pk: [u8], mut sk: [u8], limits: Limits) fails { sanguine.Fault } {
+    // Line 1. The bytes `k` and `l` keep the parameter sets apart.
+    let xof = sanguine.hash.Shake256.new()
+    sanguine.hash.Shake256.absorb(mut xof, xi)
+    sanguine.hash.Shake256.absorb(mut xof, [params.k.to_u8(), params.l.to_u8()])
+    sanguine.hash.Shake256.squeeze(mut xof, mut w.seeds)
+    sanguine.hash.Shake256.wipe(mut xof)
+    expand_a_core(params, w.seeds[..32], mut w.matrix, limits)?
+    expand_s_core(params, w.seeds[32..96], mut w.s1, mut w.s2, limits)?
+    for i in 0..256 * params.l { w.s1_hat[i] = w.s1[i] }
+    forward_vector(mut w.s1_hat)
+    // Lines 5 and 6: `t = A s1 + s2`, one row at a time.
+    for i in 0..params.k {
+        let (at, to) = (256 * i, 256 * (i + 1))
+        matrix_row(params, w.matrix, i, w.s1_hat, mut w.product, mut w.sum)
+        sanguine.ntt.inverse_8380417(mut w.sum)
+        sanguine.ntt.add_assign_8380417(mut w.sum, w.s2[at..to])
+        power2round(w.sum, mut w.t1[at..to], mut w.t0[at..to])
+    }
+    pk_encode(params, w.seeds[..32], w.t1, mut pk)
+    sanguine.hash.shake256(pk, mut w.tr)
+    sk_encode(params, w.seeds[..32], w.seeds[96..], w.tr, w.s1, w.s2, w.t0, mut sk)
+}
+
+// The NTT of each polynomial of a vector.
+priv fn forward_vector(mut v: [i32]) {
+    for i in 0..v.len() >> 8 { sanguine.ntt.forward_8380417(mut v[256 * i..256 * (i + 1)]) }
+}
+
+// The product of row `i` of the matrix with the vector `v`, in the NTT domain.
+priv fn matrix_row(params: sanguine.mldsa.Params, matrix: [i32], i: u64, v: [i32], mut product: [i32], mut sum: [i32]) {
+    for n in 0..256 { sum[n] = 0 }
+    for j in 0..params.l {
+        let at = 256 * (params.l * i + j)
+        sanguine.ntt.multiply_ntt_8380417(mut product, matrix[at..at + 256], v[256 * j..256 * (j + 1)])
+        sanguine.ntt.add_assign_8380417(mut sum, product)
+    }
+}
