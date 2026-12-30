@@ -49,3 +49,56 @@ pub fn is_canonical_3329(f: [u16]) -> bool {
     for x in f { if x >= 3329u16 { outside = outside + 1 } }
     outside == 0
 }
+
+// FIPS 203 Algorithm 9.
+pub fn forward_3329(mut f: [u16]) requires f.len() == 256 {
+    let i = 1u64
+    let len = 128u64
+    while len >= 2 {
+        let start = 0u64
+        while start < 256 {
+            let zeta = ZETAS_3329[i]
+            i = i + 1
+            for j in start..start + len {
+                let t = mul_3329(zeta, f[j + len])
+                f[j + len] = sub_3329(f[j], t)
+                f[j] = add_3329(f[j], t)
+            }
+            start = start + (len << 1)
+        }
+        len = len >> 1
+    }
+}
+
+// FIPS 203 Algorithm 10. 3303 is the inverse of 128.
+pub fn inverse_3329(mut f: [u16]) requires f.len() == 256 {
+    let i = 127u64
+    let len = 2u64
+    while len <= 128 {
+        let start = 0u64
+        while start < 256 {
+            let zeta = ZETAS_3329[i]
+            i = i - 1
+            for j in start..start + len {
+                let t = f[j]
+                f[j] = add_3329(t, f[j + len])
+                f[j + len] = mul_3329(zeta, sub_3329(f[j + len], t))
+            }
+            start = start + (len << 1)
+        }
+        len = len << 1
+    }
+    for j in 0..256 { f[j] = mul_3329(f[j], 3303u16) }
+}
+
+// FIPS 203 Algorithms 11 and 12. The pairs 2i and 2i + 1 use the roots z and -z.
+pub fn multiply_ntts_3329(mut h: [u16], a: [u16], b: [u16]) requires h.len() == 256 && a.len() == 256 && b.len() == 256 {
+    for i in 0u64..64 {
+        let z = ZETAS_3329[64 + i]
+        let k = i << 2
+        h[k] = add_3329(mul_3329(a[k], b[k]), mul_3329(mul_3329(a[k + 1], b[k + 1]), z))
+        h[k + 1] = add_3329(mul_3329(a[k], b[k + 1]), mul_3329(a[k + 1], b[k]))
+        h[k + 2] = sub_3329(mul_3329(a[k + 2], b[k + 2]), mul_3329(mul_3329(a[k + 3], b[k + 3]), z))
+        h[k + 3] = add_3329(mul_3329(a[k + 2], b[k + 3]), mul_3329(a[k + 3], b[k + 2]))
+    }
+}

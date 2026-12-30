@@ -41,3 +41,41 @@ test "ntt.is_canonical: 3328 is the largest residue modulo 3329, at every positi
         f[i] = 3328
     }
 }
+
+// The product in Z_3329[X]/(X^256 + 1), from its definition.
+fn schoolbook_3329(a: Poly3329, b: Poly3329) -> Poly3329 {
+    let sums = [0u64; 256]
+    for i in 0u64..256 {
+        for j in 0u64..256 {
+            let p = a.c[i].to_u64() * b.c[j].to_u64()
+            if i + j < 256 { sums[i + j] = sums[i + j] + p } else { sums[i + j - 256] = sums[i + j - 256] + 3329 * 3329 - p }
+        }
+    }
+    let h = Poly3329.zero()
+    for i in 0..256 { h.c[i] = (sums[i] % 3329).to_u16() }
+    h
+}
+
+fn transform_product_3329(a: Poly3329, b: Poly3329) -> Poly3329 {
+    let (x, y, h) = (a.clone(), b.clone(), Poly3329.zero())
+    forward_3329(mut x.c)
+    forward_3329(mut y.c)
+    multiply_ntts_3329(mut h.c, x.c, y.c)
+    inverse_3329(mut h.c)
+    h
+}
+
+test "ntt.multiply.schoolbook: the transforms modulo 3329 multiply polynomials" {
+    for seed in 0u64..100 {
+        let (a, b) = (random_3329(seed), random_3329(seed + 1000))
+        assert transform_product_3329(a, b).c == schoolbook_3329(a, b).c
+    }
+    let top = Poly3329 { c: [3328; 256] }
+    assert transform_product_3329(top, top).c == schoolbook_3329(top, top).c
+    // X^255 * X^255 = X^510 = -X^254.
+    let last = Poly3329.zero()
+    last.c[255] = 1
+    let expected = Poly3329.zero()
+    expected.c[254] = 3328
+    assert transform_product_3329(last, last).c == expected.c
+}
