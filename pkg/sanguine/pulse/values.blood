@@ -1,0 +1,16 @@
+namespace sanguine.pulse
+
+// `P` is the profile. It has no value: it stops a key of one profile from meeting a ciphertext of another. The fields
+// are private, so a value comes only from this namespace (PD-5).
+
+/// The public key of a profile, in the encoding of its standard.
+pub struct PublicKey<P> { priv bytes: Vec<u8> }
+
+/// The secret key of a profile, in the encoding of its standard.
+pub linear struct SecretKey<P> { priv cell: sanguine.dialysis.WholeBlood }
+
+/// The ciphertext of a key-encapsulation profile.
+pub struct Ciphertext<P> { priv bytes: Vec<u8> }
+
+/// The `SHARED_SECRET_BYTES` bytes that both sides of an encapsulation obtain.
+pub linear struct SharedSecret { priv cell: sanguine.dialysis.WholeBlood }
