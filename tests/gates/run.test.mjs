@@ -72,3 +72,4 @@ test("no gate at all passes; an unknown gate and a malformed fixture cannot run"
   assert.equal(run({}, ["other"]), 2);
   assert.equal(run({ "tests/gates/sample/bad/expect": "1\n" }), 2);
 });
+// probe
