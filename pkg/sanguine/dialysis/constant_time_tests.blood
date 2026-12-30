@@ -1,0 +1,59 @@
+namespace sanguine.dialysis
+
+test "dialysis.ct_eq: 1 for equal strings, 0 for one bit or one byte of difference" {
+    let a = std.rand.stream_bytes(1, 33)
+    assert ct_eq(a, a.clone()) == 1
+    for i in [0u64, 16, 32] {
+        for bit in 0u8..8 {
+            let b = std.rand.stream_bytes(1, 33)
+            b[i] = b[i] ^ (1u8 << bit)
+            assert ct_eq(a, b) == 0
+        }
+    }
+    // Two equal differences do not cancel.
+    assert ct_eq([1u8, 2, 3], [5u8, 2, 7]) == 0
+    assert ct_eq([1u8, 2, 3], [1u8, 2]) == 0
+    assert ct_eq([1u8, 2], [1u8, 2, 3]) == 0
+    assert ct_eq([], []) == 1
+}
+
+test "dialysis.ct_select_bytes: the low bit alone selects" {
+    let a: [u8; 4] = [0x00, 0xff, 0x5a, 0x01]
+    let b: [u8; 4] = [0xff, 0x00, 0xc3, 0x80]
+    for (bit, want) in [(1u8, a), (0u8, b), (0xffu8, a), (0xfeu8, b)] {
+        let dst: [u8; 4] = [0x77; 4]
+        ct_select_bytes(bit, mut dst, a, b)
+        assert dst == want
+    }
+}
+
+test "dialysis.ct_lt_mask: comparisons at the ends of the range, and both masks" {
+    assert ct_lt_u32(3, 4) == 1
+    assert ct_lt_u32(4, 4) == 0
+    assert ct_lt_u32(4, 3) == 0
+    assert ct_lt_u32(0xffffffff, 0) == 0
+    assert ct_lt_u32(0, 0xffffffff) == 1
+    assert ct_mask_u32(1) == 0xffffffff
+    assert ct_mask_u32(0) == 0
+    assert ct_mask_u32(0xfffffffe) == 0
+}
+
+test "dialysis.ct_model: the helpers agree with their branching models" {
+    verify.property(seed: 63, trials: 500) { mut t =>
+        let a = t.bytes(64)
+        // Half of the pairs differ in one byte at most, so that both answers occur.
+        let b = if t.bool() { t.bytes(64) } else { a.clone() }
+        if b.len() > 0 && t.bool() { b[t.pick(b.len())] = t.pick(256).to_u8() }
+        let equal = (ct_eq(a, b) == 1) == (a == b)
+
+        let other = a.clone()
+        for i in 0..other.len() { other[i] = t.pick(256).to_u8() }
+        let bit = t.pick(256).to_u8()
+        let dst = Vec.filled<u8>(a.len(), 0u8)
+        ct_select_bytes(bit, mut dst, a, other)
+        let selected = if bit % 2 == 1 { dst == a } else { dst == other }
+
+        let (x, y) = (t.pick_any().to_u32(), t.pick_any().to_u32())
+        equal && selected && (ct_lt_u32(x, y) == 1) == (x < y)
+    }
+}

@@ -1,0 +1,31 @@
+namespace sanguine.dialysis
+
+// Comparison and selection without a branch on contents (CT-1 and CT-4). This holds for the source. The compiler may
+// still emit a branch, and nothing here is measured (limit L8 of RFC-0004). The arithmetic wraps on purpose: checked
+// arithmetic would trap.
+
+/// 1 if `a` and `b` have equal lengths and contents, else 0. Lengths are public, so unequal ones return at once.
+@overflow(wrap)
+pub fn ct_eq(a: [u8], b: [u8]) -> u8 {
+    if a.len() != b.len() { return 0 }
+    let acc = 0u8
+    for i in 0..a.len() { acc = acc | (a[i] ^ b[i]) }
+    let wide = acc.to_u32()
+    (((wide | (0u32 - wide)) >> 31u32) ^ 1u32).to_u8()
+}
+
+/// Copies `a` to `dst` if the low bit of `bit` is 1, else `b`. No other bit is read. The three lengths are public and
+/// must be equal: a shorter `a` or `b` traps.
+@overflow(wrap)
+pub fn ct_select_bytes(bit: u8, mut dst: [u8], a: [u8], b: [u8]) {
+    let mask = 0u8 - (bit & 1u8)
+    for i in 0..dst.len() { dst[i] = (a[i] & mask) | (b[i] & (mask ^ 0xffu8)) }
+}
+
+/// 1 if `a < b`, else 0.
+@overflow(wrap)
+pub fn ct_lt_u32(a: u32, b: u32) -> u32 { ((a.to_u64() - b.to_u64()) >> 63u64).to_u32() }
+
+/// `0xffffffff` if the low bit of `bit` is 1, else 0.
+@overflow(wrap)
+pub fn ct_mask_u32(bit: u32) -> u32 { 0u32 - (bit & 1u32) }
