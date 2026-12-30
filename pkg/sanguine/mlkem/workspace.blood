@@ -6,6 +6,19 @@ priv linear struct Workspace {
     // The matrix, row by row. It is apart from the rest, because the bodies read it while they write the rest.
     matrix: Vec<u16>
     scratch: Scratch
+    kem: KemCells
+}
+
+// What ML-KEM adds to K-PKE.
+priv struct KemCells {
+    // `m || H(ek)`.
+    message: Vec<u8>
+    // `K || r`, which is `G` of the message.
+    pair: Vec<u8>
+    // The key of an implicit rejection.
+    reject: Vec<u8>
+    // The ciphertext of the second encryption.
+    ct: Vec<u8>
 }
 
 priv struct Scratch {
@@ -26,7 +39,8 @@ priv struct Scratch {
 }
 
 // `polys` is the number of matrix entries: `k * k`, or 0 for an algorithm without a matrix.
-priv fn new_workspace(k: u64, polys: u64) -> Workspace {
+priv fn new_workspace(params: sanguine.mlkem.Params, polys: u64) -> Workspace {
+    let k = params.k
     let scratch = Scratch {
         secret: Vec.filled<u16>(256 * k, 0u16)
         operand: Vec.filled<u16>(256 * k, 0u16)
@@ -37,12 +51,18 @@ priv fn new_workspace(k: u64, polys: u64) -> Workspace {
         seeds: Vec.filled<u8>(64, 0u8)
         prf: Vec.filled<u8>(192, 0u8)
     }
-    Workspace { matrix: Vec.filled<u16>(256 * polys, 0u16), scratch }
+    let kem = KemCells {
+        message: Vec.filled<u8>(64, 0u8)
+        pair: Vec.filled<u8>(64, 0u8)
+        reject: Vec.filled<u8>(32, 0u8)
+        ct: Vec.filled<u8>(sanguine.mlkem.Params.ct_len(params), 0u8)
+    }
+    Workspace { matrix: Vec.filled<u16>(256 * polys, 0u16), scratch, kem }
 }
 
 // Apart from `destroy`, so that a test can read the cells after the wipe.
-priv fn drain(move w: Workspace) -> (Vec<u16>, Scratch) {
-    let Workspace { matrix, scratch } = move w
+priv fn drain(move w: Workspace) -> (Vec<u16>, Scratch, KemCells) {
+    let Workspace { matrix, scratch, kem } = move w
     sanguine.dialysis.scrub_u16(mut matrix)
     sanguine.dialysis.scrub_u16(mut scratch.secret)
     sanguine.dialysis.scrub_u16(mut scratch.operand)
@@ -52,7 +72,11 @@ priv fn drain(move w: Workspace) -> (Vec<u16>, Scratch) {
     sanguine.dialysis.scrub_bytes(mut scratch.input)
     sanguine.dialysis.scrub_bytes(mut scratch.seeds)
     sanguine.dialysis.scrub_bytes(mut scratch.prf)
-    (matrix, scratch)
+    sanguine.dialysis.scrub_bytes(mut kem.message)
+    sanguine.dialysis.scrub_bytes(mut kem.pair)
+    sanguine.dialysis.scrub_bytes(mut kem.reject)
+    sanguine.dialysis.scrub_bytes(mut kem.ct)
+    (matrix, scratch, kem)
 }
 
 priv fn destroy(move w: Workspace) { let _ = drain(move w) }

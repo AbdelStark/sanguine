@@ -1,0 +1,96 @@
+namespace sanguine.mlkem.derand
+
+// The internal functions of ML-KEM, FIPS 203 section 6. The randomness is an argument, so they are for the facade and for
+// tests. An application uses `sanguine.marrow` and `sanguine.pulse`.
+
+/// FIPS 203 Algorithm 16. After a fault both outputs are zero.
+pub fn keygen(params: sanguine.mlkem.Params, d: [u8], z: [u8], mut ek: [u8], mut dk: [u8]) fails { sanguine.Fault } {
+    keygen_core(params, d, z, mut ek, mut dk, sanguine.mlkem.MLKEM_SAMPLE_NTT_MAX_BYTES)?
+}
+
+/// FIPS 203 Algorithm 17. After a fault both outputs are zero.
+pub fn encaps(params: sanguine.mlkem.Params, ek: [u8], m: [u8], mut ct: [u8], mut ss: [u8]) fails { sanguine.Fault } {
+    encaps_core(params, ek, m, mut ct, mut ss, sanguine.mlkem.MLKEM_SAMPLE_NTT_MAX_BYTES)?
+}
+
+/// FIPS 203 Algorithm 18. A ciphertext that does not belong to the key gives `J(z || ct)`, and nothing tells the caller
+/// (MK-1). The one fault depends on the key alone, never on the ciphertext (MK-2). After it `ss` is zero.
+pub fn decaps(params: sanguine.mlkem.Params, dk: [u8], ct: [u8], mut ss: [u8]) fails { sanguine.Fault } {
+    decaps_core(params, dk, ct, mut ss, sanguine.mlkem.MLKEM_SAMPLE_NTT_MAX_BYTES)?
+}
+
+/// The hash check of FIPS 203 section 7.3: whether the hash in a decapsulation key is that of the encapsulation key in
+/// it. Both are public.
+pub fn embedded_hash_matches(params: sanguine.mlkem.Params, dk: [u8]) -> bool requires dk.len() == sanguine.mlkem.Params.dk_len(params) {
+    let at = 768 * params.k + 32
+    sanguine.hash.sha3_256(dk[384 * params.k..at])[..] == dk[at..at + 32]
+}
+
+// The secret intermediates are in the workspace of `kpke_keygen_core`. This adds copies of outputs and of `z`.
+priv fn keygen_core(params: sanguine.mlkem.Params, d: [u8], z: [u8], mut ek: [u8], mut dk: [u8], limit: u64) fails { sanguine.Fault }
+    requires d.len() == 32 && z.len() == 32 && ek.len() == sanguine.mlkem.Params.ek_len(params) && dk.len() == sanguine.mlkem.Params.dk_len(params)
+{
+    errdefer { sanguine.dialysis.scrub_bytes(mut dk) }
+    let at = 384 * params.k
+    kpke_keygen_core(params, d, mut ek, mut dk[..at], limit)?
+    for i in 0..ek.len() { dk[at + i] = ek[i] }
+    let hash = sanguine.hash.sha3_256(ek)
+    for i in 0u64..32 {
+        dk[2 * at + 32 + i] = hash[i]
+        dk[2 * at + 64 + i] = z[i]
+    }
+}
+
+priv fn encaps_core(params: sanguine.mlkem.Params, ek: [u8], m: [u8], mut ct: [u8], mut ss: [u8], limit: u64) fails { sanguine.Fault }
+    requires ek.len() == sanguine.mlkem.Params.ek_len(params) && m.len() == 32 && ct.len() == sanguine.mlkem.Params.ct_len(params) && ss.len() == 32
+{
+    let w = new_workspace(params, params.k * params.k)
+    defer { destroy(move w) }
+    errdefer {
+        sanguine.dialysis.scrub_bytes(mut ct)
+        sanguine.dialysis.scrub_bytes(mut ss)
+    }
+    expand_matrix_core(params.k, ek[384 * params.k..], mut w.matrix, limit)?
+    encaps_body(params, ek, m, mut w, mut ct, mut ss)
+}
+
+// Steps 1 and 2 of RFC-0009. The matrix comes from `rho` in the key, before the ciphertext is read.
+priv fn decaps_core(params: sanguine.mlkem.Params, dk: [u8], ct: [u8], mut ss: [u8], limit: u64) fails { sanguine.Fault }
+    requires dk.len() == sanguine.mlkem.Params.dk_len(params) && ct.len() == sanguine.mlkem.Params.ct_len(params) && ss.len() == 32
+{
+    let w = new_workspace(params, params.k * params.k)
+    defer { destroy(move w) }
+    errdefer { sanguine.dialysis.scrub_bytes(mut ss) }
+    let at = 768 * params.k
+    expand_matrix_core(params.k, dk[at..at + 32], mut w.matrix, limit)?
+    decaps_body(params, dk, ct, mut w, mut ss)
+}
+
+priv fn encaps_body(params: sanguine.mlkem.Params, ek: [u8], m: [u8], mut w: Workspace, mut ct: [u8], mut ss: [u8]) {
+    let hash = sanguine.hash.sha3_256(ek)
+    for i in 0u64..32 {
+        w.kem.message[i] = m[i]
+        w.kem.message[32 + i] = hash[i]
+    }
+    sanguine.hash.sha3_512_into(w.kem.message, mut w.kem.pair)
+    encrypt_body(params, w.matrix, ek, m, w.kem.pair[32..], mut w.scratch, mut ct)
+    for i in 0..32 { ss[i] = w.kem.pair[i] }
+}
+
+// Steps 3 to 8 of RFC-0009. None can fail, and none depends on whether the ciphertexts are equal.
+priv fn decaps_body(params: sanguine.mlkem.Params, dk: [u8], ct: [u8], mut w: Workspace, mut ss: [u8]) {
+    let at = 768 * params.k
+    let ek = dk[384 * params.k..at + 32]
+    decrypt_body(params, dk[..384 * params.k], ct, mut w.scratch, mut w.kem.message[..32])
+    for i in 0u64..32 { w.kem.message[32 + i] = dk[at + 32 + i] }
+    sanguine.hash.sha3_512_into(w.kem.message, mut w.kem.pair)
+    let j = sanguine.hash.Shake256.new()
+    sanguine.hash.Shake256.absorb(mut j, dk[at + 64..])
+    sanguine.hash.Shake256.absorb(mut j, ct)
+    sanguine.hash.Shake256.squeeze(mut j, mut w.kem.reject)
+    sanguine.hash.Shake256.wipe(mut j)
+    encrypt_body(params, w.matrix, ek, w.kem.message[..32], w.kem.pair[32..], mut w.scratch, mut w.kem.ct)
+    // FIPS 203 section 6.3: the result of the comparison is not returned, stored or branched on.
+    let bit = sanguine.dialysis.ct_eq(ct, w.kem.ct)
+    sanguine.dialysis.ct_select_bytes(bit, mut ss, w.kem.pair[..32], w.kem.reject)
+}

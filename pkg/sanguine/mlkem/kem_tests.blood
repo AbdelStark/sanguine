@@ -1,0 +1,170 @@
+namespace sanguine.mlkem.derand
+
+struct KemRecord { params: sanguine.mlkem.Params, d: str, z: str, m: str, ek: str, dk: str, ct: str, ss: str, total: str }
+
+// The records `mlkem.keygen` and `mlkem.encaps` of cases 0 to 2 of the golden file, which `Sanguine.MlKem.keyGenInternal`
+// and `encapsInternal` wrote. Keys and ciphertexts are given by their SHA-256. `total` is described at its test.
+fn kem_records() -> Vec<KemRecord> {
+    [
+        KemRecord {
+            params: sanguine.mlkem.ml_kem_512()
+            d: "d41fcb074045913ee07750a8b54caa722c7b31a96f691d848785b0efe6e9f47c"
+            z: "1e84d7305017afec924819e9dbdbb76b97f5074567a856ebeb4fea02aa16f939"
+            m: "b54541325d82db0c7a01a77321a41b2c2806632aef2fbf6d37676637cae9058c"
+            ek: "1cad5fd7f4209d8c9fcb0beb550ba42392748d837580ac6e9900d2da46416b4f"
+            dk: "efc9f7b1df6f097f799d11151c512e31b3354c4719ce949b17cfeb43bafa00d5"
+            ct: "a3ab37a791b8cd95171a6ad1a338ca5f88f7b220b3541d7221d472d1f74f083c"
+            ss: "87a5e490e601d896794bb09ee6de8b1a0a66770bcaa90dfd47d3cce03b90caea"
+            total: "f721cc75dae15888b73a1e3722cc38041ea174e95677be688f8f7a283809bc25"
+        },
+        KemRecord {
+            params: sanguine.mlkem.ml_kem_768()
+            d: "5ea0ebe2d26143fcb67105f3c32a741c500cd733c5d1a740e5a576c417e13d62"
+            z: "eebac158a5c3433e1fc324bba3867ef4e4b4ca9cab8b9cda978ae516a0b771d9"
+            m: "e2d0d7408958d14be9ad3921ed5c44fd206b1ff4051765dac1952344d9233b1e"
+            ek: "b1c8dab0fe01fd78b1c85c471cc329500fd6cfbdbc074aea3d372c2c468e7191"
+            dk: "cb14df1f17647a3a5ee54d519907b45b8b962b66976e1c789a495130ecd63687"
+            ct: "1fd6468e6dfe78cde4df14399b0464b35cb02a07bf164af10a0b1fe495774e6b"
+            ss: "4b3556a812ff7d7aae6f0867062a58ffdce21e5e66f6437fb37138d91e5fd0fe"
+            total: "1d2ff4faee99ecbd7315d40796095cc28c1bd6357bcf793ef836dae85fe95472"
+        },
+        KemRecord {
+            params: sanguine.mlkem.ml_kem_1024()
+            d: "606141cb4bf4a91728b42f0d30a92c869c48bf37fdf20451347283d02532f84e"
+            z: "ca8804739c322fff835bea3078bdf47fb0b436f92517d16ee6b1109396982c62"
+            m: "049897b6151c1ec0e635174b83e82938b263ce0bec185e6473e94bd21f8041f4"
+            ek: "cac49a1af3a140053bffb9fa1e5fcb9fd8508a441d1e718a330affa2baa57bce"
+            dk: "5104d683259fcc51523dd79bdfd95f2727cfe82adc4a3f16552f3a392b61b815"
+            ct: "937836979d645a0c90712ab73ed54240cf70c281c194a8338bbbccceecf9ef27"
+            ss: "a9ceb1feaddbd4890bc6a658f7591de0b97899ec485ce11ee44cb0dd82c6abd5"
+            total: "58c0266646f219afb6c2801b9920f7e02720c4c7d8293543f1c6f32eddd67882"
+        },
+    ]
+}
+
+fn kem_keys(p: sanguine.mlkem.Params, d: Vec<u8>, z: Vec<u8>) -> (Vec<u8>, Vec<u8>) fails { sanguine.Fault } {
+    let (ek, dk) = (junk(sanguine.mlkem.Params.ek_len(p)), junk(sanguine.mlkem.Params.dk_len(p)))
+    keygen(p, d, z, mut ek, mut dk)?
+    (ek, dk)
+}
+
+fn kem_secret(p: sanguine.mlkem.Params, dk: Vec<u8>, ct: Vec<u8>) -> Vec<u8> fails { sanguine.Fault } {
+    let ss = junk(32)
+    decaps(p, dk, ct, mut ss)?
+    ss
+}
+
+fn flipped(bytes: Vec<u8>, at: u64) -> Vec<u8> {
+    let out = bytes.clone()
+    out[at] = out[at] ^ 1
+    out
+}
+
+// Ciphertext `i` of a set: SHAKE256 of 32 bytes 0x81, the byte `k` and `i` in two bytes, high byte first.
+fn arbitrary_ciphertext(p: sanguine.mlkem.Params, i: u64) -> Vec<u8> {
+    let seed = Vec.filled<u8>(32, 0x81u8)
+    for b in [p.k, i >> 8, i & 255] { seed.push(b.to_u8()) }
+    let ct = junk(sanguine.mlkem.Params.ct_len(p))
+    sanguine.hash.shake256(seed, mut ct)
+    ct
+}
+
+test "mlkem.internal.records: the three functions give the outputs of the model for each parameter set" {
+    for v in kem_records() {
+        let p = v.params
+        let (ek, dk) = kem_keys(p, unhex(v.d), unhex(v.z))?
+        assert hash_of(ek) == v.ek && hash_of(dk) == v.dk
+        let (ct, ss) = (junk(sanguine.mlkem.Params.ct_len(p)), junk(32))
+        encaps(p, ek, unhex(v.m), mut ct, mut ss)?
+        assert hash_of(ct) == v.ct && ss == unhex(v.ss)
+        assert kem_secret(p, dk, ct)? == ss
+    }
+}
+
+test "mlkem.implicit_rejection.engine: a changed ciphertext gives J of z and the ciphertext" {
+    for v in kem_records() {
+        let p = v.params
+        let (ek, dk) = kem_keys(p, unhex(v.d), unhex(v.z))?
+        let (ct, ss) = (junk(sanguine.mlkem.Params.ct_len(p)), junk(32))
+        encaps(p, ek, unhex(v.m), mut ct, mut ss)?
+        let c2 = 32 * p.du * p.k
+        for at in [0u64, 1, c2 / 2, c2 - 1, c2, ct.len() - 1] {
+            let bad = flipped(ct, at)
+            let input = unhex(v.z)
+            for b in bad { input.push(b) }
+            let want = junk(32)
+            sanguine.hash.shake256(input, mut want)
+            let got = kem_secret(p, dk, bad)?
+            assert got == want && got != ss
+        }
+    }
+}
+
+// `total` is SHA-256 of the 1,000 results of `Sanguine.MlKem.decapsInternal`, one after the other, for the key of
+// d = 01 .. 01 and z = 02 .. 02.
+test "mlkem.decaps.total: 1,000 arbitrary ciphertexts of each set give the 32 bytes of the model" {
+    for v in kem_records() {
+        let p = v.params
+        let (_, dk) = kem_keys(p, Vec.filled<u8>(32, 1u8), Vec.filled<u8>(32, 2u8))?
+        let all: Vec<u8> = []
+        for i in 0u64..1000 { for b in kem_secret(p, dk, arbitrary_ciphertext(p, i))? { all.push(b) } }
+        assert hash_of(all) == v.total
+    }
+}
+
+test "mlkem.fault.decaps_independent: the fault is the same for every ciphertext, and the secret is zero" {
+    for v in kem_records() {
+        let p = v.params
+        let (_, dk) = kem_keys(p, unhex(v.d), unhex(v.z))?
+        for i in 0u64..100 {
+            let ss = junk(32)
+            assert (try decaps_core(p, dk, arbitrary_ciphertext(p, i), mut ss, 381)) is .Err(e) && e == .LoopBound { site: .MlKemSampleNtt }
+            assert all_zero(ss)
+        }
+    }
+}
+
+test "mlkem.fault.outputs_zeroed: at the bound every output of key generation and encapsulation is zero" {
+    for v in kem_records() {
+        let p = v.params
+        let (ek, dk) = (junk(sanguine.mlkem.Params.ek_len(p)), junk(sanguine.mlkem.Params.dk_len(p)))
+        assert (try keygen_core(p, unhex(v.d), unhex(v.z), mut ek, mut dk, 381)) is .Err(e) && e == .LoopBound { site: .MlKemSampleNtt }
+        assert all_zero(ek) && all_zero(dk)
+        let (good, _) = kem_keys(p, unhex(v.d), unhex(v.z))?
+        let (ct, ss) = (junk(sanguine.mlkem.Params.ct_len(p)), junk(32))
+        assert (try encaps_core(p, good, unhex(v.m), mut ct, mut ss, 381)) is .Err(e) && e == .LoopBound { site: .MlKemSampleNtt }
+        assert all_zero(ct) && all_zero(ss)
+    }
+}
+
+// Key generation has no workspace but that of `kpke_keygen_core`, which `mlkem.workspace.wiped.kpke` covers.
+test "mlkem.workspace.wiped.kem: encapsulation and decapsulation leave nothing in the workspace after the wipe" {
+    for v in kem_records() {
+        let p = v.params
+        let (ek, dk) = kem_keys(p, unhex(v.d), unhex(v.z))?
+        let (ct, ss) = (junk(sanguine.mlkem.Params.ct_len(p)), junk(32))
+        for decapsulation in [false, true] {
+            let w = new_workspace(p, p.k * p.k)
+            let expanded = try expand_matrix_core(p.k, ek[384 * p.k..], mut w.matrix, LIMIT)
+            if decapsulation { decaps_body(p, dk, ct, mut w, mut ss) } else { encaps_body(p, ek, unhex(v.m), mut w, mut ct, mut ss) }
+            let before = fields_of(w)
+            let (matrix, scratch, kem) = drain(move w)
+            assert expanded is .Ok(_) && ss == unhex(v.ss)
+            // `seeds` is for key generation. Encapsulation has no use for `reject` and `ct`.
+            assert before == [false, false, false, false, false, false, false, true, false, false, false, !decapsulation, !decapsulation]
+            assert zero_fields(move matrix, move scratch, move kem) == Vec.filled<bool>(13, true)
+        }
+    }
+}
+
+test "mlkem.embedded_hash: a generated key has the hash of its public part, and no key with a changed bit in either has it" {
+    for v in kem_records() {
+        let p = v.params
+        let (_, dk) = kem_keys(p, unhex(v.d), unhex(v.z))?
+        let (public, hash) = (384 * p.k, 768 * p.k + 32)
+        assert embedded_hash_matches(p, dk)
+        for at in [public, public + 500, hash - 1, hash, hash + 31] { assert !embedded_hash_matches(p, flipped(dk, at)) }
+        // The check covers neither the secret vector nor `z`.
+        for at in [0u64, public - 1, hash + 32, dk.len() - 1] { assert embedded_hash_matches(p, flipped(dk, at)) }
+    }
+}
