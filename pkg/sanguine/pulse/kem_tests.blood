@@ -104,24 +104,3 @@ test "marrow.schedule.mlkem_exhausted: without its last draw an operation fails 
         assert sanguine.marrow.Marrow.ReplayControl.log().len() == 2
     }
 }
-
-test "mlkem.key_checks: a key with an unreduced coefficient or a wrong hash is refused with its reason" {
-    let (secret_key, public_key) = (Vec.filled<u8>(2400, 0u8), Vec.filled<u8>(1184, 0u8))
-    Scheme.derive<Profile<TypeA, RhNeg, MlKem>>(joined(unhex(D), unhex(Z)), mut secret_key, mut public_key)?
-    // Coefficient 5 has the high half of byte 7 and byte 8. 3329 is 0xd01.
-    public_key[7] = (public_key[7] & 0x0f) | 0x10
-    public_key[8] = 0xd0
-    // The last coefficient, which is 767, has the high half of byte 1150 and byte 1151.
-    let last = public_key.clone()
-    for i in 0..1152 { last[i] = 0 }
-    last[1150] = 0x10
-    last[1151] = 0xd0
-    // The first byte of the stored hash.
-    secret_key[2336] = secret_key[2336] ^ 1
-    provide { sanguine.assay.Assay.Audit } {
-        assert public<Profile<TypeA, RhNeg, MlKem>>(public_key) == refusal(.Encoding, .EncapsKeyModulus { coefficient: 5 })
-        assert public<Profile<TypeA, RhNeg, MlKem>>(last) == refusal(.Encoding, .EncapsKeyModulus { coefficient: 767 })
-        assert secret<Profile<TypeA, RhNeg, MlKem>>(secret_key) == refusal(.Encoding, .DecapsKeyHash)
-        assert sanguine.assay.Assay.AuditControl.count() == 3
-    }
-}

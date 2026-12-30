@@ -1,0 +1,191 @@
+namespace sanguine.pulse
+
+// A key pair, a ciphertext for it and the secret inside, from the draws of `kem_tests.blood`.
+struct Exchange { dk: Vec<u8>, ek: Vec<u8>, ct: Vec<u8>, ss: Vec<u8> }
+
+fn exchange<P: Encoding + Scheme + KemProfile>() -> Exchange fails { sanguine.Fault } {
+    let s = Encoding.sizes<P>()
+    let (dk, ek) = (Vec.filled<u8>(s.secret_key, 0u8), Vec.filled<u8>(s.public_key, 0u8))
+    Scheme.derive<P>(joined(unhex(D), unhex(Z)), mut dk, mut ek)?
+    let (ct, ss) = (Vec.filled<u8>(s.ciphertext, 0u8), Vec.filled<u8>(32, 0u8))
+    sanguine.mlkem.derand.encaps(KemProfile.kem<P>(), ek, unhex(M), mut ct, mut ss)?
+    Exchange { dk, ek, ct, ss }
+}
+
+fn absorbed<P: Encoding + KemProfile>(dk: [u8], ct: [u8]) -> Vec<u8> needs { sanguine.assay.Assay } fails { sanguine.assay.Rejected, sanguine.Fault } {
+    let key = SecretKey.from_bytes<P>(dk)?
+    defer { SecretKey.retire(move key) }
+    let secret = absorb(key, Ciphertext.from_bytes<P>(ct)?)?
+    defer { SharedSecret.retire(move secret) }
+    SharedSecret.expose(secret).to_vec()
+}
+
+fn flipped(bytes: [u8], at: u64, bit: u64) -> Vec<u8> {
+    let out = bytes.to_vec()
+    out[at] = out[at] ^ (1u64 << bit).to_u8()
+    out
+}
+
+// `J(z || c)` with the hash of the standard library. `z` is the last 32 bytes of the key.
+fn check_implicit_rejection<P: Encoding + Scheme + KemProfile>() needs { std.test.Asserts, sanguine.assay.Assay } fails { sanguine.assay.Rejected, sanguine.Fault } {
+    let x = exchange<P>()?
+    assert absorbed<P>(x.dk, x.ct)? == x.ss
+    let c2 = x.ct.len() - 32 * KemProfile.kem<P>().dv
+    let places = [0u64, c2 - 1, c2, x.ct.len() - 1]
+    let r = std.rand.seeded(102)
+    for i in 0u64..20 {
+        let changed = flipped(x.ct, if i < 4 { places[i] } else { r.next() % x.ct.len() }, r.next() % 8)
+        let got = absorbed<P>(x.dk, changed)?
+        assert got == std.crypto.shake256(joined(x.dk[x.dk.len() - 32..].to_vec(), changed), 32)
+        assert got != x.ss
+    }
+}
+
+test "mlkem.implicit_rejection: a changed ciphertext gives the hash of z and the ciphertext, and no failure" {
+    provide { sanguine.assay.Assay.Strict } {
+        check_implicit_rejection<Profile<TypeO, RhNeg, MlKem>>()?
+        check_implicit_rejection<Profile<TypeA, RhNeg, MlKem>>()?
+        check_implicit_rejection<Profile<TypeAB, RhNeg, MlKem>>()?
+    }
+}
+
+// At most one byte longer.
+fn resized(bytes: [u8], len: u64) -> Vec<u8> { if len > bytes.len() { joined(bytes.to_vec(), [0u8]) } else { bytes[..len].to_vec() } }
+
+// Coefficient `i` of an encapsulation key: 12 bits from bit `12 * i`, least significant bit first.
+fn with_coefficient(ek: [u8], i: u64, value: u64) -> Vec<u8> {
+    let (out, at) = (ek.to_vec(), 3 * i / 2)
+    if i % 2 == 0 {
+        out[at] = value.to_u8()
+        out[at + 1] = (out[at + 1] & 0xf0) | (value >> 8).to_u8()
+    } else {
+        out[at] = (out[at] & 0x0f) | ((value & 15) << 4).to_u8()
+        out[at + 1] = (value >> 4).to_u8()
+    }
+    out
+}
+
+fn check_imports<P: Encoding + Scheme + KemProfile>() needs { std.test.Asserts, sanguine.assay.Assay, sanguine.assay.Assay.AuditControl } fails { sanguine.Fault } {
+    let (x, s, k) = (exchange<P>()?, Encoding.sizes<P>(), KemProfile.kem<P>().k)
+    assert public<P>(x.ek).is_none() && secret<P>(x.dk).is_none() && ciphertext<P>(x.ct).is_none()
+    for got in [0u64, s.public_key - 1, s.public_key + 1] {
+        assert public<P>(resized(x.ek, got)) == refusal(.Length, .PublicKeyLength { got, want: s.public_key })
+    }
+    for got in [0u64, s.secret_key - 1, s.secret_key + 1] {
+        assert secret<P>(resized(x.dk, got)) == refusal(.Length, .SecretKeyLength { got, want: s.secret_key })
+    }
+    for got in [0u64, s.ciphertext - 1, s.ciphertext + 1] {
+        assert ciphertext<P>(resized(x.ct, got)) == refusal(.Length, .CiphertextLength { got, want: s.ciphertext })
+    }
+    for coefficient in [0u64, 255, 256 * k - 1] {
+        assert public<P>(with_coefficient(x.ek, coefficient, 3328)).is_none()
+        for value in [3329u64, 4095] {
+            assert public<P>(with_coefficient(x.ek, coefficient, value)) == refusal(.Encoding, .EncapsKeyModulus { coefficient })
+        }
+    }
+    // The first and the last byte of the embedded key, then of the stored hash.
+    for at in [384 * k, 768 * k + 31, 768 * k + 32, 768 * k + 63] {
+        assert secret<P>(flipped(x.dk, at, 7)) == refusal(.Encoding, .DecapsKeyHash)
+    }
+    assert sanguine.assay.Assay.AuditControl.count() == 9 + 6 + 4
+}
+
+test "mlkem.import_checks: a malformed key or ciphertext is refused with its reason" {
+    provide { sanguine.assay.Assay.Audit } { check_imports<Profile<TypeO, RhNeg, MlKem>>()? }
+    provide { sanguine.assay.Assay.Audit } { check_imports<Profile<TypeA, RhNeg, MlKem>>()? }
+    provide { sanguine.assay.Assay.Audit } { check_imports<Profile<TypeAB, RhNeg, MlKem>>()? }
+}
+
+// Bytes of one length: arbitrary ones, zeros or ones, with a few bytes that the search chooses. A key of zeros passes
+// the check of its coefficients, and arbitrary bytes do not.
+fn any_bytes(mut t: std.Tape, len: u64) -> Vec<u8> {
+    let out = match t.pick(3) { 0 => Vec.filled<u8>(len, 0u8), 1 => Vec.filled<u8>(len, 0xffu8), _ => std.rand.stream_bytes(t.pick_any(), len) }
+    if len > 0 {
+        for _ in 0..t.pick(8) { out[t.pick(len)] = t.pick(256).to_u8() }
+    }
+    out
+}
+
+// The right length in half of the cases, else a length up to twice the right one.
+fn any_input(mut t: std.Tape, want: u64) -> Vec<u8> {
+    let len = if t.bool() { want } else { t.pick(2 * want + 1) }
+    any_bytes(mut t, len)
+}
+
+// `H(ek)` in its place, so that the import check passes and the arbitrary bytes reach decapsulation.
+fn any_secret_key<P: Encoding + KemProfile>(mut t: std.Tape) -> Vec<u8> {
+    let (dk, k) = (any_bytes(mut t, Encoding.sizes<P>().secret_key), KemProfile.kem<P>().k)
+    let hash = std.crypto.sha3_256(dk[384 * k..768 * k + 32])
+    for i in 0u64..32 { dk[768 * k + 32 + i] = hash[i] }
+    dk
+}
+
+// Input of the wrong length is refused for its length, and other input for its contents or not at all.
+fn check_answer(answer: Option<sanguine.assay.Rejected>, right_length: bool) needs { std.test.Asserts } {
+    if answer is .Some(e) { assert e.class == if right_length { sanguine.assay.Class.Encoding } else { .Length } } else { assert right_length }
+}
+
+fn check_public_key<P: Encoding + KemProfile>(mut t: std.Tape) needs { std.test.Asserts, sanguine.assay.Assay } {
+    let want = Encoding.sizes<P>().public_key
+    let bytes = any_input(mut t, want)
+    check_answer(public<P>(bytes), bytes.len() == want)
+}
+
+fn check_secret_key<P: Encoding + KemProfile>(mut t: std.Tape) needs { std.test.Asserts, sanguine.assay.Assay } {
+    let want = Encoding.sizes<P>().secret_key
+    let bytes = any_input(mut t, want)
+    check_answer(secret<P>(bytes), bytes.len() == want)
+}
+
+fn check_ciphertext_bytes<P: Encoding + KemProfile>(mut t: std.Tape) needs { std.test.Asserts, sanguine.assay.Assay } {
+    let want = Encoding.sizes<P>().ciphertext
+    let bytes = any_input(mut t, want)
+    check_answer(ciphertext<P>(bytes), bytes.len() == want)
+}
+
+test "mlkem.no_trap.public_key: arbitrary bytes are a key or are refused" (seed: u64, mut t: std.Tape) {
+    provide { sanguine.assay.Assay.Strict } {
+        match t.pick(3) {
+            0 => check_public_key<Profile<TypeO, RhNeg, MlKem>>(mut t),
+            1 => check_public_key<Profile<TypeA, RhNeg, MlKem>>(mut t),
+            _ => check_public_key<Profile<TypeAB, RhNeg, MlKem>>(mut t),
+        }
+    }
+}
+
+test "mlkem.no_trap.secret_key: arbitrary bytes are a key or are refused" (seed: u64, mut t: std.Tape) {
+    provide { sanguine.assay.Assay.Strict } {
+        match t.pick(3) {
+            0 => check_secret_key<Profile<TypeO, RhNeg, MlKem>>(mut t),
+            1 => check_secret_key<Profile<TypeA, RhNeg, MlKem>>(mut t),
+            _ => check_secret_key<Profile<TypeAB, RhNeg, MlKem>>(mut t),
+        }
+    }
+}
+
+test "mlkem.no_trap.ciphertext: arbitrary bytes are a ciphertext or are refused" (seed: u64, mut t: std.Tape) {
+    provide { sanguine.assay.Assay.Strict } {
+        match t.pick(3) {
+            0 => check_ciphertext_bytes<Profile<TypeO, RhNeg, MlKem>>(mut t),
+            1 => check_ciphertext_bytes<Profile<TypeA, RhNeg, MlKem>>(mut t),
+            _ => check_ciphertext_bytes<Profile<TypeAB, RhNeg, MlKem>>(mut t),
+        }
+    }
+}
+
+// Decapsulation of a ciphertext that was made for no key. Only the loop bound of the matrix may stop it (MK-2).
+fn check_absorb<P: Encoding + KemProfile>(mut t: std.Tape) needs { std.test.Asserts, sanguine.assay.Assay } {
+    let dk = any_secret_key<P>(mut t)
+    let ct = any_bytes(mut t, Encoding.sizes<P>().ciphertext)
+    try { assert absorbed<P>(dk, ct)?.len() == 32 } catch { sanguine.Fault.LoopBound(site) => assert site == .MlKemSampleNtt, _ => assert false }
+}
+
+test "mlkem.no_trap.absorb: an arbitrary key and an arbitrary ciphertext give 32 bytes" (seed: u64, mut t: std.Tape) {
+    provide { sanguine.assay.Assay.Strict } {
+        match t.pick(3) {
+            0 => check_absorb<Profile<TypeO, RhNeg, MlKem>>(mut t),
+            1 => check_absorb<Profile<TypeA, RhNeg, MlKem>>(mut t),
+            _ => check_absorb<Profile<TypeAB, RhNeg, MlKem>>(mut t),
+        }
+    }
+}
