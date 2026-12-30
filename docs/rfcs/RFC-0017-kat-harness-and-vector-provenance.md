@@ -180,7 +180,9 @@ A group whose parameter set the lock entry does not name is run as well, and `co
 
 Known values: `testType` in `AFT`, `VAL`, `MCT`, `VOT`, `LDT`; `function` in `encapsulation`,
 `decapsulation`, `encapsulationKeyCheck`, `decapsulationKeyCheck`; `signatureInterface` in
-`external`, `internal`; `preHash` in `pure`, `preHash`; `mctVersion` in `alternate`, `standard`.
+`external`, `internal`; `preHash` in `pure`, `preHash`; `mctVersion` in `alternate`, `standard`. A
+listed value that the mapping of the directory does not have, for example `VAL` in a hash directory
+or `standard` for SHA2-256, falls under KS-2 as well.
 
 KS-6 is the fourth skip class of deviation DEV-7 ([00 — Overview](../spec/00-overview.md)). The SHA-3 and SHAKE files
 contain messages and outputs whose bit length is not a multiple of 8, and the hash interface of

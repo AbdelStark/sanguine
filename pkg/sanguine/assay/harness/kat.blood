@@ -12,15 +12,17 @@ pub struct Case {
 @derive(Copy, Eq, Show)
 pub enum Outcome { Completed, Rejected, Fault, Marrow }
 
-pub enum Computed { Bytes { value: Vec<u8> }, Verdict { value: bool } }
+pub enum Computed { Bytes { value: Vec<u8> }, Verdict { value: bool }, Number { value: u64 } }
 
 // An entry of the draw log. It holds no bytes (OB-1).
 pub struct Drawn { purpose: str, len: u64, offset: u64 }
 
-// What a mapping returns. The runner compares `members` with the members of the same names in the answer.
+// What a mapping returns. The runner compares `members` with the members of the same names in the answer, and
+// `rounds` with the entries of its `resultsArray`.
 pub struct CaseResult {
     outcome: Outcome
     members: Vec<(str, Computed)>
+    rounds: Vec<Vec<(str, Computed)>> = []
     draws: Vec<Drawn> = []
     leftover: u64 = 0
 }
@@ -29,13 +31,13 @@ pub struct CaseResult {
 @derive(Copy)
 pub struct Mapping { run: fn(Case) -> Result<CaseResult, MissingField> }
 
-// The mapping of a directory, once its issue has added it.
-priv fn mapping_of(_set: str) -> Option<Mapping> { .None }
+// The mapping of a directory. The schemes have a mode and no mapping yet.
+priv fn mapping_of(set: LockEntry) -> Option<Mapping> { if set.mode.is_some() { .None } else { hash_mapping(set.algorithm) } }
 
 pub fn kat(a: Kat) -> Checked needs { std.sys.Fs, std.sys.Stdio } fails { CannotRun } {
     require_path(a.dir)?
     let set = LockEntry.read(a)?
-    let .Some(mapping) = mapping_of(set.name) else { fail CannotRun { message: "${set.name} has no mapping in this build" } }
+    let .Some(mapping) = mapping_of(set) else { fail CannotRun { message: "${set.name} has no mapping in this build" } }
     run_kat(a, set, mapping)?
 }
 
@@ -246,17 +248,30 @@ priv fn judge(move result: CaseResult, answer: std.json.Value) -> CaseEnd fails 
         .Marrow => return .Failed(Failure { reason: "marrow", draws: result.draws }),
     }
     if result.leftover > 0 { return .Failed(Failure { reason: "leftover_draws", draws: result.draws }) }
-    for m in result.members {
-        let offset: Option<u64> = match m.1 {
-            .Bytes { value } => first_difference(value, bytes_of(answer, m.0)?),
-            .Verdict { value } => {
-                if value != flag_of(answer, m.0)? { return .Failed(Failure { reason: "mismatch", member: .Some(m.0.clone()) }) }
-                .None
-            }
-        }
-        if offset.is_some() { return .Failed(Failure { reason: "mismatch", member: .Some(m.0.clone()), offset }) }
+    if mismatch(result.members, answer, "")? is .Some(failure) { return .Failed(failure) }
+    if result.rounds.is_empty() { return .Passed }
+    let answers = items_of(answer, "resultsArray")?
+    if answers.len() != result.rounds.len() { fail MissingField { member: "resultsArray" } }
+    for i in 0..answers.len() {
+        if mismatch(result.rounds[i], answers[i], "resultsArray[$i].")? is .Some(failure) { return .Failed(failure) }
     }
     .Passed
+}
+
+// The first member that differs from the answer. `path` goes before its name in the report.
+priv fn mismatch(members: Vec<(str, Computed)>, answer: std.json.Value, path: str) -> Option<Failure> fails { MissingField } {
+    for m in members {
+        let (differs, offset): (bool, Option<u64>) = match m.1 {
+            .Bytes { value } => {
+                let at = first_difference(value, bytes_of(answer, m.0)?)
+                (at.is_some(), at)
+            }
+            .Verdict { value } => (value != flag_of(answer, m.0)?, .None),
+            .Number { value } => (value != number_of(answer, m.0)?, .None),
+        }
+        if differs { return .Some(Failure { reason: "mismatch", member: .Some("$path${m.0}"), offset }) }
+    }
+    .None
 }
 
 // The first offset at which two byte strings differ; the shorter length if one begins with the other.
