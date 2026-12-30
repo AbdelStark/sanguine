@@ -248,7 +248,7 @@ replays signer scripts and `shrincs.sign` records (M3): it enrols on purpose, to
 enrolment answer and to place an imported key at a chosen counter, which
 [RFC-0013](RFC-0013-veinstate-and-safe-fallback.md#enrolment) permits to the harness alone
 ([RFC-0016](RFC-0016-traces-and-differential-conformance.md#signer-scripts)). The second is
-`pkg/sanguine/wasm/journal.blood`. The session journal of the Wasm
+`pkg/sanguine/wasm/abi/journal.blood`. The session journal of the Wasm
 package is a layer of the service: it forwards `enroll` to the volatile layer, and it repeats a
 recorded enrolment when an export rebuilds the store
 ([RFC-0018](RFC-0018-wasm-abi-and-build.md#counter-store-persistence)). Both repeat a call that

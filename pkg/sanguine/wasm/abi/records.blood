@@ -1,0 +1,35 @@
+namespace sanguine.wasm.abi
+
+// The records that exports write (RFC-0018). Integers are little-endian and unused fields are 0.
+
+fn put_u32_le(mut out: [u8], at: u64, x: u32) { for i in 0u64..4 { out[at + i] = (x >> (8 * i).to_u32()).to_u8() } }
+
+fn put_u64_le(mut out: [u8], at: u64, x: u64) { for i in 0u64..8 { out[at + i] = (x >> (8 * i)).to_u8() } }
+
+/// `public_key`, `secret_key`, `ciphertext`, `signature_min`, `signature_max`, `seed`.
+pub fn sizes_record(sizes: [u32; 6]) -> [u8; 24] {
+    let out = [0u8; 24]
+    for i in 0u64..6 { put_u32_le(mut out, 4 * i, sizes[i]) }
+    out
+}
+
+pub fn draw_record(purpose: u32, len: u32, offset: u64) -> [u8; 16] {
+    let out = [0u8; 16]
+    put_u32_le(mut out, 0, purpose)
+    put_u32_le(mut out, 4, len)
+    put_u64_le(mut out, 8, offset)
+    out
+}
+
+pub fn rejection_record(tag: u32, class: u32, a: u64, b: u64, c: u64) -> [u8; 32] {
+    let out = [0u8; 32]
+    put_u32_le(mut out, 0, tag)
+    put_u32_le(mut out, 4, class)
+    put_u64_le(mut out, 8, a)
+    put_u64_le(mut out, 16, b)
+    put_u64_le(mut out, 24, c)
+    out
+}
+
+/// The stateful root of a SHRINCS public key, unchanged.
+pub fn key_id_record(raw: [u8; 16]) -> [u8; 16] { raw }

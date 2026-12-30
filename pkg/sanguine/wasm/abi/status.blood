@@ -1,0 +1,72 @@
+namespace sanguine.wasm.abi
+
+/// Success. For `sg_verify`: the signature is valid.
+pub const OK: i32 = 0
+/// `sg_verify` only: the signature is invalid.
+pub const INVALID_SIGNATURE: i32 = 1
+/// A facade constructor rejected an input: class `Length`.
+pub const REJECTED_LENGTH: i32 = -1
+/// A facade constructor rejected an input: class `Encoding`.
+pub const REJECTED_ENCODING: i32 = -2
+/// A facade constructor rejected an input: class `Range`.
+pub const REJECTED_RANGE: i32 = -3
+/// A facade constructor rejected an input: class `Structure`.
+pub const REJECTED_STRUCTURE: i32 = -4
+/// `marrow.Error.Exhausted`.
+pub const EXHAUSTED: i32 = -16
+/// `marrow.Error.Mismatch`.
+pub const MISMATCH: i32 = -17
+/// `marrow.Error.Unavailable`: the host import returned a nonzero value.
+pub const UNAVAILABLE: i32 = -18
+/// `Fault.LoopBound`.
+pub const LOOP_BOUND: i32 = -32
+/// `Fault.GrindExhausted`.
+pub const GRIND_EXHAUSTED: i32 = -33
+/// The handle names no live session, or the session is in use by a call that has not returned.
+pub const NO_SESSION: i32 = -64
+/// An output buffer is smaller than required. Nothing was written, drawn or reserved. `written`, where the export
+/// has one, holds the required byte count.
+pub const SHORT_BUFFER: i32 = -65
+/// Unknown profile code, or a profile that the export does not serve.
+pub const UNKNOWN_PROFILE: i32 = -66
+/// Invalid argument that module code can see: an unknown selector value, a fixed-size field of the wrong length, a
+/// value outside its range, a key that the session does not hold, or a session limit exceeded.
+pub const INVALID_ARGUMENT: i32 = -67
+
+/// What an export knows about its arguments before it calls the library.
+@derive(Copy)
+pub struct Arguments {
+    session: bool = true
+    profile: bool = true
+    values: bool = true
+    capacity: u64 = 0
+    required: u64 = 0
+}
+
+/// The first failed check in the order of rule WA-2, or `OK`. Of all outputs only `written` is set, on `SHORT_BUFFER`.
+pub fn misuse(a: Arguments, mut written: u32) -> i32 {
+    if !a.session { return NO_SESSION }
+    if !a.profile { return UNKNOWN_PROFILE }
+    if !a.values { return INVALID_ARGUMENT }
+    if a.capacity < a.required {
+        written = a.required.to_u32()
+        return SHORT_BUFFER
+    }
+    OK
+}
+
+/// Writes `bytes` at the start of a buffer that may be larger.
+pub fn write_output(mut out: [u8], bytes: [u8]) requires bytes.len() <= out.len() {
+    for i in 0..bytes.len() { out[i] = bytes[i] }
+}
+
+/// Whether the outputs of a call that ended with `status` must be zero (WA-3). The misuse codes leave them unchanged.
+pub fn clears_outputs(status: i32) -> bool { status < 0i32 && status > NO_SESSION }
+
+/// Clears an output buffer over its required length if the call failed (WA-3, LN-4).
+pub fn clear_output(status: i32, mut out: [u8], required: u64) requires required <= out.len() {
+    if clears_outputs(status) { for i in 0..required { out[i] = 0u8 } }
+}
+
+/// The value of a scalar output after a call that ended with `status`.
+pub fn scalar_output(status: i32, value: u64) -> u64 { if clears_outputs(status) { 0 } else { value } }

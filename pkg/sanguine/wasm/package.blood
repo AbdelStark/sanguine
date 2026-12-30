@@ -2,7 +2,7 @@ Package {
     name: "sanguine.wasm"
     version: "0.1.0"
     caps: []
-    deps: [Dep { name: "sanguine" }]
+    deps: [Dep { name: "sanguine" }, Dep { name: "sanguine.wasm.abi" }]
     ffi: Ffi {
         symbols: ["sg_abi_version", "sg_session_new", "sg_session_free", "sg_marrow_mode", "sg_host_entropy"]
         common: Link { ld_flags: ["--allow-undefined"] }

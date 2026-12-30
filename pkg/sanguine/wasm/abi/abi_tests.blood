@@ -1,0 +1,56 @@
+namespace sanguine.wasm.abi
+
+test "abi.check_order: the handle comes first, then the profile, the values and the capacity" {
+    let written = 7u32
+    let all = Arguments { session: false, profile: false, values: false, capacity: 31, required: 32 }
+    assert misuse(all, mut written) == -64
+    all.session = true
+    assert misuse(all, mut written) == -66
+    all.profile = true
+    assert misuse(all, mut written) == -67
+    assert written == 7
+    all.values = true
+    assert misuse(all, mut written) == -65
+    assert written == 32
+    written = 7
+    all.capacity = 32
+    assert misuse(all, mut written) == 0
+    all.capacity = 33
+    assert misuse(all, mut written) == 0
+    assert written == 7
+}
+
+test "abi.outputs: a failure clears the required bytes and the scalars, and a misuse code leaves them" {
+    for status in [REJECTED_LENGTH, REJECTED_ENCODING, REJECTED_RANGE, REJECTED_STRUCTURE, EXHAUSTED, MISMATCH, UNAVAILABLE, LOOP_BOUND, GRIND_EXHAUSTED] {
+        let out = [9u8; 4]
+        clear_output(status, mut out, 3)
+        assert out == [0u8, 0, 0, 9] && scalar_output(status, 5) == 0
+    }
+    for status in [OK, INVALID_SIGNATURE, NO_SESSION, SHORT_BUFFER, UNKNOWN_PROFILE, INVALID_ARGUMENT] {
+        let out = [9u8; 4]
+        clear_output(status, mut out, 3)
+        assert out == [9u8; 4] && scalar_output(status, 5) == 5
+    }
+    let out = [9u8; 4]
+    write_output(mut out, [1u8, 2, 3])
+    assert out == [1u8, 2, 3, 9]
+}
+
+test "abi.status_codes: the values of the table" {
+    assert [OK, INVALID_SIGNATURE, REJECTED_LENGTH, REJECTED_ENCODING, REJECTED_RANGE, REJECTED_STRUCTURE] == [0i32, 1, -1, -2, -3, -4]
+    assert [EXHAUSTED, MISMATCH, UNAVAILABLE, LOOP_BOUND, GRIND_EXHAUSTED] == [-16i32, -17, -18, -32, -33]
+    assert [NO_SESSION, SHORT_BUFFER, UNKNOWN_PROFILE, INVALID_ARGUMENT] == [-64i32, -65, -66, -67]
+}
+
+test "abi.records: the bytes of each record, written out by hand" {
+    assert draw_record(1, 32, 32) == [1u8, 0, 0, 0, 0x20, 0, 0, 0, 0x20, 0, 0, 0, 0, 0, 0, 0]
+    assert draw_record(0x01020304, 0x05060708, 0x090a0b0c0d0e0f10) == [4u8, 3, 2, 1, 8, 7, 6, 5, 0x10, 0x0f, 0x0e, 0x0d, 0x0c, 0x0b, 0x0a, 9]
+    // An ML-KEM-512 public key of 799 bytes: 799 is 0x031f and 800 is 0x0320.
+    assert rejection_record(1, 1, 799, 800, 0) == [1u8, 0, 0, 0, 1, 0, 0, 0, 0x1f, 3, 0, 0, 0, 0, 0, 0, 0x20, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    assert rejection_record(4, 1, 0, 0, 0x0102) == [4u8, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 1, 0, 0, 0, 0, 0, 0]
+    // ML-KEM-512: 800, 1632, 768, no signature, 64.
+    assert sizes_record([800, 1632, 768, 0, 0, 64]) == [0x20u8, 3, 0, 0, 0x60, 6, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x40, 0, 0, 0]
+    let id = [0u8; 16]
+    for i in 0..16 { id[i] = i.to_u8() }
+    assert key_id_record(id) == [0u8, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+}
