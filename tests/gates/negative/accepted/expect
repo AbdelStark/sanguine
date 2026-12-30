@@ -1,0 +1,2 @@
+1
+tests/negative/sample/case.blood:1: negative: NEG-3 misuse accepted: expected type_mismatch

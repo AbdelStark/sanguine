@@ -1,0 +1,4 @@
+// expect: linear_not_consumed
+namespace neg.sample
+
+pub fn two() -> bool { sanguine.one() }
