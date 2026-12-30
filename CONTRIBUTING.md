@@ -21,6 +21,7 @@ spec/.lake/build/bin/sanguine-spec golden --out vectors/golden   # after a chang
 node --test 'tests/golden/*.test.mjs'
 tools/vectors fetch && tools/vectors verify     # NIST vectors, about 91 MB, into vectors/cache/
 node --test tools/vectors.test.mjs
+PATH="$PWD/spec/.lake/build/bin:$PATH" tools/vectors lock --tag TAG   # change of the ACVP pin; needs the Lean build
 ```
 
 ## Gates
