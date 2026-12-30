@@ -1,0 +1,3 @@
+namespace sanguine
+
+pub fn root_value() -> u64 { 1u64 }

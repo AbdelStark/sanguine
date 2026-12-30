@@ -1,0 +1,123 @@
+#!/usr/bin/env node
+// Checks the edges between the folders of the library, and that its lower tiers use no service (LAY-1 and LAY-2 of RFC-0002).
+// Usage: layering [--root DIR] [--map FILE]    FILE is the output of `blood --json map --deps`.
+// Exit: 0 passed, 1 violation, 2 could not run.
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { CannotRun, GAP, bare, lineAt, sources } from "./source.mjs";
+
+const here = dirname(process.argv[1]);
+const LIBRARY = "pkg/sanguine";
+// The compiler prints 25 edges unless it is given a limit.
+const LIMIT = "100000";
+// A reference is a full path; the compiler accepts r# before each name.
+const REFERENCE = new RegExp(`\\bsanguine${GAP}*\\.${GAP}*(?:r#)?(\\w+)`, "g");
+let violations = 0;
+
+function fail(path, line, message) {
+  console.error(`${path}:${line}: layering: ${message}`);
+  violations++;
+}
+
+function readRules() {
+  const tiers = new Map();
+  const packages = [];
+  for (const line of readFileSync(join(here, "layering.rules"), "utf8").split("\n")) {
+    if (!line || line.startsWith("#")) continue;
+    const rule = /^([012]) (\S+):((?: \S+)*)$/.exec(line);
+    const other = /^package (\S+)$/.exec(line);
+    if (rule) tiers.set(rule[2], { tier: Number(rule[1]), to: rule[3].split(" ").filter(Boolean) });
+    else if (other) packages.push(other[1]);
+    else throw new CannotRun(`layering.rules: cannot parse ${line}`);
+  }
+  return { tiers, packages };
+}
+
+function readMap(root, file) {
+  let text;
+  if (file) text = readFileSync(file, "utf8");
+  else {
+    const r = spawnSync("blood", ["--json", "--frozen", "map", "--deps", "--limit", LIMIT], { cwd: root, encoding: "utf8", maxBuffer: 2 ** 28 });
+    if (r.error) throw new CannotRun(`blood: ${r.error.message}`);
+    text = r.stdout;
+  }
+  let map;
+  try {
+    map = JSON.parse(text);
+  } catch {
+    throw new CannotRun("the dependency map is not JSON");
+  }
+  const strings = (list) => Array.isArray(list) && list.every((s) => typeof s === "string");
+  if (!Array.isArray(map?.deps) || !Array.isArray(map.cycles) || !map.deps.every((e) => strings([e?.from, e?.to])) || !map.cycles.every(strings))
+    throw new CannotRun(`the dependency map has no edges and cycles: ${map?.message ?? map?.diagnostics?.[0] ?? "unknown form"}`);
+  if (map.deps.length !== map.deps_total) throw new CannotRun(`the dependency map holds ${map.deps.length} of ${map.deps_total} edges`);
+  return map;
+}
+
+function run(root, file) {
+  if (!existsSync(join(root, LIBRARY))) throw new CannotRun(`no ${LIBRARY} under ${root}`);
+  const { tiers, packages } = readRules();
+  // The name of a library folder in the rules, or undefined for a folder of another or of a fetched package.
+  const folder = (path) => {
+    if (path !== LIBRARY && !path.startsWith(`${LIBRARY}/`)) return undefined;
+    const name = path.slice(LIBRARY.length + 1) || ".";
+    return packages.some((p) => name === p || name.startsWith(`${p}/`)) ? undefined : name;
+  };
+  const unknown = new Set();
+  const known = (path) => {
+    const name = folder(path);
+    if (name === undefined || tiers.has(name)) return tiers.get(name);
+    if (!unknown.has(name)) fail(path, 0, "LAY-1 the folder is not in layering.rules");
+    unknown.add(name);
+    return undefined;
+  };
+
+  const { deps, cycles } = readMap(root, file);
+  const reported = new Set();
+  // A forbidden cycle also holds a forbidden edge; the cycle says more, so it comes first.
+  for (const cycle of cycles) {
+    const low = cycle.find((path) => (known(path)?.tier ?? 2) < 2);
+    if (low) fail(low, 0, `LAY-1 the folder is part of a cycle: ${cycle.join(", ")}`);
+  }
+  for (const { from, to } of deps) {
+    if (from === to || to.startsWith(".blood/pkgs/")) continue;
+    known(to);
+    const rule = known(from);
+    if (!rule || rule.to.includes(folder(to))) continue;
+    fail(from, 0, `LAY-1 the folder depends on ${to}`);
+    reported.add(`${from} ${to}`);
+  }
+
+  for (const path of sources(root, [LIBRARY])) {
+    const rule = known(dirname(path));
+    if (!rule || rule.tier === 2) continue;
+    const text = bare(readFileSync(join(root, path), "utf8"));
+    // The map leaves out references from `test` blocks and test files.
+    for (const m of text.matchAll(REFERENCE)) {
+      const to = tiers.has(m[1]) ? m[1] : ".";
+      const target = to === "." ? LIBRARY : `${LIBRARY}/${to}`;
+      if (to !== folder(dirname(path)) && !rule.to.includes(to) && !reported.has(`${dirname(path)} ${target}`))
+        fail(path, lineAt(text, m.index), `LAY-1 the folder depends on ${target}`);
+    }
+    if (path.endsWith("_tests.blood")) continue;
+    const hits = [...text.matchAll(new RegExp(`\\b(needs|provide)${GAP}*\\{`, "g"))].map((m) => [m.index, `${m[1]} {`]);
+    if (!path.startsWith(`${LIBRARY}/assay/`))
+      hits.push(...[...text.matchAll(new RegExp(`\\b(service|layer)${GAP}+\\w`, "g"))].map((m) => [m.index, `a ${m[1]} declaration`]));
+    for (const [index, name] of hits.sort((a, b) => a[0] - b[0])) fail(path, lineAt(text, index), `LAY-2 ${name} in tier ${rule.tier}`);
+  }
+}
+
+try {
+  const options = {};
+  const args = process.argv.slice(2);
+  for (let i = 0; i < args.length; i += 2) {
+    if (!["--root", "--map"].includes(args[i]) || args[i + 1] === undefined) throw new CannotRun("usage: layering [--root DIR] [--map FILE]");
+    options[args[i]] = args[i + 1];
+  }
+  run(options["--root"] ?? join(here, "../.."), options["--map"]);
+} catch (e) {
+  console.error(`layering: ${e.message}`);
+  process.exit(2);
+}
+process.exit(violations ? 1 : 0);

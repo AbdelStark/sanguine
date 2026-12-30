@@ -1,0 +1,17 @@
+# The tier table of RFC-0002. One line per folder under pkg/sanguine/: tier, folder, and after the colon the
+# folders it may depend on. `.` is the folder pkg/sanguine/ itself.
+0 .:
+0 dialysis:
+0 assay:
+0 ntt:
+0 hash: dialysis
+1 mlkem: hash ntt dialysis .
+1 mldsa: hash ntt dialysis .
+1 slhdsa: hash dialysis .
+1 shrincs: hash dialysis slhdsa .
+2 marrow: . dialysis assay ntt hash mlkem mldsa slhdsa shrincs pulse clot
+2 pulse: . dialysis assay ntt hash mlkem mldsa slhdsa shrincs marrow clot
+2 clot: . dialysis assay ntt hash mlkem mldsa slhdsa shrincs marrow pulse
+# Packages of their own, which may depend on every folder.
+package assay/harness
+package wasm

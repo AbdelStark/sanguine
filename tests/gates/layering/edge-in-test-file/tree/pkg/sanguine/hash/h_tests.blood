@@ -1,0 +1,6 @@
+namespace sanguine.hash
+
+// sanguine.pulse.b
+test "sanguine.pulse.b" {
+    assert sanguine.pulse.b() == 1u64
+}

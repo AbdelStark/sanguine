@@ -1,0 +1,5 @@
+namespace sanguine.hash
+
+pub service Hasher {
+    fn h() -> u64
+}

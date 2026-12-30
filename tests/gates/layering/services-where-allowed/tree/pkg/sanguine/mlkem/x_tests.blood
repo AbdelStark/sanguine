@@ -1,0 +1,5 @@
+namespace sanguine.mlkem
+
+test "mlkem.x" {
+    provide { std.Random.Fixed } { assert true }
+}

@@ -1,0 +1,8 @@
+namespace sanguine.assay
+
+pub service Assay {
+    fn reject() -> u64
+}
+
+pub layer Strict for Assay {
+}

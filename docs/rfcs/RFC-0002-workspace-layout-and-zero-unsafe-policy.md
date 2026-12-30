@@ -238,15 +238,20 @@ Packages outside the library (`assay/harness`, `wasm`, `bench`) may depend on an
 `tools/gate/layering` works as follows. The permitted edges are data in
 `tools/gate/layering.rules`, a transcription of the table above.
 
-1. Run `blood --json map --deps` at the workspace root. The output carries a `deps` array of
+1. Run `blood --json --frozen map --deps` at the workspace root, with a limit above the number of
+   edges: without one the compiler prints 25. A map that holds fewer edges than its `deps_total` is
+   exit 2. The output carries a `deps` array of
    folder edges `{from, to, count}` and a `cycles` array (observed shape under 0.0.27). Output
    that the script cannot parse is exit 2.
 2. Consider only edges and cycles among folders of the workspace members. Folders of fetched
    packages, reported under `.blood/pkgs/`, are ignored: the `verify` test dependency alone
    contributes two edges and one cycle between its own folders.
 3. Fail if an edge whose `from` is a library folder is not in the rules file, if a library folder
-   is unknown, or if a cycle contains a folder outside tier 2. Edges are taken as reported: test
-   files are not exempt. Cycles among `marrow`, `pulse` and `clot` are expected.
+   is unknown, or if a cycle contains a folder outside tier 2. Test files are not
+   exempt. The map of 0.0.27 has no edge for a reference from a `test` block or a `_tests.blood`
+   file, so the script also scans every file of tier 0 and tier 1 for paths that begin with
+   `sanguine.` and applies the same rules to them. Cycles among `marrow`, `pulse` and `clot` are
+   expected.
 4. Scan non-test files of tier 0 and tier 1 folders. Fail on `needs {` or `provide {`. Fail on a
    `service` or `layer` declaration outside `pkg/sanguine/assay/`. This is the textual form of
    LAY-2 and applies from the first kernel onwards; the `signatures` gate checks the same rule on
@@ -586,6 +591,7 @@ and the tests of the other gates and of the remaining visibility rules.
 | `gate.zero_unsafe.volatile_site` | `std.mem.volatile_zero` in `pkg/sanguine/hash/` | Exit 1, ZU-7 |
 | `gate.layering.clean` | The repository | Exit 0; a cycle between `marrow` and `pulse` is accepted |
 | `gate.layering.edges` | Captured maps: an edge from `ntt` to `hash`; an edge from `hash` to `pulse`; a library folder that the rules file does not list; a cycle that contains `mlkem` | Exit 1 naming LAY-1 in each case |
+| `gate.layering.test_files` | A reference to `pulse` in a `test` block and in a `_tests.blood` file of `hash`, neither of which the map reports | Exit 1 naming LAY-1 and the line |
 | `gate.layering.store_ignored` | Captured map whose only cycle lies under `.blood/pkgs/` | Exit 0 |
 | `gate.layering.needs_in_engine` | `needs {` in `pkg/sanguine/mlkem/x.blood` | Exit 1, LAY-2 |
 | `gate.visibility.foreign_block` | `namespace sanguine.dialysis` in a file under `pkg/sanguine/clot/`; the two listed bridge blocks | Exit 1, BR-1; exit 0 |
