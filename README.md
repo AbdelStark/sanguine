@@ -54,7 +54,7 @@ You need [Blood](https://github.com/anomalyco/blood) and a C compiler (Clang 16 
 ```sh
 git clone https://github.com/AbdelStark/sanguine && cd sanguine
 blood toolchain install 0.0.27 && blood pkg fetch
-blood test
+blood test --skip-tag slow
 ```
 
 Do not take a README's word for the hash functions. With Node.js 24, run them against the official NIST vectors (a download of about 91 MB, checked against a lock file):
@@ -129,7 +129,7 @@ Eight theorems are proved, about the **models**: both NTTs invert, ML-KEM decaps
 ## Development
 
 ```sh
-blood check && blood lint && blood test
+blood check && blood lint && blood test --skip-tag slow
 (cd spec && lake build --wfail)
 ```
 

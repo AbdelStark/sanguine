@@ -19,7 +19,7 @@ blood toolchain install 0.0.27
 blood pkg fetch                             # once
 blood check
 blood lint
-blood test
+blood test --skip-tag slow                  # the slow tests take minutes and want --release
 blood test pkg/sanguine -k sha3             # tests whose name contains the text
 node --test '.github/scripts/*.test.mjs' 'tools/pins/*.test.mjs' 'tests/gates/*.test.mjs'
 tools/gate/zero-unsafe
