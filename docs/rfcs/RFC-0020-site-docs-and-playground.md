@@ -411,8 +411,16 @@ succeeded. Workflow files, permissions and the gate are fixed by
 3. One example per engine as its exports land; the KatReplay example with the session exports.
 4. The benchmark page when the first benchmark documents exist
    ([RFC-0019](RFC-0019-benchmark-harness-and-schema.md)).
-5. Deployment is enabled when every job of RFC-0021 exists; until then the `site` job builds and
-   tests the site and publishes nothing.
+5. Deployment is enabled when every job of RFC-0021 exists; until then only the interim
+   site below is published.
+
+**Interim site.** Until step 5 a smaller site is published. It has a landing page, guides, and
+every page of the specification and the RFCs. `site/build.mjs` renders them with a small renderer of
+its own and no dependency, and it fails on a broken link. It writes to `site/dist`.
+It is written for Node.js instead of `sanguine.site.main`. The front page asks `sanguine.wasm` for 16 bytes of
+entropy and shows them; there is no playground, no benchmark page and no proof report. It is published
+after every job of [RFC-0021](RFC-0021-ci-gates-and-change-isolation.md) that exists. The tests `site.*`
+below are not part of it.
 
 A protocol change that an older page or Worker would misread becomes `sanguine.playground/v2`.
 Page and Worker are deployed together, so no compatibility period exists.

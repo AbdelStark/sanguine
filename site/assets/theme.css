@@ -1,0 +1,6 @@
+/* sanguine: a study sheet. Red chalk on paper, wide margins, numbered figures. */
+::selection { background: var(--structure); color: var(--ground); }
+.warning { color: var(--structure); }
+article h1, article h2 { font-weight: 600; }
+article ol { list-style-type: decimal; }
+pre { background: none; border: 1px solid var(--rule); }

@@ -44,4 +44,4 @@ cd spec && lake build --wfail
 - [CONTRIBUTING.md](CONTRIBUTING.md): how to build, test and propose a change
 - [SECURITY.md](SECURITY.md): how to report a vulnerability
 
-The documentation site is part of milestone M6.
+The [website](https://abdelstark.github.io/sanguine/) has guides and the specification. The playground is part of milestone M6.

@@ -1,0 +1,23 @@
+# The demo
+
+[Figure 1 on the front page](https://abdelstark.github.io/sanguine/) runs `sanguine.wasm` from the same commit as the page.
+
+## What happens
+
+1. A Web Worker fetches the module and computes its SHA-256. If the hash differs from the one of the build, it stops.
+2. It checks the interface version and opens a session.
+3. It selects the live entropy source. The module then asks its host for 16 bytes, to see that the source works.
+4. The host function answers with `crypto.getRandomValues`.
+5. The page shows the bytes and uses the first two to place the red point.
+
+This is the path that key generation will take. No key is made, because no scheme is implemented.
+
+## What the drawing means
+
+Lattice schemes publish points that are a little off a lattice. Whoever knows a good description of the lattice can remove the error. For everybody else, finding the nearest lattice point is believed to be hard when there are hundreds of dimensions.
+
+The offset on the page is limited, so that the nearest lattice point is always the one that the red point left. The real error distribution of ML-KEM is different, and [RFC-0009](../../docs/rfcs/RFC-0009-ml-kem.md) describes it.
+
+## What is planned
+
+The playground will run key generation, encapsulation and signing, replay test vectors, and break the SHRINCS counter on purpose. [RFC-0020](../../docs/rfcs/RFC-0020-site-docs-and-playground.md) describes it.

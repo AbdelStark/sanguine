@@ -176,3 +176,30 @@ jobs:
             echo "### wasm-spike"
             sed 's/^/- /' surface.log
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # The interim site (RFC-0020). Not a required check.
+  site:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      BLOOD_WASM_LD: wasm-ld-18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: ./.github/actions/setup-blood
+      - run: blood --frozen build sanguine.wasm --target wasm32-unknown-unknown --emit cdylib --release --wasm-stack-size 1048576 -o sanguine.wasm
+      - run: node site/build.mjs | tee site.log
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: site/dist
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### site"
+            sed 's/^/- /' site.log
+          } >> "$GITHUB_STEP_SUMMARY"

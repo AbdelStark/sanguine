@@ -1,0 +1,64 @@
+<section class="sheet" aria-labelledby="title">
+<div class="words">
+<h1 id="title">Post-quantum cryptography, typed like blood.</h1>
+<p>sanguine will be a reference library for ML-KEM, ML-DSA, SLH-DSA and SHRINCS, written in Blood next to a specification in Lean 4. It is under construction, and no scheme is implemented yet.</p>
+<p><a class="button main" href="docs/start.html">Start here</a> <a class="button" href="docs/status.html">See what exists</a></p>
+</div>
+<figure>
+{{lattice}}
+<figcaption><b>Fig. 1.</b> A lattice, and one point that is off. Lattice schemes hide a secret behind small errors like this one. In two dimensions your eye finds the nearest lattice point. ML-KEM-768 works in 768.</figcaption>
+</figure>
+<div class="draw">
+<p>The offset comes from 16 bytes that <code>sanguine.wasm</code> has just asked your browser for. Turning them into a position is a drawing, not cryptography.</p>
+<p class="bytes" id="bytes" aria-live="polite">The module needs JavaScript and WebAssembly.</p>
+<button type="button" id="again" disabled>Ask for 16 more</button>
+<p class="module" id="module"></p>
+</div>
+</section>
+
+<section class="profiles" id="profiles" aria-labelledby="profiles-title">
+<div class="intro">
+<h2 id="profiles-title">Twenty profiles, and no mixing</h2>
+<p>A blood group decides which transfusions work. A profile decides which calls compile. It is a type with a tier, an Rh marker and a scheme, so a key of one profile will not fit an operation of another.</p>
+<p class="small"><b>Fig. 2.</b> The area of a circle is its size in bytes: solid for the public key, open for the ciphertext or the largest signature. The numbers come from <a href="docs/rfcs/RFC-0003-profile-dispatch.html#profiles">RFC-0003</a>. All of these profiles are specified, and none is implemented.</p>
+</div>
+<div class="table" tabindex="0" role="region" aria-label="The twenty profiles">{{card}}</div>
+</section>
+
+<section class="hashes" aria-labelledby="hashes-title">
+<figure>{{tree}}<figcaption><b>Fig. 3.</b> A hash tree. The dark path leads from one leaf to the root. A signature carries the four open neighbours, and the verifier computes the rest.</figcaption></figure>
+<div>
+<h2 id="hashes-title">Two families, two kinds of trust</h2>
+<p>ML-KEM and ML-DSA rest on lattice problems. SLH-DSA and SHRINCS rest only on hash functions, so their drawing is a tree.</p>
+<p>SHRINCS also counts. Reusing a leaf would let an observer forge signatures, so the design makes the counter a service of its own, with a stateless path to fall back to.</p>
+<p><a href="docs/rfcs/RFC-0013-veinstate-and-safe-fallback.html">How the counter is kept</a></p>
+</div>
+</section>
+
+<section class="plan" aria-labelledby="plan-title">
+<h2 id="plan-title">What the types are for</h2>
+<ol>
+<li><h3>Randomness is a visible need.</h3><p>A function that draws entropy says so in its signature. Tests can replace the source with a script and get the same key each time.</p><a href="docs/services-and-layers.html">Services and layers</a></li>
+<li><h3>A secret must be consumed.</h3><p>Secret bytes will live in a linear value. If a path can lose it, also an error path, the program does not compile.</p><a href="docs/wholeblood.html">WholeBlood</a></li>
+<li><h3>No additives.</h3><p>No unsafe code, no foreign bindings. A gate checks this on every pull request, and fourteen programs that must not compile are kept as tests.</p><a href="docs/contributing.html#gates">The gates</a></li>
+</ol>
+</section>
+
+<section class="state" aria-labelledby="state-title">
+<h2 id="state-title">On the bench today</h2>
+<div class="columns">
+<div><h3>Exists</h3><ul>
+<li>The full specification: 11 sections and 22 design records</li>
+<li>Lean models of SHA-2, SHA-3, SHAKE, HMAC, MGF1, ML-KEM and the SHRINCS signer state</li>
+<li>The eight required theorems about these models</li>
+<li>The gates, and tests of the gates themselves</li>
+<li><code>sanguine.wasm</code>, with sessions and the entropy import</li>
+</ul></div>
+<div><h3>Does not exist yet</h3><ul>
+<li>Every scheme in Blood: ML-KEM, ML-DSA, SLH-DSA, SHRINCS</li>
+<li>The hash functions in Blood</li>
+<li>Benchmarks and the playground</li>
+<li>An audit</li>
+</ul></div>
+</div>
+</section>

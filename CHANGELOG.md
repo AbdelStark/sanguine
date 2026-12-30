@@ -6,4 +6,5 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ### Added
 
+- Website with a landing page, guides and the specification, published from `main`.
 - Wasm module `sanguine.wasm`, interface version 1, with `sg_abi_version`, `sg_session_new`, `sg_session_free` and `sg_marrow_mode`.
