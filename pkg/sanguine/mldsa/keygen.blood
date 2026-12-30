@@ -24,12 +24,12 @@ priv fn keygen_body(params: sanguine.mldsa.Params, xi: [u8], mut w: Workspace, m
     sanguine.hash.Shake256.wipe(mut xof)
     expand_a_core(params, w.seeds[..32], mut w.matrix, limits)?
     expand_s_core(params, w.seeds[32..96], mut w.s1, mut w.s2, limits)?
-    for i in 0..256 * params.l { w.s1_hat[i] = w.s1[i] }
-    forward_vector(mut w.s1_hat)
+    for i in 0..256 * params.l { w.operand[i] = w.s1[i] }
+    forward_vector(mut w.operand)
     // Lines 5 and 6: `t = A s1 + s2`, one row at a time.
     for i in 0..params.k {
         let (at, to) = (256 * i, 256 * (i + 1))
-        matrix_row(params, w.matrix, i, w.s1_hat, mut w.product, mut w.sum)
+        matrix_row(params, w.matrix, i, w.operand, mut w.product, mut w.sum)
         sanguine.ntt.inverse_8380417(mut w.sum)
         sanguine.ntt.add_assign_8380417(mut w.sum, w.s2[at..to])
         power2round(w.sum, mut w.t1[at..to], mut w.t0[at..to])
