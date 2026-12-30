@@ -1,0 +1,13 @@
+namespace sanguine.mlkem
+
+test "mlkem.params.table: the three records and their lengths equal the data model" {
+    let rows: Vec<(Params, [u64; 5], [u64; 3])> = [
+        (ml_kem_512(), [2, 3, 2, 10, 4], [800, 1632, 768]),
+        (ml_kem_768(), [3, 2, 2, 10, 4], [1184, 2400, 1088]),
+        (ml_kem_1024(), [4, 2, 2, 11, 5], [1568, 3168, 1568]),
+    ]
+    for (p, fields, lengths) in rows {
+        assert [p.k, p.eta1, p.eta2, p.du, p.dv] == fields
+        assert [Params.ek_len(p), Params.dk_len(p), Params.ct_len(p)] == lengths
+    }
+}

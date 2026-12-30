@@ -1,0 +1,44 @@
+namespace sanguine.mldsa
+
+/// One column of FIPS 204 Table 1. The three constructors are the only source of a record.
+@derive(Copy, Eq, Show)
+pub struct Params {
+    priv k: u64
+    priv l: u64
+    priv eta: u64
+    priv tau: u64
+    priv lambda: u64
+    priv gamma1: u64
+    priv gamma2: u64
+    priv beta: u64
+    priv omega: u64
+    /// `lambda / 4`.
+    priv c_tilde_len: u64
+    /// The exponent of `gamma1`.
+    priv gamma1_bits: u64
+}
+
+pub fn ml_dsa_44() -> Params {
+    Params { k: 4, l: 4, eta: 2, tau: 39, lambda: 128, gamma1: 131072, gamma2: 95232, beta: 78, omega: 80, c_tilde_len: 32, gamma1_bits: 17 }
+}
+
+pub fn ml_dsa_65() -> Params {
+    Params { k: 6, l: 5, eta: 4, tau: 49, lambda: 192, gamma1: 524288, gamma2: 261888, beta: 196, omega: 55, c_tilde_len: 48, gamma1_bits: 19 }
+}
+
+pub fn ml_dsa_87() -> Params {
+    Params { k: 8, l: 7, eta: 2, tau: 60, lambda: 256, gamma1: 524288, gamma2: 261888, beta: 120, omega: 75, c_tilde_len: 64, gamma1_bits: 19 }
+}
+
+/// Bytes of a public key: `rho`, then `k` polynomials of 10-bit coefficients.
+pub fn Params.pk_len(p: Params) -> u64 { 32 + 320 * p.k }
+
+/// Bytes of a secret key: `rho`, `K` and `tr`, then `s1` and `s2` with `bitlen(2 eta)` bits and `t0` with 13 bits for
+/// each coefficient.
+pub fn Params.sk_len(p: Params) -> u64 {
+    let eta_bits = if p.eta == 2 { 3u64 } else { 4u64 }
+    128 + 32 * ((p.k + p.l) * eta_bits + 13 * p.k)
+}
+
+/// Bytes of a signature: the commitment hash, `z` and the hint.
+pub fn Params.sig_len(p: Params) -> u64 { p.c_tilde_len + 32 * p.l * (1 + p.gamma1_bits) + p.omega + p.k }

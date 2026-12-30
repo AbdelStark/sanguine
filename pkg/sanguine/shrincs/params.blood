@@ -1,0 +1,55 @@
+namespace sanguine.shrincs
+
+/// The parameters of the pinned draft of BIP-363, version 0.2.0.
+@derive(Copy)
+pub struct Params {
+    /// The record for the SLH-DSA engine.
+    priv stateless: sanguine.slhdsa.Params
+    /// `WOTS_C_CHAIN_BITS`.
+    priv chain_bits: u8
+    /// `WOTS_C_CHAIN_COUNT`.
+    priv chain_count: u8
+    /// `WOTS_C_CONSTANT_SUM`.
+    priv constant_sum: u16
+    /// `FXMSS_HEIGHT`.
+    priv tree_height: u8
+    /// `FXMSS_INDEX_BITS`.
+    priv index_bits: u8
+    /// `BXMSS_MAX_DEPTH`.
+    priv balanced_max_depth: u8
+    /// The number of counters that WOTS+C may try.
+    priv grind_range: u32
+}
+
+/// Bytes of a hash value, a seed and a root.
+pub const HASH_BYTES: u64 = 16
+
+pub const SHAPE_UNBALANCED: u8 = 0
+
+pub const SHAPE_BALANCED: u8 = 1
+
+/// The largest balanced depth that this library accepts. It is a policy: the scheme defines depths up to 32.
+pub const BXMSS_ACCEPTED_DEPTH: u8 = 20
+
+pub fn baseline() -> Params {
+    Params {
+        stateless: sanguine.slhdsa.shrincs_stateless(),
+        chain_bits: 4,
+        chain_count: 32,
+        constant_sum: 240,
+        tree_height: 255,
+        index_bits: 32,
+        balanced_max_depth: 32,
+        grind_range: 65536,
+    }
+}
+
+/// Bytes of a signature whose first byte is `indicator`: the height of the leaf, or `tree_height` for the stateless
+/// path. `.None` for a larger indicator. No other function computes a signature size (SH-5).
+pub fn signature_len(params: Params, indicator: u8) -> Option<u64> {
+    if indicator > params.tree_height { return .None }
+    if indicator == params.tree_height { return .Some(1 + sanguine.slhdsa.Params.sig_len(params.stateless)) }
+    let depth = (params.tree_height - indicator).to_u64()
+    let index_bytes = (std.num.min(depth, params.index_bits.to_u64()) + 7) >> 3
+    .Some(1 + HASH_BYTES + index_bytes + 2 + HASH_BYTES * (params.chain_count.to_u64() + depth))
+}

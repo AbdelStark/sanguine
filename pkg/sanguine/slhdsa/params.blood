@@ -1,0 +1,64 @@
+namespace sanguine.slhdsa
+
+/// The hash functions of a parameter set.
+@derive(Copy, Eq, Show)
+pub enum Family { Sha2, Shake }
+
+/// One row of FIPS 205 Table 2 for one family, or the set of the SHRINCS stateless component. `hp` is the value that
+/// the standard writes `h'`.
+@derive(Copy, Eq, Show)
+pub struct Params {
+    priv family: Family
+    priv n: u64
+    priv h: u64
+    priv d: u64
+    priv hp: u64
+    priv a: u64
+    priv k: u64
+    priv lg_w: u64
+    priv m: u64
+    /// Chains for the digits of a message, then for the digits of its checksum.
+    priv len1: u64
+    priv len2: u64
+}
+
+// Every set below has `lg_w = 4`: two digits for each byte, and a checksum of three digits.
+priv fn set(family: Family, n: u64, h: u64, d: u64, hp: u64, a: u64, k: u64, m: u64) -> Params {
+    Params { family, n, h, d, hp, a, k, lg_w: 4, m, len1: 2 * n, len2: 3 }
+}
+
+pub fn slh_dsa_sha2_128s() -> Params { set(.Sha2, 16, 63, 7, 9, 12, 14, 30) }
+
+pub fn slh_dsa_shake_128s() -> Params { set(.Shake, 16, 63, 7, 9, 12, 14, 30) }
+
+pub fn slh_dsa_sha2_128f() -> Params { set(.Sha2, 16, 66, 22, 3, 6, 33, 34) }
+
+pub fn slh_dsa_shake_128f() -> Params { set(.Shake, 16, 66, 22, 3, 6, 33, 34) }
+
+pub fn slh_dsa_sha2_192s() -> Params { set(.Sha2, 24, 63, 7, 9, 14, 17, 39) }
+
+pub fn slh_dsa_shake_192s() -> Params { set(.Shake, 24, 63, 7, 9, 14, 17, 39) }
+
+pub fn slh_dsa_sha2_192f() -> Params { set(.Sha2, 24, 66, 22, 3, 8, 33, 42) }
+
+pub fn slh_dsa_shake_192f() -> Params { set(.Shake, 24, 66, 22, 3, 8, 33, 42) }
+
+pub fn slh_dsa_sha2_256s() -> Params { set(.Sha2, 32, 64, 8, 8, 14, 22, 47) }
+
+pub fn slh_dsa_shake_256s() -> Params { set(.Shake, 32, 64, 8, 8, 14, 22, 47) }
+
+pub fn slh_dsa_sha2_256f() -> Params { set(.Sha2, 32, 68, 17, 4, 9, 35, 49) }
+
+pub fn slh_dsa_shake_256f() -> Params { set(.Shake, 32, 68, 17, 4, 9, 35, 49) }
+
+/// The stateless component of SHRINCS. It is not a set of FIPS 205.
+pub fn shrincs_stateless() -> Params { set(.Sha2, 16, 45, 5, 9, 13, 10, 24) }
+
+/// Bytes of a public key.
+pub fn Params.pk_len(p: Params) -> u64 { 2 * p.n }
+
+/// Bytes of a secret key.
+pub fn Params.sk_len(p: Params) -> u64 { 4 * p.n }
+
+/// Bytes of a signature: the randomizer, the FORS signature and the hypertree signature.
+pub fn Params.sig_len(p: Params) -> u64 { p.n * (1 + p.k * (p.a + 1) + p.h + p.d * (p.len1 + p.len2)) }
