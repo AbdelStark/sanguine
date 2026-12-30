@@ -54,6 +54,10 @@ pub fn slh_dsa_shake_256f() -> Params { set(.Shake, 32, 68, 17, 4, 9, 35, 49) }
 /// The stateless component of SHRINCS. It is not a set of FIPS 205.
 pub fn shrincs_stateless() -> Params { set(.Sha2, 16, 45, 5, 9, 13, 10, 24) }
 
+pub fn Params.family(p: Params) -> Family { p.family }
+
+pub fn Params.n(p: Params) -> u64 { p.n }
+
 /// Bytes of a public key.
 pub fn Params.pk_len(p: Params) -> u64 { 2 * p.n }
 

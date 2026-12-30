@@ -125,13 +125,8 @@ pub fn leaf_select(params: Params, shape: u8, depth: u8, counter: u64) -> Option
 pub fn signature_len(params: Params, indicator: u8) -> Option<u64>
 ```
 
-RISK: this block was type-checked with Blood 0.0.27 against a stand-in for
-`sanguine.slhdsa.Params`, with public fields and without `Params.checked`; the final form was not
-compiled. Private fields compiled for `LeafToken`
-([RFC-0013](RFC-0013-veinstate-and-safe-fallback.md#signer-algorithm)); the constructor has the
-form of `sanguine.slhdsa.Params.checked` ([RFC-0011](RFC-0011-slh-dsa.md)). Resolution: the M3
-issue that adds the parameter records compiles the block and amends this section if a form is
-refused. SH-4 and the rule that a caller cannot build an invalid record do not change.
+This block compiles with Blood 0.0.27 as it stands, with private fields. A caller cannot build an
+invalid record: a literal outside the namespace is `privacy_violation`.
 
 | Id | Invariant | Why |
 |---|---|---|
