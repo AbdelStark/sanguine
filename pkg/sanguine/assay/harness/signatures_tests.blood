@@ -1,9 +1,10 @@
 namespace sanguine.assay.harness
 
 // Runs one case. `group` and `members` are the insides of JSON objects.
-fn mldsa_answer(set: str, group: str, members: str) -> CaseResult fails { MissingField, std.json.Bad } {
+fn signature_answer(set: str, group: str, members: str) -> CaseResult fails { MissingField, std.json.Bad } {
     let (g, prompt, answer) = (std.json.Value.parse("{$group}")?, std.json.Value.parse("{$members}")?, std.json.Value.parse("{}")?)
-    match mldsa_case(Case { parameter_set: set.clone(), group: g, prompt, answer }) {
+    let c = Case { parameter_set: set.clone(), group: g, prompt, answer }
+    match if set.starts_with("SLH") { slhdsa_case(c) } else { mldsa_case(c) } {
         .Ok(r) => r.clone(),
         .Err(e) => fail MissingField { member: e.member.clone() },
     }
@@ -15,7 +16,7 @@ const INTERNAL: str = r#""signatureInterface":"internal","externalMu":false"#
 test "mldsa.kat.mapping: the kinds of case fit together, and the two interfaces differ by the framing alone" {
     let (seed, rnd) = (std.enc.hex_str(std.rand.stream_bytes(90, 32)), std.enc.hex_str(std.rand.stream_bytes(91, 32)))
     for set in ["ML-DSA-44", "ML-DSA-65", "ML-DSA-87"] {
-        let made = mldsa_answer(set, "", "\"seed\":\"$seed\"")?
+        let made = signature_answer(set, "", "\"seed\":\"$seed\"")?
         assert made.outcome == .Completed && made.leftover == 0 && made.draws.len() == 1 && made.draws[0].purpose == "MlDsaXi"
         assert made.members[0].0 == "pk" && made.members[1].0 == "sk"
         let (pk, sk) = (hex_at(made, 0), hex_at(made, 1))
@@ -24,27 +25,59 @@ test "mldsa.kat.mapping: the kinds of case fit together, and the two interfaces 
 
         let external = "\"sk\":\"$sk\",\"message\":\"0a0b\",\"context\":\"010203\""
         let internal = "\"sk\":\"$sk\",\"message\":\"00030102030a0b\""
-        let fixed = mldsa_answer(set, "$PURE,\"deterministic\":true", external)?
+        let fixed = signature_answer(set, "$PURE,\"deterministic\":true", external)?
         assert fixed.outcome == .Completed && fixed.leftover == 0 && fixed.draws.is_empty()
-        assert hex_at(mldsa_answer(set, "$INTERNAL,\"deterministic\":true", internal)?, 0) == hex_at(fixed, 0)
-        let hedged = mldsa_answer(set, "$PURE,\"deterministic\":false", "$external,\"rnd\":\"$rnd\"")?
+        assert hex_at(signature_answer(set, "$INTERNAL,\"deterministic\":true", internal)?, 0) == hex_at(fixed, 0)
+        let hedged = signature_answer(set, "$PURE,\"deterministic\":false", "$external,\"rnd\":\"$rnd\"")?
         assert hedged.outcome == .Completed && hedged.leftover == 0 && hedged.draws.len() == 1 && hedged.draws[0].purpose == "MlDsaRnd"
-        let inner = mldsa_answer(set, "$INTERNAL,\"deterministic\":false", "$internal,\"rnd\":\"$rnd\"")?
+        let inner = signature_answer(set, "$INTERNAL,\"deterministic\":false", "$internal,\"rnd\":\"$rnd\"")?
         assert inner.draws.is_empty() && hex_at(inner, 0) == hex_at(hedged, 0) && hex_at(hedged, 0) != hex_at(fixed, 0)
 
         let sig = hex_at(hedged, 0)
-        assert accepts(mldsa_answer(set, PURE, "\"pk\":\"$pk\",\"message\":\"0a0b\",\"context\":\"010203\",\"signature\":\"$sig\"")?) == .Some(true)
-        assert accepts(mldsa_answer(set, PURE, "\"pk\":\"$pk\",\"message\":\"0a0b\",\"context\":\"\",\"signature\":\"$sig\"")?) == .Some(false)
-        assert accepts(mldsa_answer(set, INTERNAL, "\"pk\":\"$pk\",\"message\":\"00030102030a0b\",\"signature\":\"$sig\"")?) == .Some(true)
-        assert accepts(mldsa_answer(set, INTERNAL, "\"pk\":\"$pk\",\"message\":\"0a0b\",\"signature\":\"$sig\"")?) == .Some(false)
+        assert accepts(signature_answer(set, PURE, "\"pk\":\"$pk\",\"message\":\"0a0b\",\"context\":\"010203\",\"signature\":\"$sig\"")?) == .Some(true)
+        assert accepts(signature_answer(set, PURE, "\"pk\":\"$pk\",\"message\":\"0a0b\",\"context\":\"\",\"signature\":\"$sig\"")?) == .Some(false)
+        assert accepts(signature_answer(set, INTERNAL, "\"pk\":\"$pk\",\"message\":\"00030102030a0b\",\"signature\":\"$sig\"")?) == .Some(true)
+        assert accepts(signature_answer(set, INTERNAL, "\"pk\":\"$pk\",\"message\":\"0a0b\",\"signature\":\"$sig\"")?) == .Some(false)
         // A refused input is the verdict of a verification, and a failure of a generation.
-        assert accepts(mldsa_answer(set, PURE, "\"pk\":\"$pk\",\"message\":\"0a0b\",\"context\":\"010203\",\"signature\":\"00$sig\"")?) == .Some(false)
-        assert mldsa_answer(set, "$PURE,\"deterministic\":true", external.replace(sk, "00$sk"))?.outcome == .Rejected
-        assert mldsa_answer(set, "$PURE,\"deterministic\":false", "$external,\"rnd\":\"00$rnd\"")?.outcome == .Marrow
-        let short: Option<CaseResult> = try mldsa_answer(set, "$INTERNAL,\"deterministic\":false", "$internal,\"rnd\":\"00\"")
-        let absent: Option<CaseResult> = try mldsa_answer(set, "$PURE,\"deterministic\":false", external)
+        assert accepts(signature_answer(set, PURE, "\"pk\":\"$pk\",\"message\":\"0a0b\",\"context\":\"010203\",\"signature\":\"00$sig\"")?) == .Some(false)
+        assert signature_answer(set, "$PURE,\"deterministic\":true", external.replace(sk, "00$sk"))?.outcome == .Rejected
+        assert signature_answer(set, "$PURE,\"deterministic\":false", "$external,\"rnd\":\"00$rnd\"")?.outcome == .Marrow
+        let short: Option<CaseResult> = try signature_answer(set, "$INTERNAL,\"deterministic\":false", "$internal,\"rnd\":\"00\"")
+        let absent: Option<CaseResult> = try signature_answer(set, "$PURE,\"deterministic\":false", external)
         assert short.is_none() && absent.is_none()
     }
-    let unknown: Option<CaseResult> = try mldsa_answer("ML-DSA-45", "", "\"seed\":\"$seed\"")
+    let unknown: Option<CaseResult> = try signature_answer("ML-DSA-45", "", "\"seed\":\"$seed\"")
     assert unknown.is_none()
+}
+
+@timeout(ms: 180000)
+test "slhdsa.kat.mapping: the kinds of case fit together, and the two interfaces differ by the framing alone" {
+    let set = "SLH-DSA-SHA2-128f"
+    let (a, b, p, rnd) = ("00112233445566778899aabbccddeeff", "0102030405060708090a0b0c0d0e0f10", "f0e0d0c0b0a090807060504030201000", "a1a2a3a4a5a6a7a8a9aaabacadaeafa0")
+    let made = signature_answer(set, "", "\"skSeed\":\"$a\",\"skPrf\":\"$b\",\"pkSeed\":\"$p\"")?
+    assert made.outcome == .Completed && made.leftover == 0 && made.draws.len() == 3
+    assert made.draws[0].purpose == "SlhSkSeed" && made.draws[1].purpose == "SlhSkPrf" && made.draws[2].purpose == "SlhPkSeed"
+    let (pk, sk) = (hex_at(made, 0), hex_at(made, 1))
+    assert sk == "$a$b$pk" && pk.starts_with(p)
+
+    let external = "\"sk\":\"$sk\",\"message\":\"0a0b\",\"context\":\"010203\""
+    let internal = "\"sk\":\"$sk\",\"message\":\"00030102030a0b\""
+    let fixed = signature_answer(set, "$PURE,\"deterministic\":true", external)?
+    assert fixed.outcome == .Completed && fixed.leftover == 0 && fixed.draws.is_empty()
+    assert hex_at(signature_answer(set, "$INTERNAL,\"deterministic\":true", internal)?, 0) == hex_at(fixed, 0)
+    let hedged = signature_answer(set, "$PURE,\"deterministic\":false", "$external,\"additionalRandomness\":\"$rnd\"")?
+    assert hedged.outcome == .Completed && hedged.leftover == 0 && hedged.draws.len() == 1 && hedged.draws[0].purpose == "SlhAddRnd"
+    let inner = signature_answer(set, "$INTERNAL,\"deterministic\":false", "$internal,\"additionalRandomness\":\"$rnd\"")?
+    assert inner.draws.is_empty() && hex_at(inner, 0) == hex_at(hedged, 0) && hex_at(hedged, 0) != hex_at(fixed, 0)
+
+    // Too long, right and too short, on both interfaces.
+    let sig = hex_at(hedged, 0)
+    for (bytes, want) in [("00$sig", false), (sig.clone(), true), ("${sig[2..]}", false)] {
+        assert accepts(signature_answer(set, PURE, "\"pk\":\"$pk\",\"message\":\"0a0b\",\"context\":\"010203\",\"signature\":\"$bytes\"")?) == .Some(want)
+        assert accepts(signature_answer(set, INTERNAL, "\"pk\":\"$pk\",\"message\":\"00030102030a0b\",\"signature\":\"$bytes\"")?) == .Some(want)
+    }
+    // 32 bytes are the length of ML-DSA and not of this set.
+    let long: Option<CaseResult> = try signature_answer(set, "$INTERNAL,\"deterministic\":false", "$internal,\"additionalRandomness\":\"$rnd$rnd\"")
+    let unknown: Option<CaseResult> = try signature_answer("SLH-DSA-SHA2-129f", "", "\"skSeed\":\"$a\",\"skPrf\":\"$b\",\"pkSeed\":\"$p\"")
+    assert long.is_none() && unknown.is_none()
 }

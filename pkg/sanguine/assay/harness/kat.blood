@@ -31,12 +31,13 @@ pub struct CaseResult {
 @derive(Copy)
 pub struct Mapping { run: fn(Case) -> Result<CaseResult, MissingField> }
 
-// The mapping of a directory. SLH-DSA has none yet.
+// The mapping of a directory.
 priv fn mapping_of(set: LockEntry) -> Option<Mapping> {
     if set.mode.is_none() { return hash_mapping(set.algorithm) }
     match set.algorithm {
         "ML-KEM" => .Some(Mapping { run: mlkem_case }),
         "ML-DSA" => .Some(Mapping { run: mldsa_case }),
+        "SLH-DSA" => .Some(Mapping { run: slhdsa_case }),
         _ => .None,
     }
 }

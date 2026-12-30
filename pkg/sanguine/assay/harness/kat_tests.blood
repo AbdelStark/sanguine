@@ -190,7 +190,7 @@ fn failure_of(run: fn(Case) -> Result<CaseResult, MissingField>) -> str needs { 
 
 test "harness.kat.no_mapping: a directory without a mapping exits 2, is named and has no report" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
-        setup(SIGGEN.replace("ML-DSA", "SLH-DSA").replace("204", "205"), counts("SLH-DSA-SHA2-128f", [2, 0, 0, 0, 0]), "\"SLH-DSA-SHA2-128f\"", "", "")?
+        setup(SIGGEN.replace("ML-DSA", "LMS"), counts("LMS", [2, 0, 0, 0, 0]), "\"LMS\"", "", "")?
         assert execute("kat c/T --lock l --report r".split(" ")) == 2
         assert std.sys.Stdio.Capture.stderr_text()? == "sanguine-harness: T has no mapping in this build\n"
         assert std.sys.Stdio.Capture.stdout_text()? == "" && !std.sys.Fs.exists("r")?
