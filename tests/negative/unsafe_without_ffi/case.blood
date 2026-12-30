@@ -1,0 +1,4 @@
+// expect: service_wiring
+namespace neg.unsafe_without_ffi
+
+pub fn poke() -> u64 needs { std.Unsafe } { 0 }

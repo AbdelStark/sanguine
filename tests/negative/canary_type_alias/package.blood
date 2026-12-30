@@ -1,0 +1,6 @@
+Package {
+    name: "neg.canary_type_alias"
+    version: "0.0.0"
+    caps: []
+    deps: [Dep { name: "sanguine" }]
+}

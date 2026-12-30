@@ -1,0 +1,8 @@
+// expect: service_wiring
+namespace neg.host_from_empty_caps
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        std.sys.Stdio.write_out("reached the host\n")?
+    }
+}

@@ -1,0 +1,10 @@
+// expect: syntax_error
+namespace neg.canary_import
+
+import neg.canary_import.inner
+
+pub fn read() -> u64 { inner.one() }
+
+namespace neg.canary_import.inner
+
+pub fn one() -> u64 { 1 }

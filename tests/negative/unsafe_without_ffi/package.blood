@@ -1,0 +1,6 @@
+Package {
+    name: "neg.unsafe_without_ffi"
+    version: "0.0.0"
+    caps: []
+    deps: [Dep { name: "sanguine" }]
+}

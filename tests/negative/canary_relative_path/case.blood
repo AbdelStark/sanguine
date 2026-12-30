@@ -1,0 +1,8 @@
+// expect: unbound_name
+namespace neg.canary_relative_path.left
+
+pub fn read() -> u64 { right.one() }
+
+namespace neg.canary_relative_path.right
+
+pub fn one() -> u64 { 1 }

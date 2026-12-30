@@ -1,0 +1,6 @@
+Package {
+    name: "neg.canary_generic_trait_method"
+    version: "0.0.0"
+    caps: []
+    deps: [Dep { name: "sanguine" }]
+}

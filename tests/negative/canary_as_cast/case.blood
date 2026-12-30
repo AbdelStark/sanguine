@@ -1,0 +1,4 @@
+// expect: syntax_error
+namespace neg.canary_as_cast
+
+pub fn narrow(x: u64) -> u32 { x as u32 }

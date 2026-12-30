@@ -1,0 +1,6 @@
+// expect: not_built_yet
+namespace neg.canary_generic_trait_method
+
+pub trait Codec {
+    fn decode<T>(bytes: [u8]) -> T;
+}

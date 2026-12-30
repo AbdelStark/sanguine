@@ -1,0 +1,7 @@
+// expect: syntax_error
+namespace neg.canary_associated_type
+
+pub trait Scheme {
+    type Secret;
+    fn code() -> u32;
+}

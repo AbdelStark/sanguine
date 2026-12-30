@@ -1,0 +1,10 @@
+// expect: service_wiring
+namespace neg.extern_provided_without_ffi
+
+extern service Clib { fn getpid() -> i32 = "getpid" }
+
+pub fn main() {
+    provide { Clib } {
+        let _ = Clib.getpid()
+    }
+}

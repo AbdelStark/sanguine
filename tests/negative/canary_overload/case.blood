@@ -1,0 +1,6 @@
+// expect: duplicate_definition
+namespace neg.canary_overload
+
+pub fn seal(key: u32) -> u32 { key }
+
+pub fn seal(key: u64) -> u64 { key }

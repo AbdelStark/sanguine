@@ -1,0 +1,4 @@
+// expect: syntax_error
+namespace neg.canary_enum_discriminant
+
+pub enum Id { MlKem512 = 0x0101 }

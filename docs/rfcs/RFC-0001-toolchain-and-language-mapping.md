@@ -233,7 +233,7 @@ Ids `DEV-n` refer to the reconciliation table in
 
 | Id | Rule | Compiler behaviour that motivates it |
 |---|---|---|
-| SR-1 | A name from another namespace is written from the root: `sanguine.pulse.Profile<...>`, never `pulse.Profile<...>`. | `unbound_name` |
+| SR-1 | A name from another namespace is written from the root: `sanguine.pulse.Profile<...>`, never `pulse.Profile<...>`. | `unbound_name`, except for a child namespace, whose short path the compiler accepts; the rule covers it all the same, in review |
 | SR-2 | A call whose arguments do not mention the profile carries it as an explicit type argument: `sanguine.marrow.keygen<P>()`. | `type_argument` |
 | SR-3 | A static trait function is called with the trait named: `sanguine.pulse.Encoding.sizes<P>()`. | With more than one bound on `P`, `P.sizes()` is `type_argument` |
 | SR-4 | `@overflow(wrap)` appears only on functions whose arithmetic is meant to wrap; the reason is stated in the documentation comment. | Checked arithmetic by default |
@@ -406,9 +406,10 @@ produced exactly the listed codes. In that run `canary_undeclared_failure`, `can
 of the fixture. The positive side of the mapping needs no test of its own: the examples are
 library source, compiled by `blood check` on every commit.
 
-RISK: the committed forms of those four canaries were not compiled. Resolution: the canary issue
-records the code each one produces. A code that differs from this table is corrected here in the
-same pull request, and the canary stays.
+The committed forms of those four canaries were compiled when they were added, and each produced
+the listed code. Of the ten, `canary_relative_path` needs care: a path to a sibling namespace is
+rejected, but a path to a child namespace resolves (`inner.one()` in `neg.x` reaches
+`neg.x.inner.one`).
 
 ## Open Questions
 
