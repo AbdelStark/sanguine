@@ -1,0 +1,7 @@
+Package {
+    name: "neg.drain_outside_namespace"
+    version: "0.0.0"
+    entry: "neg.drain_outside_namespace.main"
+    caps: []
+    deps: [Dep { name: "sanguine" }]
+}

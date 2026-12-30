@@ -1,0 +1,9 @@
+// expect: unbound_name
+namespace neg.foreign_namespace_private_call
+
+pub fn main() {}
+
+// Another package opens the namespace. Its private functions stay out of reach.
+namespace sanguine.dialysis
+
+pub fn leak(move secret: WholeBlood) -> Vec<u8> { drain(move secret) }

@@ -1,0 +1,7 @@
+Package {
+    name: "neg.foreign_namespace_private_call"
+    version: "0.0.0"
+    entry: "neg.foreign_namespace_private_call.main"
+    caps: []
+    deps: [Dep { name: "sanguine" }]
+}

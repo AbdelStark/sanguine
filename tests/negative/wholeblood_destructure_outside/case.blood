@@ -1,0 +1,7 @@
+// expect: privacy_violation
+namespace neg.wholeblood_destructure_outside
+
+pub fn main() {
+    let secret = sanguine.dialysis.WholeBlood.zeroed(32)
+    let sanguine.dialysis.WholeBlood { cell } = move secret
+}

@@ -1,0 +1,6 @@
+// expect: linear_not_consumed
+namespace neg.linear_unconsumed_wholeblood
+
+pub fn main() {
+    let secret = sanguine.dialysis.WholeBlood.zeroed(32)
+}

@@ -1,0 +1,9 @@
+// expect: not_copyable
+namespace neg.secret_clone
+
+pub fn main() {
+    let secret = sanguine.dialysis.WholeBlood.zeroed(32)
+    let copy = secret.clone()
+    sanguine.dialysis.scrub(move copy)
+    sanguine.dialysis.scrub(move secret)
+}

@@ -1,0 +1,7 @@
+Package {
+    name: "neg.wholeblood_read_cell_outside"
+    version: "0.0.0"
+    entry: "neg.wholeblood_read_cell_outside.main"
+    caps: []
+    deps: [Dep { name: "sanguine" }]
+}

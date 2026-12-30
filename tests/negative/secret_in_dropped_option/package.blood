@@ -1,0 +1,7 @@
+Package {
+    name: "neg.secret_in_dropped_option"
+    version: "0.0.0"
+    entry: "neg.secret_in_dropped_option.main"
+    caps: []
+    deps: [Dep { name: "sanguine" }]
+}
