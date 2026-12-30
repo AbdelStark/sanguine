@@ -1,0 +1,101 @@
+namespace sanguine.clot
+
+const KEY_A: KeyId = KeyId { raw: [0xa1; 16] }
+const KEY_B: KeyId = KeyId { raw: [0xb2; 16] }
+
+test "vein.kit.enroll_idempotent: a second enrolment changes nothing" {
+    provide { VeinState.Volatile } {
+        assert VeinState.enroll(KEY_A, 5) == .Enrolled
+        assert VeinState.VolatileControl.peek(KEY_A) == .Some(0)
+        assert VeinState.reserve(KEY_A) == .Reserved { counter: 0 }
+        assert VeinState.reserve(KEY_A) == .Reserved { counter: 1 }
+        for capacity in [0u64, 5, 9] {
+            assert VeinState.enroll(KEY_A, capacity) == .Known
+            assert VeinState.VolatileControl.peek(KEY_A) == .Some(2)
+        }
+    }
+}
+
+test "vein.kit.exhaustion: every counter comes once, and then none" {
+    provide { VeinState.Volatile } {
+        assert VeinState.enroll(KEY_A, 3) == .Enrolled
+        for counter in 0u64..3 { assert VeinState.reserve(KEY_A) == .Reserved { counter } }
+        assert VeinState.VolatileControl.peek(KEY_A).is_none()
+        assert !VeinState.VolatileControl.seek(KEY_A, 3)
+        assert VeinState.reserve(KEY_A) == .Exhausted
+    }
+}
+
+test "vein.kit.seek_forward_only: a counter never moves back" {
+    provide { VeinState.Volatile } {
+        assert VeinState.enroll(KEY_A, 16) == .Enrolled
+        assert VeinState.VolatileControl.seek(KEY_A, 7)
+        assert VeinState.reserve(KEY_A) == .Reserved { counter: 7 }
+        for (counter, moved) in [(7u64, false), (0, false), (8, true), (16, true)] {
+            assert VeinState.VolatileControl.seek(KEY_A, counter) == moved
+        }
+        assert VeinState.reserve(KEY_A) == .Exhausted
+    }
+}
+
+test "vein.kit.tombstone: a lost key cannot be enrolled again" {
+    provide { VeinState.Volatile } {
+        assert VeinState.enroll(KEY_A, 4) == .Enrolled
+        assert VeinState.reserve(KEY_A) == .Reserved { counter: 0 }
+        VeinState.VolatileControl.lose(KEY_A)
+        assert VeinState.VolatileControl.peek(KEY_A).is_none()
+        assert VeinState.enroll(KEY_A, 4) == .Known
+        assert VeinState.reserve(KEY_A) == .Missing
+        assert VeinState.VolatileControl.peek(KEY_A).is_none()
+        VeinState.VolatileControl.mark_uncertain(KEY_A)
+        assert VeinState.reserve(KEY_A) == .Uncertain
+        assert VeinState.VolatileControl.peek(KEY_A).is_none()
+    }
+}
+
+test "vein.kit.interleaved_keys: each key has its own counters" {
+    provide { VeinState.Volatile } {
+        assert VeinState.enroll(KEY_A, 9) == .Enrolled
+        assert VeinState.enroll(KEY_B, 9) == .Enrolled
+        for counter in 0u64..3 {
+            assert VeinState.reserve(KEY_A) == .Reserved { counter }
+            assert VeinState.reserve(KEY_B) == .Reserved { counter }
+        }
+        VeinState.VolatileControl.exhaust(KEY_A)
+        assert VeinState.reserve(KEY_A) == .Exhausted
+        assert VeinState.reserve(KEY_B) == .Reserved { counter: 3 }
+    }
+}
+
+test "vein.volatile.failed_write: a failed write makes no record or leaves the record uncertain for good" {
+    provide { VeinState.Volatile } {
+        VeinState.VolatileControl.fail_next_write()
+        // These two write nothing, so the failure waits.
+        assert VeinState.reserve(KEY_A) == .Missing
+        assert VeinState.enroll(KEY_A, 0) == .Refused
+        assert VeinState.enroll(KEY_A, 4) == .Refused
+        assert VeinState.VolatileControl.peek(KEY_A).is_none()
+        assert VeinState.enroll(KEY_A, 4) == .Enrolled
+
+        VeinState.VolatileControl.fail_next_write()
+        assert VeinState.enroll(KEY_A, 4) == .Known
+        assert VeinState.VolatileControl.peek(KEY_A) == .Some(0)
+        for _ in 0u64..3 { assert VeinState.reserve(KEY_A) == .Uncertain }
+        assert VeinState.VolatileControl.peek(KEY_A).is_none()
+        // The failure is used up.
+        assert VeinState.enroll(KEY_B, 4) == .Enrolled
+    }
+}
+
+test "vein.volatile.fresh_store: a store ends with its block, and control needs a record" {
+    provide { VeinState.Volatile } { assert VeinState.enroll(KEY_A, 4) == .Enrolled }
+    provide { VeinState.Volatile } {
+        assert VeinState.reserve(KEY_A) == .Missing
+        VeinState.VolatileControl.lose(KEY_A)
+        VeinState.VolatileControl.mark_uncertain(KEY_A)
+        VeinState.VolatileControl.exhaust(KEY_A)
+        assert !VeinState.VolatileControl.seek(KEY_A, 0)
+        assert VeinState.reserve(KEY_A) == .Missing
+        assert VeinState.enroll(KEY_A, 4) == .Enrolled
+    }
+}
