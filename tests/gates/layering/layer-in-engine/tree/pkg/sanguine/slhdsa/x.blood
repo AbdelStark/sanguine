@@ -1,0 +1,4 @@
+namespace sanguine.slhdsa
+
+pub layer Fixed for std.Random {
+}

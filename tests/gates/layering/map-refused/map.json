@@ -1,0 +1,6 @@
+{
+ "route": "query-v2",
+ "ok": false,
+ "error": "workspace_refused",
+ "message": "package.lock: external dependency 'verify' needs blood pkg lock"
+}

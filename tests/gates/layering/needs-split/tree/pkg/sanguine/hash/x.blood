@@ -1,0 +1,7 @@
+namespace sanguine.hash
+
+fn x() -> u64
+    needs // why
+    { std.Random } {
+    1u64
+}

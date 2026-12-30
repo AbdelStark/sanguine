@@ -1,0 +1,5 @@
+namespace sanguine.mlkem
+
+pub fn x() -> u64 { sanguine.pulse.b() }
+
+pub fn y() -> u64 { 1u64 }

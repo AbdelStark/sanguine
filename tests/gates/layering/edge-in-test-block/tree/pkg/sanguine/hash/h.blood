@@ -1,0 +1,7 @@
+namespace sanguine.hash
+
+pub fn h() -> u64 { 1u64 }
+// sanguine.pulse.b
+test "sanguine.pulse.b" {
+    assert sanguine . r#pulse.b() == 1u64
+}

@@ -1,0 +1,5 @@
+namespace sanguine.marrow
+
+pub fn a() -> u64 { sanguine.pulse.b() }
+
+pub fn c() -> u64 { sanguine.hash.h() }

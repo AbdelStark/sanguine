@@ -1,0 +1,5 @@
+namespace sanguine.ntt
+
+fn x() -> u64 {
+    provide { std.Random.Fixed } { 1u64 }
+}

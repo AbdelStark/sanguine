@@ -1,0 +1,5 @@
+namespace sanguine.ntt
+
+test "root" {
+    assert sanguine.root_value() == 1u64
+}

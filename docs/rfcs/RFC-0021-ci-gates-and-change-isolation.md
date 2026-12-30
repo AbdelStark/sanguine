@@ -467,7 +467,8 @@ the RFC that owns the rule. The table holds the tests this RFC defines. Defined 
 
 - [RFC-0002](RFC-0002-workspace-layout-and-zero-unsafe-policy.md#testing-strategy):
   `workspace.*`, every `gate.zero_unsafe.*` test except the two of RFC-0004,
-  `gate.layering.clean`, `gate.layering.edges`, `gate.layering.store_ignored`,
+  `gate.layering.clean`, `gate.layering.edges`, `gate.layering.test_files`,
+  `gate.layering.store_ignored`,
   `gate.layering.needs_in_engine`, `gate.visibility.foreign_block` (BR-1),
   `gate.negative.fixtures` and `gate.negative.control`.
 - [RFC-0004](RFC-0004-wholeblood-and-dialysis.md#testing-strategy):

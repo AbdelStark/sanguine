@@ -1,0 +1,7 @@
+namespace sanguine.mlkem
+
+// needs { nothing }
+fn x() -> u64
+    needs { std.Random } {
+    1u64
+}

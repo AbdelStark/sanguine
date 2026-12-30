@@ -30,6 +30,7 @@ Gates are scripts under `tools/gate/`. Each prints one violation per line as `pa
 | Gate | What it checks |
 |---|---|
 | `tools/gate/negative` | Every program under `tests/negative/` is rejected with its expected diagnostic |
+| `tools/gate/layering` | The folders of the library depend on each other only as `tools/gate/layering.rules` permits, tests included; tiers 0 and 1 use no service. A new folder needs a line in that file |
 | `tools/gate/zero-unsafe` | No unsafe code, foreign bindings or undeclared capabilities; `std.crypto` only in tests; the wipe primitive only in `dialysis`. The capability table is `tools/gate/zero-unsafe.caps` |
 | `tools/gate/spec-lock` | The two labels of the [specification lock](#specification-lock) match the changed paths |
 | `tools/gate/axioms` | The Lean package builds without warnings and the required theorems rest on the permitted axioms. It needs the Lean toolchain; its self-tests are `tests/gates/run axioms` |
