@@ -53,10 +53,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2 # the merge commit and its first parent, the base
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       - uses: ./.github/actions/setup-blood
+      - name: Gate surface
+        if: github.event_name == 'pull_request'
+        run: |
+          changed=$(git diff --name-only --no-renames HEAD^1 HEAD -- .github tools/gate tests/gates tests/negative)
+          if [ -n "$changed" ]; then
+            { echo "gate surface changed"; echo; echo "$changed" | sed 's/^/- /'; echo; } | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Script tests
         run: node --test '.github/scripts/*.test.mjs' 'tools/pins/*.test.mjs' 'tests/gates/*.test.mjs'
       - name: Workflow check
