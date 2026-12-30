@@ -35,6 +35,24 @@ def decapsInternal (p : Params) (dk c : ByteArray) : Except Fault ByteArray := d
   let c' ← KPke.encrypt p ekPke m' r'
   return if c ≠ c' then Kbar else K'
 
+/-! The parts of algorithm 18 that the decapsulation theorems name. -/
+
+/-- `K'` and `r'`, derived from the decrypted message and the stored hash. -/
+def derive (p : Params) (dk c : ByteArray) : ByteArray × ByteArray :=
+  hashG (KPke.decrypt p (dk.extract 0 (384 * p.k)) c ++ dk.extract (768 * p.k + 32) (768 * p.k + 64))
+
+/-- The ciphertext `c'` that decapsulation recomputes. -/
+def reencrypt (p : Params) (dk c : ByteArray) : Except Fault ByteArray :=
+  KPke.encrypt p (dk.extract (384 * p.k) (768 * p.k + 32)) (KPke.decrypt p (dk.extract 0 (384 * p.k)) c)
+    (derive p dk c).2
+
+/-- The key `K'` for a ciphertext that the re-encryption reproduces. -/
+def acceptKey (p : Params) (dk c : ByteArray) : ByteArray := (derive p dk c).1
+
+/-- The key `J(z ‖ c)` for every other ciphertext. -/
+def rejectKey (p : Params) (dk c : ByteArray) : ByteArray :=
+  hashJ (dk.extract (768 * p.k + 64) (768 * p.k + 96) ++ c)
+
 /-- Section 7.2: the length, then the modulus check, which names the first coefficient that `ByteDecode12`
 would reduce. -/
 def checkEk (p : Params) (ek : ByteArray) : Except Rejection Unit := do
