@@ -1,0 +1,7 @@
+Package {
+    name: "sanguine.assay.harness"
+    version: "0.1.0"
+    entry: "sanguine.assay.harness.main"
+    caps: [.Fs, .Stdio, .Env]
+    deps: [Dep { name: "sanguine" }]
+}
