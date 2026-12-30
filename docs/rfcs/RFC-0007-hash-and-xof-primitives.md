@@ -149,8 +149,8 @@ That covers kernels on fixed arrays, fields passed as `mut` views
 (`sha256_compress(mut h.state, h.buf)`), `requires` clauses on lengths, a private struct inside
 public ones, budgeted wrappers, and wipes of fields through functions with the bodies that
 [RFC-0004](RFC-0004-wholeblood-and-dialysis.md) gives its sinks (`scrub_u32(mut h.state)`,
-`scrub_bytes(mut h.buf)`, `scrub_u64` on the lanes). SHA-512, HMAC and MGF1 use the same
-constructs and were not compiled.
+`scrub_bytes(mut h.buf)`, `scrub_u64` on the lanes). HMAC and MGF1 use the same constructs and were
+not compiled when this RFC was written.
 
 ### Contracts
 

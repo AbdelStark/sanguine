@@ -1,0 +1,78 @@
+namespace sanguine.hash
+
+test "hash.oracle.random: SHA-512 equals the standard library, one-shot and incremental" {
+    let rng = std.rand.seeded(2)
+    for seed in 0u64..1000 {
+        let data = std.rand.stream_bytes(seed, rng.next() % 1025)
+        let expected = std.crypto.sha512(data)
+        assert sha512(data) == expected
+        let out: [u8; 64] = [0; 64]
+        sha512_into(data, mut out)
+        assert out == expected
+        // Two calls, cut at a random place.
+        let cut = rng.next() % (data.len() + 1)
+        let h = Sha512.new()
+        Sha512.update(mut h, data[..cut])
+        Sha512.update(mut h, data[cut..])
+        assert Sha512.finish(mut h) == expected
+        // The hasher is back in its initial state.
+        Sha512.update(mut h, data)
+        assert Sha512.finish(mut h) == expected
+    }
+}
+
+test "hash.compressions.formula: SHA-512 counts its compression calls" {
+    let zeros = Vec.filled<u8>(1000, 0u8)
+    for len in [0u64, 55, 56, 64, 119, 120, 1000] {
+        let h = Sha512.new()
+        Sha512.update(mut h, zeros[..len])
+        let _ = Sha512.finish(mut h)
+        assert Sha512.compressions(h) == (len + 17 + 127) / 128
+    }
+    let h = Sha512.new()
+    Sha512.update(mut h, zeros[..128])
+    let forked = Sha512.fork(h)
+    assert Sha512.compressions(h) == 1 && Sha512.compressions(forked) == 0
+    Sha512.update(mut forked, zeros[..120])
+    assert Sha512.finish(mut forked) == std.crypto.sha512(zeros[..248])
+    assert Sha512.compressions(forked) == 2 && Sha512.compressions(h) == 1
+    // The original did not change.
+    assert Sha512.finish(mut h) == std.crypto.sha512(zeros[..128])
+}
+
+fn is_erased_512(h: Sha512) -> bool { h.state == SHA512_INITIAL && h.buf == [0u8; 128] && h.buf_len == 0 && h.total == 0 }
+
+test "hash.erasure: SHA-512 leaves no input in a finished or wiped hasher" {
+    let ones = Vec.filled<u8>(200, 0xffu8)
+    let out: [u8; 64] = [0; 64]
+    for len in [0u64, 64] {
+        let h = Sha512.new()
+        Sha512.update(mut h, ones)
+        assert !is_erased_512(h)
+        Sha512.finish_into(mut h, mut out[..len])
+        assert is_erased_512(h) && Sha512.compressions(h) == 2
+    }
+    assert out == std.crypto.sha512(ones)
+    let h = Sha512.new()
+    Sha512.update(mut h, ones)
+    Sha512.wipe(mut h)
+    assert is_erased_512(h) && Sha512.compressions(h) == 1
+}
+
+@budget(max_heap_allocs: 0)
+fn without_heap_512(data: [u8], mut out: [u8; 64]) -> [u8; 64] {
+    let state = SHA512_INITIAL
+    sha512_compress(mut state, data[..128])
+    let h = Sha512.new()
+    Sha512.update(mut h, data)
+    let digest = Sha512.finish(mut h)
+    Sha512.update(mut h, data)
+    Sha512.finish_into(mut h, mut out)
+    digest
+}
+
+test "hash.zero_alloc: SHA-512 does not use the heap" {
+    let data = Vec.filled<u8>(300, 7u8)
+    let out: [u8; 64] = [0; 64]
+    assert without_heap_512(data, mut out) == out
+}
