@@ -1,0 +1,46 @@
+{
+ "modules": [],
+ "deps": [
+  {
+   "from": ".blood/pkgs/d1f071c3f44a5455db67fe85210b6ce3425b7e9b32ed8f49f118ddfca0f45721",
+   "to": ".blood/pkgs/d1f071c3f44a5455db67fe85210b6ce3425b7e9b32ed8f49f118ddfca0f45721/internal",
+   "count": 3
+  },
+  {
+   "from": ".blood/pkgs/d1f071c3f44a5455db67fe85210b6ce3425b7e9b32ed8f49f118ddfca0f45721/internal",
+   "to": ".blood/pkgs/d1f071c3f44a5455db67fe85210b6ce3425b7e9b32ed8f49f118ddfca0f45721",
+   "count": 2
+  },
+  {
+   "from": "pkg/sanguine/marrow",
+   "to": "pkg/sanguine/hash",
+   "count": 1
+  },
+  {
+   "from": "pkg/sanguine/marrow",
+   "to": "pkg/sanguine/pulse",
+   "count": 1
+  },
+  {
+   "from": "pkg/sanguine/pulse",
+   "to": "pkg/sanguine/marrow",
+   "count": 1
+  }
+ ],
+ "deps_total": 5,
+ "cycles": [
+  [
+   ".blood/pkgs/d1f071c3f44a5455db67fe85210b6ce3425b7e9b32ed8f49f118ddfca0f45721",
+   ".blood/pkgs/d1f071c3f44a5455db67fe85210b6ce3425b7e9b32ed8f49f118ddfca0f45721/internal"
+  ],
+  [
+   "pkg/sanguine/marrow",
+   "pkg/sanguine/pulse"
+  ]
+ ],
+ "hotspots": [],
+ "smells": [],
+ "outline": [],
+ "sigs": [],
+ "skipped": 0
+}

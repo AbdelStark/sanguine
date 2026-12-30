@@ -1,0 +1,5 @@
+namespace sanguine.pulse
+
+test "pulse.p" {
+    provide { sanguine.assay.Assay.Audit } { assert Assay.reject(.DecapsKeyHash) == sanguine.assay.Rejected { class: .Encoding, detail: .None } }
+}

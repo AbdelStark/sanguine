@@ -1,0 +1,29 @@
+namespace sanguine.assay
+
+/// Answers with the class alone and records nothing, so that a peer learns as little as possible (OB-2).
+pub layer Assay.Strict: Assay {
+    fn reject(why: Rejection) -> Rejected { Rejected { class: Rejection.class(why), detail: .None } }
+}
+
+priv struct AuditState { kept: Vec<Rejection>, seen: u64 }
+
+/// Answers with the reason and keeps the first `AUDIT_CAPACITY` rejections since the last `drain`. When `count` is
+/// larger than that, the later ones were not kept. Each `provide` block has its own log.
+pub layer Assay.Audit: Assay, Assay.AuditControl {
+    let state: std.sync.Shared<std.sync.Mutex<AuditState>> = std.sync.Shared.new_mutex<AuditState>(AuditState { kept: [], seen: 0 })
+
+    fn reject(why: Rejection) -> Rejected {
+        std.sync.Shared.with_mutex<AuditState, ()>(state) { mut st =>
+            if st.kept.len() < AUDIT_CAPACITY { st.kept.push(why) }
+            if st.seen < std.u64.MAX { st.seen += 1 }
+        }
+        Rejected { class: Rejection.class(why), detail: .Some(why) }
+    }
+    fn drain() -> Vec<Rejection> {
+        std.sync.Shared.with_mutex<AuditState, Vec<Rejection>>(state) { mut st =>
+            st.seen = 0
+            std.mem.take(mut st.kept)
+        }
+    }
+    fn count() -> u64 { std.sync.Shared.with_mutex<AuditState, u64>(state) { mut st => st.seen } }
+}

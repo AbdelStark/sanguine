@@ -1,0 +1,5 @@
+namespace sanguine.assay
+
+pub layer Assay.Strict: Assay {
+    fn reject(why: Rejection) -> Rejected { Rejected { class: Rejection.class(why), detail: .None } }
+}
