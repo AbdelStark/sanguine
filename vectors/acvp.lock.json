@@ -29,6 +29,38 @@
           "sha256": "f88e02c023e01202529f4701fcfd81426ba6a074c0d2a64df044fbadf01e170f"
         }
       ],
+      "expected": [
+        {
+          "parameter_set": "ML-KEM-512",
+          "in_scope": 25,
+          "skipped": {
+            "bit_length": 0,
+            "external_mu": 0,
+            "large_data": 0,
+            "prehash": 0
+          }
+        },
+        {
+          "parameter_set": "ML-KEM-768",
+          "in_scope": 25,
+          "skipped": {
+            "bit_length": 0,
+            "external_mu": 0,
+            "large_data": 0,
+            "prehash": 0
+          }
+        },
+        {
+          "parameter_set": "ML-KEM-1024",
+          "in_scope": 25,
+          "skipped": {
+            "bit_length": 0,
+            "external_mu": 0,
+            "large_data": 0,
+            "prehash": 0
+          }
+        }
+      ],
       "pull_request": [
         "ML-KEM-512",
         "ML-KEM-768",
@@ -54,6 +86,38 @@
           "url": "https://raw.githubusercontent.com/usnistgov/ACVP-Server/c719d09ba78c58c8a2083f0967c23fafb2e088bc/gen-val/json-files/ML-KEM-encapDecap-FIPS203/expectedResults.json",
           "bytes": 190940,
           "sha256": "47709884b4d8b462f5fa7de8b5f88a06b9a774e223c55f32c004351c65fcf122"
+        }
+      ],
+      "expected": [
+        {
+          "parameter_set": "ML-KEM-512",
+          "in_scope": 55,
+          "skipped": {
+            "bit_length": 0,
+            "external_mu": 0,
+            "large_data": 0,
+            "prehash": 0
+          }
+        },
+        {
+          "parameter_set": "ML-KEM-768",
+          "in_scope": 55,
+          "skipped": {
+            "bit_length": 0,
+            "external_mu": 0,
+            "large_data": 0,
+            "prehash": 0
+          }
+        },
+        {
+          "parameter_set": "ML-KEM-1024",
+          "in_scope": 55,
+          "skipped": {
+            "bit_length": 0,
+            "external_mu": 0,
+            "large_data": 0,
+            "prehash": 0
+          }
         }
       ],
       "pull_request": [
@@ -83,6 +147,38 @@
           "sha256": "2de20e48f07d0e3895b84197917f564504670f17c368a36eae1eed4bc20dbf85"
         }
       ],
+      "expected": [
+        {
+          "parameter_set": "ML-DSA-44",
+          "in_scope": 25,
+          "skipped": {
+            "bit_length": 0,
+            "external_mu": 0,
+            "large_data": 0,
+            "prehash": 0
+          }
+        },
+        {
+          "parameter_set": "ML-DSA-65",
+          "in_scope": 25,
+          "skipped": {
+            "bit_length": 0,
+            "external_mu": 0,
+            "large_data": 0,
+            "prehash": 0
+          }
+        },
+        {
+          "parameter_set": "ML-DSA-87",
+          "in_scope": 25,
+          "skipped": {
+            "bit_length": 0,
+            "external_mu": 0,
+            "large_data": 0,
+            "prehash": 0
+          }
+        }
+      ],
       "pull_request": [
         "ML-DSA-44",
         "ML-DSA-65",
@@ -108,6 +204,38 @@
           "url": "https://raw.githubusercontent.com/usnistgov/ACVP-Server/c719d09ba78c58c8a2083f0967c23fafb2e088bc/gen-val/json-files/ML-DSA-sigGen-FIPS204/expectedResults.json",
           "bytes": 2511972,
           "sha256": "17bf0355c6e30c58bf2947d01c1018c0290cb675faf1801a480ab2887e435261"
+        }
+      ],
+      "expected": [
+        {
+          "parameter_set": "ML-DSA-44",
+          "in_scope": 60,
+          "skipped": {
+            "bit_length": 0,
+            "external_mu": 30,
+            "large_data": 0,
+            "prehash": 30
+          }
+        },
+        {
+          "parameter_set": "ML-DSA-65",
+          "in_scope": 60,
+          "skipped": {
+            "bit_length": 0,
+            "external_mu": 30,
+            "large_data": 0,
+            "prehash": 30
+          }
+        },
+        {
+          "parameter_set": "ML-DSA-87",
+          "in_scope": 60,
+          "skipped": {
+            "bit_length": 0,
+            "external_mu": 30,
+            "large_data": 0,
+            "prehash": 30
+          }
         }
       ],
       "pull_request": [
@@ -137,6 +265,38 @@
           "sha256": "09404115e6ae01df4d7da39d26923f5e7d0f4f4aa8337968e06151ec322e4013"
         }
       ],
+      "expected": [
+        {
+          "parameter_set": "ML-DSA-44",
+          "in_scope": 30,
+          "skipped": {
+            "bit_length": 0,
+            "external_mu": 15,
+            "large_data": 0,
+            "prehash": 15
+          }
+        },
+        {
+          "parameter_set": "ML-DSA-65",
+          "in_scope": 30,
+          "skipped": {
+            "bit_length": 0,
+            "external_mu": 15,
+            "large_data": 0,
+            "prehash": 15
+          }
+        },
+        {
+          "parameter_set": "ML-DSA-87",
+          "in_scope": 30,
+          "skipped": {
+            "bit_length": 0,
+            "external_mu": 15,
+            "large_data": 0,
+            "prehash": 15
+          }
+        }
+      ],
       "pull_request": [
         "ML-DSA-44",
         "ML-DSA-65",
@@ -162,6 +322,128 @@
           "url": "https://raw.githubusercontent.com/usnistgov/ACVP-Server/c719d09ba78c58c8a2083f0967c23fafb2e088bc/gen-val/json-files/SLH-DSA-keyGen-FIPS205/expectedResults.json",
           "bytes": 45192,
           "sha256": "d3f5ba0b5e729b1dfe7907ef8fd600b6318e98c2879baec73dbad8c1e55ad092"
+        }
+      ],
+      "expected": [
+        {
+          "parameter_set": "SLH-DSA-SHA2-128s",
+          "in_scope": 10,
+          "skipped": {
+            "bit_length": 0,
+            "external_mu": 0,
+            "large_data": 0,
+            "prehash": 0
+          }
+        },
+        {
+          "parameter_set": "SLH-DSA-SHAKE-128s",
+          "in_scope": 10,
+          "skipped": {
+            "bit_length": 0,
+            "external_mu": 0,
+            "large_data": 0,
+            "prehash": 0
+          }
+        },
+        {
+          "parameter_set": "SLH-DSA-SHA2-128f",
+          "in_scope": 10,
+          "skipped": {
+            "bit_length": 0,
+            "external_mu": 0,
+            "large_data": 0,
+            "prehash": 0
+          }
+        },
+        {
+          "parameter_set": "SLH-DSA-SHAKE-128f",
+          "in_scope": 10,
+          "skipped": {
+            "bit_length": 0,
+            "external_mu": 0,
+            "large_data": 0,
+            "prehash": 0
+          }
+        },
+        {
+          "parameter_set": "SLH-DSA-SHA2-192s",
+          "in_scope": 10,
+          "skipped": {
+            "bit_length": 0,
+            "external_mu": 0,
+            "large_data": 0,
+            "prehash": 0
+          }
+        },
+        {
+          "parameter_set": "SLH-DSA-SHAKE-192s",
+          "in_scope": 10,
+          "skipped": {
+            "bit_length": 0,
+            "external_mu": 0,
+            "large_data": 0,
+            "prehash": 0
+          }
+        },
+        {
+          "parameter_set": "SLH-DSA-SHA2-192f",
+          "in_scope": 10,
+          "skipped": {
+            "bit_length": 0,
+            "external_mu": 0,
+            "large_data": 0,
+            "prehash": 0
+          }
+        },
+        {
+          "parameter_set": "SLH-DSA-SHAKE-192f",
+          "in_scope": 10,
+          "skipped": {
+            "bit_length": 0,
+            "external_mu": 0,
+            "large_data": 0,
+            "prehash": 0
+          }
+        },
+        {
+          "parameter_set": "SLH-DSA-SHA2-256s",
+          "in_scope": 10,
+          "skipped": {
+            "bit_length": 0,
+            "external_mu": 0,
+            "large_data": 0,
+            "prehash": 0
+          }
+        },
+        {
+          "parameter_set": "SLH-DSA-SHAKE-256s",
+          "in_scope": 10,
+          "skipped": {
+            "bit_length": 0,
+            "external_mu": 0,
+            "large_data": 0,
+            "prehash": 0
+          }
+        },
+        {
+          "parameter_set": "SLH-DSA-SHA2-256f",
+          "in_scope": 10,
+          "skipped": {
+            "bit_length": 0,
+            "external_mu": 0,
+            "large_data": 0,
+            "prehash": 0
+          }
+        },
+        {
+          "parameter_set": "SLH-DSA-SHAKE-256f",
+          "in_scope": 10,
+          "skipped": {
+            "bit_length": 0,
+            "external_mu": 0,
+            "large_data": 0,
+            "prehash": 0
+          }
         }
       ],
       "pull_request": [
@@ -200,6 +482,128 @@
           "sha256": "4e0954ddcb751fd081ac46dcf96333cffb628ac6d1fcf1302804cd685b5cdeaf"
         }
       ],
+      "expected": [
+        {
+          "parameter_set": "SLH-DSA-SHA2-128f",
+          "in_scope": 28,
+          "skipped": {
+            "bit_length": 0,
+            "external_mu": 0,
+            "large_data": 0,
+            "prehash": 24
+          }
+        },
+        {
+          "parameter_set": "SLH-DSA-SHA2-192f",
+          "in_scope": 28,
+          "skipped": {
+            "bit_length": 0,
+            "external_mu": 0,
+            "large_data": 0,
+            "prehash": 24
+          }
+        },
+        {
+          "parameter_set": "SLH-DSA-SHA2-256f",
+          "in_scope": 28,
+          "skipped": {
+            "bit_length": 0,
+            "external_mu": 0,
+            "large_data": 0,
+            "prehash": 24
+          }
+        },
+        {
+          "parameter_set": "SLH-DSA-SHAKE-128f",
+          "in_scope": 28,
+          "skipped": {
+            "bit_length": 0,
+            "external_mu": 0,
+            "large_data": 0,
+            "prehash": 24
+          }
+        },
+        {
+          "parameter_set": "SLH-DSA-SHAKE-192f",
+          "in_scope": 28,
+          "skipped": {
+            "bit_length": 0,
+            "external_mu": 0,
+            "large_data": 0,
+            "prehash": 24
+          }
+        },
+        {
+          "parameter_set": "SLH-DSA-SHAKE-256f",
+          "in_scope": 28,
+          "skipped": {
+            "bit_length": 0,
+            "external_mu": 0,
+            "large_data": 0,
+            "prehash": 24
+          }
+        },
+        {
+          "parameter_set": "SLH-DSA-SHA2-128s",
+          "in_scope": 28,
+          "skipped": {
+            "bit_length": 0,
+            "external_mu": 0,
+            "large_data": 0,
+            "prehash": 24
+          }
+        },
+        {
+          "parameter_set": "SLH-DSA-SHA2-192s",
+          "in_scope": 28,
+          "skipped": {
+            "bit_length": 0,
+            "external_mu": 0,
+            "large_data": 0,
+            "prehash": 24
+          }
+        },
+        {
+          "parameter_set": "SLH-DSA-SHA2-256s",
+          "in_scope": 28,
+          "skipped": {
+            "bit_length": 0,
+            "external_mu": 0,
+            "large_data": 0,
+            "prehash": 24
+          }
+        },
+        {
+          "parameter_set": "SLH-DSA-SHAKE-128s",
+          "in_scope": 28,
+          "skipped": {
+            "bit_length": 0,
+            "external_mu": 0,
+            "large_data": 0,
+            "prehash": 24
+          }
+        },
+        {
+          "parameter_set": "SLH-DSA-SHAKE-192s",
+          "in_scope": 28,
+          "skipped": {
+            "bit_length": 0,
+            "external_mu": 0,
+            "large_data": 0,
+            "prehash": 24
+          }
+        },
+        {
+          "parameter_set": "SLH-DSA-SHAKE-256s",
+          "in_scope": 28,
+          "skipped": {
+            "bit_length": 0,
+            "external_mu": 0,
+            "large_data": 0,
+            "prehash": 24
+          }
+        }
+      ],
       "pull_request": [
         "SLH-DSA-SHA2-128f",
         "SLH-DSA-SHA2-192f",
@@ -228,6 +632,128 @@
           "url": "https://raw.githubusercontent.com/usnistgov/ACVP-Server/c719d09ba78c58c8a2083f0967c23fafb2e088bc/gen-val/json-files/SLH-DSA-sigVer-FIPS205/expectedResults.json",
           "bytes": 39216,
           "sha256": "f7a5744806df55bd603fbefc637f438756246f963cd5160c5596ec3c7919d3fe"
+        }
+      ],
+      "expected": [
+        {
+          "parameter_set": "SLH-DSA-SHA2-128f",
+          "in_scope": 28,
+          "skipped": {
+            "bit_length": 0,
+            "external_mu": 0,
+            "large_data": 0,
+            "prehash": 14
+          }
+        },
+        {
+          "parameter_set": "SLH-DSA-SHA2-192f",
+          "in_scope": 28,
+          "skipped": {
+            "bit_length": 0,
+            "external_mu": 0,
+            "large_data": 0,
+            "prehash": 14
+          }
+        },
+        {
+          "parameter_set": "SLH-DSA-SHA2-256f",
+          "in_scope": 28,
+          "skipped": {
+            "bit_length": 0,
+            "external_mu": 0,
+            "large_data": 0,
+            "prehash": 14
+          }
+        },
+        {
+          "parameter_set": "SLH-DSA-SHAKE-128f",
+          "in_scope": 28,
+          "skipped": {
+            "bit_length": 0,
+            "external_mu": 0,
+            "large_data": 0,
+            "prehash": 14
+          }
+        },
+        {
+          "parameter_set": "SLH-DSA-SHAKE-192f",
+          "in_scope": 28,
+          "skipped": {
+            "bit_length": 0,
+            "external_mu": 0,
+            "large_data": 0,
+            "prehash": 14
+          }
+        },
+        {
+          "parameter_set": "SLH-DSA-SHAKE-256f",
+          "in_scope": 28,
+          "skipped": {
+            "bit_length": 0,
+            "external_mu": 0,
+            "large_data": 0,
+            "prehash": 14
+          }
+        },
+        {
+          "parameter_set": "SLH-DSA-SHA2-128s",
+          "in_scope": 28,
+          "skipped": {
+            "bit_length": 0,
+            "external_mu": 0,
+            "large_data": 0,
+            "prehash": 14
+          }
+        },
+        {
+          "parameter_set": "SLH-DSA-SHA2-192s",
+          "in_scope": 28,
+          "skipped": {
+            "bit_length": 0,
+            "external_mu": 0,
+            "large_data": 0,
+            "prehash": 14
+          }
+        },
+        {
+          "parameter_set": "SLH-DSA-SHA2-256s",
+          "in_scope": 28,
+          "skipped": {
+            "bit_length": 0,
+            "external_mu": 0,
+            "large_data": 0,
+            "prehash": 14
+          }
+        },
+        {
+          "parameter_set": "SLH-DSA-SHAKE-128s",
+          "in_scope": 28,
+          "skipped": {
+            "bit_length": 0,
+            "external_mu": 0,
+            "large_data": 0,
+            "prehash": 14
+          }
+        },
+        {
+          "parameter_set": "SLH-DSA-SHAKE-192s",
+          "in_scope": 28,
+          "skipped": {
+            "bit_length": 0,
+            "external_mu": 0,
+            "large_data": 0,
+            "prehash": 14
+          }
+        },
+        {
+          "parameter_set": "SLH-DSA-SHAKE-256s",
+          "in_scope": 28,
+          "skipped": {
+            "bit_length": 0,
+            "external_mu": 0,
+            "large_data": 0,
+            "prehash": 14
+          }
         }
       ],
       "pull_request": [
@@ -265,6 +791,18 @@
           "sha256": "776688ef7b6e4dd18ce203ee7d9ee45c6c597248f6c00ec70bdbd59176109e05"
         }
       ],
+      "expected": [
+        {
+          "parameter_set": "SHA2-256",
+          "in_scope": 513,
+          "skipped": {
+            "bit_length": 0,
+            "external_mu": 0,
+            "large_data": 4,
+            "prehash": 0
+          }
+        }
+      ],
       "pull_request": [
         "SHA2-256"
       ]
@@ -287,6 +825,18 @@
           "url": "https://raw.githubusercontent.com/usnistgov/ACVP-Server/c719d09ba78c58c8a2083f0967c23fafb2e088bc/gen-val/json-files/SHA2-512-1.0/expectedResults.json",
           "bytes": 214621,
           "sha256": "1090b3c115b283f55e7d43596da631d1acb33dc7d9153104c5fbcfaf1e12bb8e"
+        }
+      ],
+      "expected": [
+        {
+          "parameter_set": "SHA2-512",
+          "in_scope": 1025,
+          "skipped": {
+            "bit_length": 0,
+            "external_mu": 0,
+            "large_data": 4,
+            "prehash": 0
+          }
         }
       ],
       "pull_request": [
@@ -313,6 +863,18 @@
           "sha256": "f3d600d1cd031bb339f8d32ff94e19a6ab5f4e82d3f6115e564ebbf521d22e70"
         }
       ],
+      "expected": [
+        {
+          "parameter_set": "SHA3-256",
+          "in_scope": 152,
+          "skipped": {
+            "bit_length": 1043,
+            "external_mu": 0,
+            "large_data": 4,
+            "prehash": 0
+          }
+        }
+      ],
       "pull_request": [
         "SHA3-256"
       ]
@@ -335,6 +897,18 @@
           "url": "https://raw.githubusercontent.com/usnistgov/ACVP-Server/c719d09ba78c58c8a2083f0967c23fafb2e088bc/gen-val/json-files/SHA3-512-2.0/expectedResults.json",
           "bytes": 149269,
           "sha256": "a6bd247f6d0b45b0c41c11d6284fe8ac833c2bcfc8c9375361ee8493c2b56d82"
+        }
+      ],
+      "expected": [
+        {
+          "parameter_set": "SHA3-512",
+          "in_scope": 87,
+          "skipped": {
+            "bit_length": 596,
+            "external_mu": 0,
+            "large_data": 4,
+            "prehash": 0
+          }
         }
       ],
       "pull_request": [
@@ -361,6 +935,18 @@
           "sha256": "bf62e319f056a9c543fdd09994e4469d6a388c1738a7681fc6ea3f4622d6620e"
         }
       ],
+      "expected": [
+        {
+          "parameter_set": "SHAKE-128",
+          "in_scope": 237,
+          "skipped": {
+            "bit_length": 1668,
+            "external_mu": 0,
+            "large_data": 0,
+            "prehash": 0
+          }
+        }
+      ],
       "pull_request": [
         "SHAKE-128"
       ]
@@ -383,6 +969,18 @@
           "url": "https://raw.githubusercontent.com/usnistgov/ACVP-Server/c719d09ba78c58c8a2083f0967c23fafb2e088bc/gen-val/json-files/SHAKE-256-1.0/expectedResults.json",
           "bytes": 551074,
           "sha256": "811f412df1c834a9d0e4eaf537ba2aafc177e0756cb7661081cbee698a682915"
+        }
+      ],
+      "expected": [
+        {
+          "parameter_set": "SHAKE-256",
+          "in_scope": 211,
+          "skipped": {
+            "bit_length": 1450,
+            "external_mu": 0,
+            "large_data": 0,
+            "prehash": 0
+          }
         }
       ],
       "pull_request": [
@@ -409,6 +1007,18 @@
           "sha256": "dae3412189dfe11a63b40780f16c6c3304b5d9c2dff5351f653711903cf09e1f"
         }
       ],
+      "expected": [
+        {
+          "parameter_set": "HMAC-SHA2-256",
+          "in_scope": 975,
+          "skipped": {
+            "bit_length": 0,
+            "external_mu": 0,
+            "large_data": 0,
+            "prehash": 0
+          }
+        }
+      ],
       "pull_request": [
         "HMAC-SHA2-256"
       ]
@@ -431,6 +1041,18 @@
           "url": "https://raw.githubusercontent.com/usnistgov/ACVP-Server/c719d09ba78c58c8a2083f0967c23fafb2e088bc/gen-val/json-files/HMAC-SHA2-512-1.0/expectedResults.json",
           "bytes": 88459,
           "sha256": "d2d2731b57d1d63246f0ed6b5e198afcc07ae82ab73cbd298f3772ddfd220835"
+        }
+      ],
+      "expected": [
+        {
+          "parameter_set": "HMAC-SHA2-512",
+          "in_scope": 975,
+          "skipped": {
+            "bit_length": 0,
+            "external_mu": 0,
+            "large_data": 0,
+            "prehash": 0
+          }
         }
       ],
       "pull_request": [
