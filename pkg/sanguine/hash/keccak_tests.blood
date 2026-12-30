@@ -1,0 +1,30 @@
+namespace sanguine.hash
+
+// SHA3-256 of a message shorter than the rate of 136 bytes: one call of the permutation.
+fn sha3_256_one_block(message: [u8]) -> [u8; 32] requires message.len() < 136 {
+    let state: [u64; 25] = [0; 25]
+    for i in 0..message.len() { state[i / 8] ^= message[i].to_u64() << (8 * (i % 8)) }
+    let end = message.len()
+    state[end / 8] ^= 0x06u64 << (8 * (end % 8))
+    state[16] ^= 0x80u64 << 56
+    keccak_f1600(mut state)
+    let out: [u8; 32] = [0; 32]
+    for i in 0u64..32 { out[i] = (state[i / 8] >> (8 * (i % 8))).to_u8() }
+    out
+}
+
+test "hash.keccak.one_block: SHA3-256 of 0 to 135 bytes equals the standard library" {
+    for len in 0u64..136 {
+        let message = std.rand.stream_bytes(len, len)
+        assert sha3_256_one_block(message) == std.crypto.sha3_256(message)
+    }
+}
+
+@budget(max_heap_allocs: 0)
+fn keccak_without_heap(mut state: [u64; 25]) { keccak_f1600(mut state) }
+
+test "hash.zero_alloc: Keccak-f[1600] does not use the heap" {
+    let state: [u64; 25] = [0; 25]
+    keccak_without_heap(mut state)
+    assert state[0] == 0xf1258f7940e1dde7
+}
