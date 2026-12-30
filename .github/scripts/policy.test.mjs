@@ -32,4 +32,11 @@ test("policy.files_present: the review questions equal those of the security sec
   const spec = questions(read("docs/spec/06-security.md"));
   assert.equal(spec.length, 5);
   assert.deepEqual(questions(read("CONTRIBUTING.md")), spec);
+  assert.deepEqual(questions(read(".github/pull_request_template.md").split("\nCloses")[0]), spec);
+});
+
+test("policy.files_present: the work-item form has the seven sections in order", () => {
+  const labels = [...read(".github/ISSUE_TEMPLATE/work-item.yml").matchAll(/^ {6}label: (.*)$/gm)].map((m) => m[1]);
+  assert.deepEqual(labels, ["Context", "Scope", "Out of Scope", "Design Reference", "Acceptance Criteria", "Dependencies", "Notes"]);
+  assert.match(read(".github/ISSUE_TEMPLATE/config.yml"), /^blank_issues_enabled: false$/m);
 });

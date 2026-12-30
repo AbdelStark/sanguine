@@ -1,0 +1,53 @@
+name: Work item
+description: A unit of work that one pull request can deliver.
+title: "[area] "
+body:
+  - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: Why this work is needed and which requirement, risk or invariant it serves.
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope
+      description: What the pull request delivers, as a list.
+    validations:
+      required: true
+  - type: textarea
+    id: out-of-scope
+    attributes:
+      label: Out of Scope
+      description: What it leaves to other issues.
+    validations:
+      required: true
+  - type: textarea
+    id: design-reference
+    attributes:
+      label: Design Reference
+      description: Links to the specification sections and RFCs that decide the design. At least one.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance-criteria
+    attributes:
+      label: Acceptance Criteria
+      description: Checks with an observable result, as a task list.
+    validations:
+      required: true
+  - type: textarea
+    id: dependencies
+    attributes:
+      label: Dependencies
+      description: Issues that block this one and issues that it blocks, or none.
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: Anything else an implementer needs.
+    validations:
+      required: false
