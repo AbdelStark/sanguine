@@ -1,0 +1,2 @@
+# kind | target | reason
+enroll | pkg/sanguine/assay/harness/signer.blood | RFC-0013, Enrolment

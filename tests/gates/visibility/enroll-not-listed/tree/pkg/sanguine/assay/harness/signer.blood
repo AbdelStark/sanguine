@@ -1,0 +1,6 @@
+namespace sanguine.assay.harness
+
+fn f() {
+    let e = sanguine.clot.VeinState.enroll(key, 2)
+    let e = sanguine.clot.VeinState.enroll(key, 2)
+}

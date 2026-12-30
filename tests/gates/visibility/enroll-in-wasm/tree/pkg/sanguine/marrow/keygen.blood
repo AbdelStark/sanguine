@@ -1,0 +1,5 @@
+namespace sanguine.marrow
+
+fn f() {
+    let e = sanguine.clot.VeinState.enroll(key, 2)
+}

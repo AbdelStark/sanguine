@@ -1,0 +1,4 @@
+namespace sanguine.clot
+
+// namespace sanguine.pulse
+priv const S: str = "namespace sanguine.pulse"

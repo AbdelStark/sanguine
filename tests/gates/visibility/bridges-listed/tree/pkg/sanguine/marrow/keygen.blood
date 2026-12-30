@@ -1,0 +1,7 @@
+namespace sanguine.pulse
+
+priv fn mint(move cell: u64) -> u64 { cell }
+
+namespace sanguine.marrow
+
+pub fn keygen() -> u64 { sanguine.pulse.mint(1) }

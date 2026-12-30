@@ -1,0 +1,5 @@
+namespace sanguine.clot
+
+fn f() {
+    sanguine.shrincs.sign_stateful()
+}
