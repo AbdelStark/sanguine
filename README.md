@@ -122,7 +122,7 @@ Eight theorems are proved, about the **models**: both NTTs invert, ML-KEM decaps
 | `vectors/` | Golden traces, and the lock file of the NIST vectors |
 | `tests/` | Programs that must not compile, and tests of the gates |
 | `tools/` | Gates, vector tools and version pins |
-| `bench/` | Benchmark package |
+| `bench/` | Benchmarks. Empty for now |
 | `docs/` | Specification, RFCs and roadmap |
 | `site/` | Website |
 
