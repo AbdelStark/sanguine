@@ -3,6 +3,7 @@ import Sanguine.Hash.Sha512
 import Sanguine.MlDsa.Sign
 import Sanguine.MlKem.Kem
 import Sanguine.Ring.Ntt8380417
+import Sanguine.Shrincs.Sign
 import Sanguine.Shrincs.Signer
 import Sanguine.SlhDsa.Sign
 import Sanguine.SlhDsa.Toy
@@ -312,6 +313,105 @@ def slhFlow (name : String) (p : SlhDsa.Params) (skSeed skPrf pkSeed m : ByteArr
     point "xmss.pk_from_sig" tree [("idx", idxLeaf)] [("sig_xmss", sigXmss), ("m", forsPk)] "root"
       (SlhDsa.xmssPkFromSig p idxLeaf sigXmss forsPk pkSeed tree),
     hypertree sigHt, hypertree (sigHt.set! 0 (sigHt.get! 0 ^^^ mask)), slhVerify name p pk m altered]
+
+/-! SHRINCS points. -/
+
+private def shrincsPoint (name at_ : String) (integers : List (String × Nat)) (bytes : List (String × ByteArray))
+    (output : List (String × Value)) : Record :=
+  { suite := "", case := 0, point := s!"shrincs.{at_}", profile := some name, output
+    input := integers.map (fun (name, n) => (name, .integer n)) ++ bytes.map fun (name, value) => (name, .bytes value) }
+
+/-- The bytes of a result, or a negative record. -/
+private def optionalBytes (r : Record) (member : String) : Option ByteArray → Record
+  | some value => { r with output := [(member, .bytes value)] }
+  | none => { r with expect := some .invalid }
+
+def shrincsLeafSelect (name : String) (p : Shrincs.Params) (s : Shrincs.Structure) (counter : Nat) : Record :=
+  shrincsPoint name "leaf_select" [("shape", s.shape), ("depth", s.depth)] [("counter", toBytesBE counter 8)] <|
+    match Shrincs.leafSelect p.toLeafParams s counter with
+    | some leaf => [("selected", .integer 1), ("index", .integer leaf.index), ("height", .integer leaf.height)]
+    | none => [("selected", .integer 0)]
+
+def shrincsKeygen (name : String) (p : Shrincs.Params) (seed : ByteArray) (shape depth : Nat) : Record :=
+  let r := shrincsPoint name "keygen" [("shape", shape), ("depth", depth)] [("seed", seed)] []
+  match Shrincs.checkStructure p.toLeafParams shape depth with
+  | .error reason => refused r (.error reason)
+  | .ok s =>
+    let (sk, pk) := Shrincs.keygen p seed s
+    { r with output := [("sk", .bytes sk), ("pk", .bytes pk)] }
+
+def shrincsVerify (name : String) (p : Shrincs.Params) (pk msg ctx sig : ByteArray) : Record :=
+  let r := shrincsPoint name "verify" [] [("pk", pk), ("msg", msg), ("ctx", ctx), ("sig", sig)] []
+  refused (verdict r (Shrincs.verify p msg sig ctx pk)) do
+    Shrincs.checkPk pk
+    Shrincs.checkContext ctx
+    Shrincs.checkSig p sig
+
+def shrincsWotscPkFromSig (name : String) (p : Shrincs.Params) (pkSeed digest : ByteArray) (leaf : Shrincs.Leaf)
+    (sig : ByteArray) : Record :=
+  optionalBytes (shrincsPoint name "wotsc.pk_from_sig" [("index", leaf.index), ("height", leaf.height)]
+    [("pk_seed", pkSeed), ("digest", digest), ("sig", sig)] []) "pk" (Shrincs.wotscPkFromSig p sig digest pkSeed leaf)
+
+def shrincsFxmssPkFromSig (name : String) (p : Shrincs.Params) (pkSeed digest : ByteArray) (leaf : Shrincs.Leaf)
+    (sig : ByteArray) : Record :=
+  optionalBytes (shrincsPoint name "fxmss.pk_from_sig" [("index", leaf.index), ("height", leaf.height)]
+    [("pk_seed", pkSeed), ("digest", digest), ("sig", sig)] []) "root" (Shrincs.fxmssPkFromSig p leaf sig digest pkSeed)
+
+/-- What a caller asks of a key. -/
+structure ShrincsRequest where
+  msg : ByteArray
+  ctx : ByteArray
+  counter : Option Nat
+  optRand : Option ByteArray := none
+
+/-- A signature: the leaf, or none on the stateless path, and the bytes. -/
+structure ShrincsSigned where
+  leaf : Option Shrincs.Leaf
+  sig : ByteArray
+
+/-- The records of a signature and of its verification. -/
+def shrincsSign (name : String) (p : Shrincs.Params) (sk : ByteArray) (s : Shrincs.Structure) (r : ShrincsRequest) :
+    Except Fault (List Record × ShrincsSigned) := do
+  let leaf := r.counter.bind (Shrincs.leafSelect p.toLeafParams s)
+  let sig ← Shrincs.sign p r.msg r.ctx sk s r.counter r.optRand
+  let record := shrincsPoint name "sign" (r.counter.map ("counter", ·)).toList
+    ([("sk", sk), ("msg", r.msg), ("ctx", r.ctx)] ++ (r.optRand.map ("opt_rand", ·)).toList)
+    [("sig", .bytes sig), ("stateful", .integer (if leaf.isSome then 1 else 0))]
+  return ([record, shrincsVerify name p (Shrincs.pubkeyFromSeckey sk) r.msg r.ctx sig], { leaf, sig })
+
+/-- The digest that a stateful signature signs, and the part of the signature for the tree. -/
+def shrincsOpen (p : Shrincs.Params) (sk : ByteArray) (r : ShrincsRequest) (leaf : Shrincs.Leaf) (sig : ByteArray) :
+    ByteArray × ByteArray :=
+  let bound := SlhDsa.formatMessage r.ctx (sk.extract 48 64 ++ r.msg)
+  (Shrincs.hMsgSf (sig.extract 1 17) (sk.extract 32 48) (sk.extract 66 82) leaf bound,
+    sig.extract (17 + p.indexLen (p.treeHeight - leaf.height)) sig.size)
+
+/-- One record of each kernel point below a stateful signature. The node is the parent of the leaf. -/
+def shrincsKernels (name : String) (p : Shrincs.Params) (sk : ByteArray) (s : Shrincs.Structure) (r : ShrincsRequest)
+    (leaf : Shrincs.Leaf) (sig : ByteArray) : Except Fault (List Record) := do
+  let (skSeed, pkSeed) := (sk.extract 0 16, sk.extract 32 48)
+  let (digest, sig) := shrincsOpen p sk r leaf sig
+  let position (leaf : Shrincs.Leaf) := [("index", leaf.index), ("height", leaf.height)]
+  let (counter, digits) ← Shrincs.wotscGrind p pkSeed digest leaf
+  let parent : Shrincs.Leaf := ⟨leaf.index / 2, leaf.height + 1⟩
+  return [
+    shrincsPoint name "wotsc.grind" (position leaf) [("pk_seed", pkSeed), ("digest", digest)]
+      [("counter", .integer counter), ("indexes", .bytes ⟨digits.map (·.toUInt8)⟩)],
+    shrincsWotscPkFromSig name p pkSeed digest leaf (sig.extract 0 (2 + p.chainsLen)),
+    shrincsPoint name "fxmss.node" ([("shape", s.shape), ("depth", s.depth)] ++ position parent)
+      [("sk_seed", skSeed), ("pk_seed", pkSeed)]
+      [("node", .bytes (Shrincs.fxmssNode p skSeed parent.index parent.height pkSeed s))],
+    shrincsFxmssPkFromSig name p pkSeed digest leaf sig]
+
+/-- A key pair, its signatures with their verification, and the kernels of the first stateful one. -/
+def shrincsFlow (name : String) (p : Shrincs.Params) (seed : ByteArray) (s : Shrincs.Structure)
+    (requests : List ShrincsRequest) : Except Fault (List Record) := do
+  let (sk, _) := Shrincs.keygen p seed s
+  let signed ← requests.mapM fun r => return (r, ← shrincsSign name p sk s r)
+  let kernels ← match signed.findSome? fun (r, _, done) => done.leaf.map (r, ·, done.sig) with
+    | some (r, leaf, sig) => shrincsKernels name p sk s r leaf sig
+    | none => pure []
+  return shrincsKeygen name p seed s.shape s.depth :: signed.flatMap (·.2.1) ++ kernels
 
 /-! Signer scripts. -/
 

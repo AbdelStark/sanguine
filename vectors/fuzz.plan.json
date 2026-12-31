@@ -44,6 +44,14 @@
       "cases": {"pr": 48, "nightly": 768}
     },
     {
+      "suite": "shrincs",
+      "seeds": [
+        "c988d4b0b52eb895c19428934dc2feb9447899c055041ee2f16b5032c7a0aa2c",
+        "2aaa0561c1aa64596fd72c8dee922679cd36127e6f8f36bda2289abce4be4b3a"
+      ],
+      "cases": {"pr": 4, "nightly": 32}
+    },
+    {
       "suite": "signer",
       "seeds": [
         "5193180fb5ab0d96d7a053269f319f2ce887f71ed1169d9bb6ad10192d33e988",

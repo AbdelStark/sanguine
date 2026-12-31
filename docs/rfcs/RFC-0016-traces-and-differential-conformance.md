@@ -364,9 +364,10 @@ because they end the stateful path of a key.
 
 RISK (R-5): these counts are chosen before any timing exists. Resolution: the first differential
 issue of each milestone records measured times and adjusts the plan file; counts are data, not
-part of this RFC's contract. Measured for generation of the six suites up to M4 with the fixed
-seeds on macOS arm64: 13 s of processor time and 32 MB for `pr`, 209 s and 453 MB for `nightly`. The
-golden set takes 47 s of processor time. The time of a replay is still unknown.
+part of this RFC's contract. Measured for generation of the seven suites with the fixed seeds
+on macOS arm64: 31 s of processor time and 29 MB for `pr`, 358 s and 449 MB for `nightly`. The suite
+`shrincs` takes 9 s for the 4 cases of one seed and 75 s for 32. The golden set takes 74 s of
+processor time. The time of a replay is still unknown.
 
 ### Golden set
 
