@@ -1,0 +1,165 @@
+namespace sanguine.bench
+
+// The cases of the facade. Keys, ciphertexts and signatures of the setup come from the same calls that other cases
+// time, and every script is fed before the clock starts.
+
+struct OperationFailed { message: str }
+
+priv fn feed_keygen(mut s: Script, group: str, n: u64) needs { sanguine.marrow.Marrow.ReplayControl } {
+    match group {
+        "mlkem" => { feed(mut s, .MlKemD, 32); feed(mut s, .MlKemZ, 32) },
+        "mldsa" => feed(mut s, .MlDsaXi, 32),
+        _ => { feed(mut s, .SlhSkSeed, n); feed(mut s, .SlhSkPrf, n); feed(mut s, .SlhPkSeed, n) },
+    }
+}
+
+/// `mlkem.*`
+priv fn kem_case<P: sanguine.pulse.Encoding + sanguine.pulse.Scheme + sanguine.pulse.KemProfile>(op: str, mut m: Meter) fails { sanguine.marrow.Error, sanguine.Fault } {
+    provide { sanguine.marrow.Marrow.KatReplay } {
+        let s = Script.new()
+        if op == "keygen" { return keygen_case<P>("mlkem", mut s, mut m)? }
+        feed_keygen(mut s, "mlkem", 0)
+        let (dk, ek) = sanguine.marrow.keygen<P>()?
+        defer { sanguine.pulse.SecretKey.retire(move dk) }
+        if op == "transfuse" {
+            for _ in 0..m.units() {
+                feed(mut s, .MlKemM, 32)
+                m.start()
+                let (ct, secret) = sanguine.pulse.transfuse(ek)?
+                if m.stop() {
+                    m.output = sanguine.pulse.Ciphertext.to_bytes(ct)
+                    m.output.append_copy(sanguine.pulse.SharedSecret.expose(secret).to_vec())
+                    m.sizes.public_key = .Some(sanguine.pulse.PublicKey.as_bytes(ek).len())
+                    m.sizes.ciphertext = .Some(sanguine.pulse.Ciphertext.as_bytes(ct).len())
+                    m.sizes.shared_secret = .Some(sanguine.pulse.SharedSecret.expose(secret).len())
+                }
+                sanguine.pulse.SharedSecret.retire(move secret)
+            }
+            return
+        }
+        feed(mut s, .MlKemM, 32)
+        let (ct, sent) = sanguine.pulse.transfuse(ek)?
+        sanguine.pulse.SharedSecret.retire(move sent)
+        for _ in 0..m.units() {
+            m.start()
+            let secret = sanguine.pulse.absorb(dk, ct)?
+            if m.stop() {
+                m.output = sanguine.pulse.SharedSecret.expose(secret).to_vec()
+                m.sizes.secret_key = .Some(sanguine.pulse.SecretKey.expose(dk).len())
+                m.sizes.ciphertext = .Some(sanguine.pulse.Ciphertext.as_bytes(ct).len())
+                m.sizes.shared_secret = .Some(m.output.len())
+            }
+            sanguine.pulse.SharedSecret.retire(move secret)
+        }
+    }
+}
+
+priv fn keygen_case<P: sanguine.pulse.Encoding + sanguine.pulse.Scheme>(group: str, mut s: Script, mut m: Meter) needs { sanguine.marrow.Marrow, sanguine.marrow.Marrow.ReplayControl } fails { sanguine.marrow.Error, sanguine.Fault } {
+    for _ in 0..m.units() {
+        feed_keygen(mut s, group, sanguine.pulse.Encoding.sizes<P>().seed / 3)
+        m.start()
+        let (sk, pk) = sanguine.marrow.keygen<P>()?
+        if m.stop() { keep_pair(mut m, sk, pk) }
+        sanguine.pulse.SecretKey.retire(move sk)
+    }
+}
+
+priv fn keep_pair<P>(mut m: Meter, sk: sanguine.pulse.SecretKey<P>, pk: sanguine.pulse.PublicKey<P>) {
+    m.output = sanguine.pulse.PublicKey.to_bytes(pk)
+    m.output.append_copy(sanguine.pulse.SecretKey.expose(sk).to_vec())
+    m.sizes.public_key = .Some(sanguine.pulse.PublicKey.as_bytes(pk).len())
+    m.sizes.secret_key = .Some(sanguine.pulse.SecretKey.expose(sk).len())
+}
+
+priv fn keep_signature<P>(mut m: Meter, sk: sanguine.pulse.SecretKey<P>, signature: sanguine.clot.Signature<P>) {
+    m.output = sanguine.clot.Signature.to_bytes(signature)
+    m.sizes.secret_key = .Some(sanguine.pulse.SecretKey.expose(sk).len())
+    m.sizes.signature = .Some(m.output.len())
+}
+
+/// `mldsa.*` and `slhdsa.*`
+priv fn signature_case<P: sanguine.pulse.Encoding + sanguine.pulse.Scheme + sanguine.clot.SigProfile + sanguine.clot.VerifyProfile>(group: str, op: str, mut m: Meter) fails { sanguine.marrow.Error, sanguine.Fault, OperationFailed } {
+    provide { sanguine.marrow.Marrow.KatReplay } {
+        let s = Script.new()
+        if op == "keygen" { return keygen_case<P>(group, mut s, mut m)? }
+        let n = sanguine.pulse.Encoding.sizes<P>().seed / 3
+        feed_keygen(mut s, group, n)
+        let (sk, pk) = sanguine.marrow.keygen<P>()?
+        defer { sanguine.pulse.SecretKey.retire(move sk) }
+        let (purpose, len): (sanguine.marrow.Purpose, u64) = if group == "mldsa" { (.MlDsaRnd, 32) } else { (.SlhAddRnd, n) }
+        if op == "verify" {
+            feed(mut s, purpose, len)
+            let signature = sanguine.clot.seal(sk, message(0), sanguine.clot.Context.empty())?
+            return verify_case(pk, signature, mut m)?
+        }
+        for t in 0..m.units() {
+            feed(mut s, purpose, len)
+            let text = message(t % 16)
+            m.start()
+            let signature = sanguine.clot.seal(sk, text, sanguine.clot.Context.empty())?
+            if m.stop() { keep_signature(mut m, sk, signature) }
+        }
+    }
+}
+
+priv fn verify_case<P: sanguine.pulse.Encoding + sanguine.clot.VerifyProfile>(pk: sanguine.pulse.PublicKey<P>, signature: sanguine.clot.Signature<P>, mut m: Meter) fails { OperationFailed } {
+    let text = message(0)
+    for _ in 0..m.units() {
+        m.start()
+        let valid = sanguine.clot.verify(pk, text, sanguine.clot.Context.empty(), signature)
+        if m.stop() {
+            m.output = [1u8]
+            m.sizes.public_key = .Some(sanguine.pulse.PublicKey.as_bytes(pk).len())
+            m.sizes.signature = .Some(sanguine.clot.Signature.as_bytes(signature).len())
+        }
+        if !valid { fail OperationFailed { message: "the signature of the fixture is not valid" } }
+    }
+}
+
+/// `shrincs.*` and `shrincsplusref.*`
+priv fn vein_case<P: sanguine.pulse.Encoding + sanguine.clot.VeinProfile + sanguine.clot.VerifyProfile>(op: str, mut m: Meter) fails { sanguine.marrow.Error, sanguine.Fault, sanguine.assay.Rejected, OperationFailed } {
+    provide { sanguine.marrow.Marrow.KatReplay, sanguine.clot.VeinState.Volatile, sanguine.assay.Assay.Strict } {
+        let s = Script.new()
+        let structure = sanguine.clot.Structure.balanced(8)?
+        if op == "keygen" {
+            for _ in 0..m.units() {
+                feed(mut s, .ShrincsSeed, 48)
+                m.start()
+                let (sk, pk) = sanguine.marrow.keygen_vein<P>(structure)?
+                if m.stop() { keep_pair(mut m, sk, pk) }
+                sanguine.pulse.SecretKey.retire(move sk)
+            }
+            return
+        }
+        feed(mut s, .ShrincsSeed, 48)
+        let (sk, pk) = sanguine.marrow.keygen_vein<P>(structure)?
+        defer { sanguine.pulse.SecretKey.retire(move sk) }
+        let stateful = op.ends_with(".stateful")
+        if !stateful { sanguine.clot.VeinState.VolatileControl.lose(key_id(pk)) }
+        if op.starts_with("verify.") {
+            if !stateful { feed(mut s, .ShrincsOptRand, 16) }
+            let sealed = sanguine.clot.seal_vein(sk, message(0), sanguine.clot.Context.empty())?
+            require_path(sealed.path, stateful)?
+            return verify_case(pk, sealed.signature, mut m)?
+        }
+        for t in 0..m.units() {
+            if !stateful { feed(mut s, .ShrincsOptRand, 16) }
+            let text = message(t % 16)
+            m.start()
+            let sealed = sanguine.clot.seal_vein(sk, text, sanguine.clot.Context.empty())?
+            if m.stop() { keep_signature(mut m, sk, sealed.signature) }
+            require_path(sealed.path, stateful)?
+        }
+    }
+}
+
+priv fn require_path(path: sanguine.clot.Path, stateful: bool) fails { OperationFailed } {
+    if (path is .Stateful { .. }) != stateful { fail OperationFailed { message: "the signer took the other path" } }
+}
+
+// Bytes 32 to 47 of the public key (RFC-0014).
+priv fn key_id<P>(pk: sanguine.pulse.PublicKey<P>) -> sanguine.clot.KeyId {
+    let raw = [0u8; 16]
+    for i in 0u64..16 { raw[i] = sanguine.pulse.PublicKey.as_bytes(pk)[32 + i] }
+    sanguine.clot.KeyId { raw }
+}

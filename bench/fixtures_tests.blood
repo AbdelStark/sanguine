@@ -1,0 +1,34 @@
+namespace sanguine.bench
+
+test "bench.fixture.bytes: the values of RFC-0019" {
+    let drawn = Vec.filled<u8>(4, 0u8)
+    for i in 0..drawn.len() { drawn[i] = draw_byte(1, 0, i) }
+    assert std.enc.hex_str(drawn) == "1194179a"
+    assert std.enc.hex_str(message(1)[0..4]) == "5add60e3"
+    assert message(1).len() == 32
+}
+
+test "bench.fixture.script: the count of draws is one per purpose" {
+    provide { sanguine.marrow.Marrow.KatReplay } {
+        let s = Script.new()
+        feed(mut s, .MlKemD, 32)
+        feed(mut s, .MlKemZ, 32)
+        feed(mut s, .MlKemD, 32)
+        for (purpose, p, k) in [(sanguine.marrow.Purpose.MlKemD, 1u64, 0u64), (sanguine.marrow.Purpose.MlKemZ, 2, 0), (sanguine.marrow.Purpose.MlKemD, 1, 1)] {
+            let out = Vec.filled<u8>(32, 0u8)
+            sanguine.marrow.Marrow.draw(purpose, mut out)?
+            for i in 0..out.len() { assert out[i] == draw_byte(p, k, i) }
+        }
+    }
+}
+
+test "bench.meter: only units after the warmup give a sample" {
+    let m = Meter.new(200, 300, 100)
+    let first: Vec<u64> = []
+    for t in 0..m.units() {
+        m.start()
+        if m.stop() { first.push(t) }
+    }
+    assert first == [2]
+    assert m.samples.len() == 3
+}

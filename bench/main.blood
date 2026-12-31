@@ -1,7 +1,52 @@
 namespace sanguine.bench
 
-pub fn main() fails { std.sys.IoError } {
-    provide { std.sys.Host } {
-        std.sys.Stdio.write_out("sanguine.bench 0.1.0\n")?
+pub fn main() -> u8 {
+    provide { std.sys.Host } { execute(std.os.args()) }
+}
+
+priv fn execute(args: Vec<str>) -> u8 needs { std.sys.Stdio } {
+    if args.len() == 1 && args[0] == "--list" { return print(std.text.join(case_ids(), "\n")) }
+    if args.len() != 6 || args[0] != "--case" || args[2] != "--warmup" || args[4] != "--iterations" {
+        return refuse(2, "usage: sanguine-bench --case ID --warmup W --iterations N | --list")
     }
+    let id = args[1].clone()
+    if !case_ids().contains(id) { return refuse(2, "unknown case $id") }
+    let batch = if id.starts_with("hash.") || id.starts_with("ntt.") { 100u64 } else { 1 }
+    let (warmup, iterations) = (count(args[3]) ?? 1000001, count(args[5]) ?? 1000001)
+    // The bound keeps the sum of the counts and the room for the samples small.
+    if warmup > 1000000 || iterations > 1000000 || iterations == 0 || warmup % batch != 0 || iterations % batch != 0 {
+        return refuse(2, "$id: the counts are at most 1000000 and multiples of $batch, and there is at least one iteration")
+    }
+    let m = Meter.new(warmup, iterations, batch)
+    try {
+        run_case(id, mut m)?
+        print(m.record(id))
+    } catch {
+        OperationFailed { message } => refuse(1, "$id: $message"),
+        sanguine.Fault.LoopBound { .. } => refuse(1, "$id: a loop reached its bound"),
+        sanguine.Fault.GrindExhausted => refuse(1, "$id: no counter was found"),
+        sanguine.assay.Rejected { .. } => refuse(1, "$id: an input was refused"),
+        sanguine.marrow.Error.Exhausted { .. } => refuse(1, "$id: the script is too short"),
+        sanguine.marrow.Error.Mismatch { .. } => refuse(1, "$id: the script has another draw"),
+        sanguine.marrow.Error.Unavailable { .. } => refuse(1, "$id: no entropy"),
+    }
+}
+
+priv fn count(text: str) -> Option<u64> {
+    try { .Some(std.num.parse_u64(text)?) } catch {
+        std.Malformed { .. } => .None,
+        std.Overflow { .. } => .None,
+    }
+}
+
+priv fn print(line: str) -> u8 needs { std.sys.Stdio } {
+    try {
+        std.sys.Stdio.write_out("$line\n")?
+        0
+    } catch { std.sys.IoError { .. } => 2 }
+}
+
+priv fn refuse(code: u8, message: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("sanguine-bench: $message")
+    code
 }

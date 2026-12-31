@@ -1,0 +1,45 @@
+namespace sanguine.bench
+
+// The inputs of RFC-0019: fixed functions of small integers, the same in the Wasm runner.
+
+priv fn draw_byte(purpose: u64, k: u64, i: u64) -> u8 { ((17 * purpose + 29 * k + 131 * i) % 256).to_u8() }
+
+priv fn message(j: u64) -> Vec<u8> {
+    let out = Vec.filled<u8>(32, 0u8)
+    for i in 0..out.len() { out[i] = ((89 * j + 131 * i + 1) % 256).to_u8() }
+    out
+}
+
+/// Coefficient `i` of the input of a transform modulo `q`.
+priv fn coefficient(q: u64, i: u64) -> u64 { (131 * i + 1) % q }
+
+// The selector table of RFC-0018.
+priv fn purpose_number(purpose: sanguine.marrow.Purpose) -> u64 {
+    match purpose {
+        .MlKemD => 1,
+        .MlKemZ => 2,
+        .MlKemM => 3,
+        .MlDsaXi => 4,
+        .MlDsaRnd => 5,
+        .SlhSkSeed => 6,
+        .SlhSkPrf => 7,
+        .SlhPkSeed => 8,
+        .SlhAddRnd => 9,
+        .ShrincsSeed => 10,
+        .ShrincsOptRand => 11,
+    }
+}
+
+/// How often the process has fed each purpose.
+struct Script { fed: [u64; 12] }
+
+fn Script.new() -> Script { Script { fed: [0; 12] } }
+
+/// Feeds the next draw of `purpose` to the replay layer.
+priv fn feed(mut s: Script, purpose: sanguine.marrow.Purpose, len: u64) needs { sanguine.marrow.Marrow.ReplayControl } {
+    let p = purpose_number(purpose)
+    let bytes = Vec.filled<u8>(len, 0u8)
+    for i in 0..len { bytes[i] = draw_byte(p, s.fed[p], i) }
+    sanguine.marrow.Marrow.ReplayControl.feed(purpose, bytes)
+    s.fed[p] = s.fed[p] + 1
+}
