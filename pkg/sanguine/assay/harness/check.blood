@@ -19,6 +19,8 @@ pub enum Adapter {
 // Mode `seal` of the signer scripts has no binding yet, and nothing falls back to mode `layer`.
 priv fn bindings(a: Check) -> Vec<Binding> {
     let out = kernel_bindings()
+    out.append_move(slhdsa_bindings())
+    out.push(draws_binding())
     if a.layer { out.push(layer_binding()) }
     out
 }
