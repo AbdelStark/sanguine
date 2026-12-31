@@ -1,0 +1,35 @@
+namespace sanguine.shrincs
+
+// The stateful part of the reduced-height record with a small stateless part, for tests that need many keys.
+fn tiny() -> Params {
+    let stateless = sanguine.slhdsa.Params.checked(.Sha2, 16, 2, 2, 3, 3, 4) ?? sanguine.slhdsa.shrincs_stateless()
+    Params.checked(stateless, 4, 32, 240, 6, 32, 6, 65536) ?? baseline()
+}
+
+fn generated(p: Params, seed: Vec<u8>, shape: u8, depth: u8) -> (bool, Vec<u8>, Vec<u8>) {
+    let (sk, pk) = (same_bytes(82, 7), same_bytes(48, 7))
+    (sanguine.shrincs.derand.keygen(p, seed, shape, depth, mut sk, mut pk), sk, pk)
+}
+
+test "shrincs.keygen.parts: the key holds an SLH-DSA key pair, the structure and the root of the stateful tree" {
+    assert tiny().tree_height == 6
+    for (p, shape, depth) in [(baseline(), 0u8, 1u8), (baseline(), 0, 31), (baseline(), 1, 1), (baseline(), 1, 5), (tiny(), 0, 6), (tiny(), 1, 6)] {
+        let seed = random(20 + depth.to_u64(), 48)
+        let (ok, sk, pk) = generated(p, seed, shape, depth)
+        assert ok && pk == joined([sk[32..64], sk[66..82]]) && sk[64] == shape && sk[65] == depth
+        let (slh_sk, slh_pk, root) = (same_bytes(64, 0), same_bytes(32, 0), same_bytes(16, 0))
+        sanguine.slhdsa.derand.keygen(p.stateless, seed[..16], seed[16..32], seed[32..], mut slh_sk, mut slh_pk)
+        fxmss_node(p, seed[..16], 0, p.tree_height, seed[32..], shape, depth, mut root)
+        assert sk[..64].to_vec() == slh_sk && pk[..32].to_vec() == slh_pk && sk[66..].to_vec() == root
+        // The key signs.
+        let (leaf, out) = (leaf_select(p, shape, depth, 1) ?? Leaf { index: 0, height: 0 }, same_bytes(5777, 0))
+        assert sign_leaf(p, sk, leaf, [1u8], [], mut out)? > 0 && out[0] == leaf.height
+    }
+}
+
+test "shrincs.keygen.refused: nothing is written for a structure that the scheme does not define" {
+    for (shape, depth) in [(2u8, 1u8), (255, 5), (0, 0), (1, 0), (1, 33), (1, 255)] {
+        assert generated(baseline(), random(1, 48), shape, depth) == (false, same_bytes(82, 7), same_bytes(48, 7))
+    }
+    assert !generated(tiny(), random(1, 48), 0, 7).0 && !generated(tiny(), random(1, 48), 1, 7).0
+}

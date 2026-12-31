@@ -1,0 +1,53 @@
+namespace sanguine.pulse
+
+// The baseline with a tree of height 6 and a small stateless part, so that a key costs little.
+fn small_shrincs() -> sanguine.shrincs.Params {
+    let stateless = sanguine.slhdsa.Params.checked(.Sha2, 16, 2, 2, 3, 3, 4) ?? sanguine.slhdsa.shrincs_stateless()
+    sanguine.shrincs.Params.checked(stateless, 4, 32, 240, 6, 32, 6, 65536) ?? sanguine.shrincs.baseline()
+}
+
+fn shrincs_key(p: sanguine.shrincs.Params, shape: u8, depth: u8) -> Vec<u8> {
+    let (sk, pk) = (Vec.filled<u8>(82, 0u8), Vec.filled<u8>(48, 0u8))
+    assert sanguine.shrincs.derand.keygen(p, std.rand.stream_bytes(7, 48), shape, depth, mut sk, mut pk)
+    sk
+}
+
+fn with_structure(sk: Vec<u8>, shape: u8, depth: u8) -> Vec<u8> {
+    let out = sk.clone()
+    out[64] = shape
+    out[65] = depth
+    out
+}
+
+test "shrincs.import.steps: the first step that fails names the reason" {
+    let p = sanguine.shrincs.baseline()
+    let sk = Vec.filled<u8>(82, 0u8)
+    assert check_shrincs_secret(p, sk[..81]) == .Some(.SecretKeyLength { got: 81, want: 82 })
+    assert check_shrincs_secret(p, Vec.filled<u8>(83, 9u8)) == .Some(.SecretKeyLength { got: 83, want: 82 })
+    assert check_shrincs_secret(p, []) == .Some(.SecretKeyLength { got: 0, want: 82 })
+    for shape in [2u8, 255] { assert check_shrincs_secret(p, with_structure(sk, shape, 0)) == .Some(.StructureShape { shape }) }
+    for (shape, depth) in [(0u8, 0u8), (1, 0), (1, 21), (1, 32), (1, 255)] {
+        assert check_shrincs_secret(p, with_structure(sk, shape, depth)) == .Some(.StructureDepth { shape, depth })
+    }
+    // A record with a lower tree.
+    assert check_shrincs_secret(small_shrincs(), with_structure(sk, 0, 7)) == .Some(.StructureDepth { shape: 0, depth: 7 })
+}
+
+test "shrincs.import.consistent: a key is accepted only as key generation made it" {
+    let p = sanguine.shrincs.baseline()
+    let sk = shrincs_key(p, 0, 3)
+    assert check_shrincs_secret(p, sk) == .None
+    assert check_shrincs_secret(p, flipped(sk, 48, 0)) == .Some(.SecretKeyInconsistent)
+    assert check_shrincs_secret(p, with_structure(sk, 0, 4)) == .Some(.SecretKeyInconsistent)
+
+    let q = small_shrincs()
+    for (shape, depth) in [(0u8, 1u8), (0, 6), (1, 1), (1, 4)] {
+        let key = shrincs_key(q, shape, depth)
+        assert check_shrincs_secret(q, key) == .None
+        // No root depends on `sk_prf`, so a change there is not seen. Such a key signs with another `R`.
+        assert check_shrincs_secret(q, flipped(key, 16, 3)) == .None
+        // `sk_seed`, `pk_seed` and both ends of both roots.
+        for at in [0u64, 32, 48, 63, 66, 81] { assert check_shrincs_secret(q, flipped(key, at, 7)) == .Some(.SecretKeyInconsistent) }
+        assert check_shrincs_secret(q, with_structure(key, shape ^ 1, depth)) == .Some(.SecretKeyInconsistent)
+    }
+}
