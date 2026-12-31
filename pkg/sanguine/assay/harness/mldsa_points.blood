@@ -18,18 +18,24 @@ pub fn mldsa_bindings() -> Vec<Binding> {
     ]
 }
 
-// A parameter record with the numbers of FIPS 204 Table 1 that size the members. The library keeps its own private.
+// A parameter record with the numbers of FIPS 204 Table 1 that size the members; `hint` is omega + k. The library keeps
+// its own private.
 @derive(Copy)
-priv struct MlDsaSet { p: sanguine.mldsa.Params, k: u64, l: u64, c_tilde: u64 }
+priv struct MlDsaSet { p: sanguine.mldsa.Params, k: u64, l: u64, c_tilde: u64, hint: u64 }
+
+priv fn mldsa_params(profile: str) -> Option<MlDsaSet> {
+    match profile {
+        "ML-DSA-44" => .Some(MlDsaSet { p: sanguine.mldsa.ml_dsa_44(), k: 4, l: 4, c_tilde: 32, hint: 84 }),
+        "ML-DSA-65" => .Some(MlDsaSet { p: sanguine.mldsa.ml_dsa_65(), k: 6, l: 5, c_tilde: 48, hint: 61 }),
+        "ML-DSA-87" => .Some(MlDsaSet { p: sanguine.mldsa.ml_dsa_87(), k: 8, l: 7, c_tilde: 64, hint: 83 }),
+        _ => .None,
+    }
+}
 
 priv fn mldsa_set(r: Record) -> MlDsaSet fails { BadRecord } {
     let name = profile_of(r)
-    match name {
-        "ML-DSA-44" => MlDsaSet { p: sanguine.mldsa.ml_dsa_44(), k: 4, l: 4, c_tilde: 32 },
-        "ML-DSA-65" => MlDsaSet { p: sanguine.mldsa.ml_dsa_65(), k: 6, l: 5, c_tilde: 48 },
-        "ML-DSA-87" => MlDsaSet { p: sanguine.mldsa.ml_dsa_87(), k: 8, l: 7, c_tilde: 64 },
-        _ => fail BadRecord { message: "${r.point} does not know the profile $name" },
-    }
+    let .Some(set) = mldsa_params(name) else { fail BadRecord { message: "${r.point} does not know the profile $name" } }
+    set
 }
 
 priv fn polys(n: u64) -> Vec<i32> { Vec.filled<i32>(256 * n, 0i32) }

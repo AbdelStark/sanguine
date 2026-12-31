@@ -67,6 +67,13 @@ jobs:
           name: traces
           path: traces
           if-no-files-found: error
+      # The job `differential` runs the command lines of a report, which call it.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sanguine-spec
+          path: spec/.lake/build/bin/sanguine-spec
+          if-no-files-found: error
+          retention-days: 1
       - name: Golden set
         # Golden files change only by regeneration (SL-5 of RFC-0021).
         run: |
@@ -304,6 +311,14 @@ jobs:
         run: |
           ./sanguine-harness check vectors/golden/signer.ndjson traces/signer.*.ndjson --signer layer \
             --tier "$TIER" --coverage suite --report diff-report-signer.json
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sanguine-spec
+          path: bin
+      - name: Command lines of a report
+        run: |
+          chmod +x bin/sanguine-spec # an artefact has no file modes
+          SANGUINE_SPEC=bin/sanguine-spec node --test 'tests/harness/*.test.mjs'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

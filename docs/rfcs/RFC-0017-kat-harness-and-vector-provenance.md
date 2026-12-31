@@ -517,6 +517,7 @@ fixtures (VP-2); the `vectors.*` tests are Node tests in `tools/vectors.test.mjs
 | `harness.report.bytes` | One report to standard output and through `--report` | Equal bytes, members in the order in which they were added |
 | `harness.kat.profile_without_vectors` | Full run on a SHRINCS manifest fixture whose `expected` has no entry for `ShrincsPlusRef`; on one whose entry has `in_scope` 0 | `result` `fail` in both cases (KG-3) |
 | `harness.kat.pass`, `harness.kat.reproduce`, `harness.kat.reasons`, `harness.kat.no_mapping` | Synthetic fixtures with a mapping of the test: all answers equal; one answer changed, then its `reproduce` line; one result per failure reason; a directory without a mapping | The exact report; the same failure with `partial` `true`; the reason, member and offset; exit 2, the directory named and no report |
+| `harness.kat.component` | Synthetic ML-DSA-44 sigGen fixture whose computed signature differs in `c_tilde`, in `z[0]` and in `h` | One failure with `member` `signature`, the offset and that `component` |
 | `harness.kat.corrupted_expected` | Synthetic ML-KEM keyGen fixture with one hexadecimal digit of `ek` changed | One failure with `reason` `mismatch`, `member` `ek` and the offset of the changed byte; exit 1 |
 | `harness.kat.unknown_group` | Fixture whose group has `testType` `XYZ` | Every case of the group failed with `unknown_group`; exit 1; nothing skipped |
 | `harness.kat.missing_field` | Fixture case without `z` | Failed with `missing_field` |

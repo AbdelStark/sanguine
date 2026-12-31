@@ -1,0 +1,57 @@
+namespace sanguine.assay.harness
+
+// The component map of RFC-0016: the field of a signature that holds a byte. It is arithmetic on the parameter record, so
+// it looks inside a signature without a call of a private kernel (OT-1).
+
+// The name of the field at `offset` of `signature`, the expected one. `.None` for a profile without signatures and for
+// an offset past the end.
+priv fn component_of(profile: str, signature: [u8], offset: u64) -> Option<str> {
+    if offset >= signature.len() { return .None }
+    if mldsa_params(profile) is .Some(set) { return mldsa_component(set, offset) }
+    let p = slh_params(profile)?
+    match profile {
+        "SHRINCS" => vein_component(sanguine.shrincs.baseline(), p, signature, offset),
+        "ShrincsPlusRef" => vein_component(sanguine.shrincs.plus_ref(), p, signature, offset),
+        _ => slh_component(p, offset),
+    }
+}
+
+// c_tilde, the l polynomials of z, h.
+priv fn mldsa_component(set: MlDsaSet, offset: u64) -> Option<str> {
+    if offset < set.c_tilde { return .Some("c_tilde") }
+    let len = sanguine.mldsa.Params.sig_len(set.p)
+    let h = len - set.hint
+    if offset < h { return .Some("z[${(offset - set.c_tilde) / ((h - set.c_tilde) / set.l)}]") }
+    if offset < len { .Some("h") } else { .None }
+}
+
+// R, then k pairs of a secret value and a path of a nodes, then d pairs of len chain values and a path of hp nodes.
+priv fn slh_component(p: sanguine.slhdsa.Params, offset: u64) -> Option<str> {
+    let at = offset / sanguine.slhdsa.Params.n(p)
+    if at == 0 { return .Some("r") }
+    let (fors, tree, layer) = (sanguine.slhdsa.Params.k(p), 1 + sanguine.slhdsa.Params.a(p), sanguine.slhdsa.Params.len(p) + sanguine.slhdsa.Params.hp(p))
+    let in_fors = at - 1
+    if in_fors < fors * tree {
+        let (i, j) = (in_fors / tree, in_fors % tree)
+        return .Some(if j == 0 { "fors[$i].sk" } else { "fors[$i].auth[${j - 1}]" })
+    }
+    let (t, c) = ((in_fors - fors * tree) / layer, (in_fors - fors * tree) % layer)
+    if t >= sanguine.slhdsa.Params.d(p) { return .None }
+    let len = sanguine.slhdsa.Params.len(p)
+    .Some(if c < len { "ht[$t].wots[$c]" } else { "ht[$t].auth[${c - len}]" })
+}
+
+// The first byte is the height of the leaf, or that of the root for the stateless path. It gives the length, and the
+// length gives the width of the leaf index (SH-5).
+priv fn vein_component(params: sanguine.shrincs.Params, stateless: sanguine.slhdsa.Params, signature: [u8], offset: u64) -> Option<str> {
+    if offset == 0 { return .Some("indicator") }
+    let height = signature[0].to_u64()
+    if height == TREE_HEIGHT { return slh_component(stateless, offset - 1) }
+    let (len, path) = (sanguine.shrincs.signature_len(params, signature[0])?, 16 * (TREE_HEIGHT - height))
+    let chains = len - path - (WOTSC_SIGNATURE - 2)
+    if offset < 17 { return .Some("r") }
+    if offset < chains - 2 { return .Some("leaf_index") }
+    if offset < chains { return .Some("grind_counter") }
+    if offset < len - path { return .Some("chain[${(offset - chains) / 16}]") }
+    if offset < len { .Some("auth[${(offset - (len - path)) / 16}]") } else { .None }
+}

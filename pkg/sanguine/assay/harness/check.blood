@@ -52,6 +52,7 @@ priv struct Mismatch {
     offset: Option<u64> = .None
     expected_len: Option<u64> = .None
     actual_len: Option<u64> = .None
+    component: Option<str> = .None
 }
 
 // Where a record stands.
@@ -227,12 +228,18 @@ priv fn replay_record(bound: Vec<Binding>, case: Vec<Record>, index: u64, mut sc
             for m in r.output {
                 let actual = values.find_index { v => v.0 == m.0 }
                 let different = match actual { .Some(i) => compare(m.0, m.1, values[i].1), .None => absent(m.0, m.1, true) }
-                if different.is_some() { return different }
+                if different is .Some(d) { return .Some(d.located(r, m.1)) }
             }
             for v in values { if (r.output.find_index { m => m.0 == v.0 }).is_none() { return absent(v.0, v.1, false) } }
             .None
         }
     }
+}
+
+// Adds the field of the signature. No other output of these points has bytes named `sig`.
+fn Mismatch.located(move m: Mismatch, r: Record, expected: Field) -> Mismatch {
+    if m.member == .Some("sig") { if m.offset is .Some(offset) { if expected is .Bytes(signature) { m.component = component_of(profile_of(r), signature, offset) } } }
+    m
 }
 
 priv fn compare(name: str, expected: Field, actual: Field) -> Option<Mismatch> {
@@ -339,6 +346,7 @@ priv fn write_mismatch(mut w: std.json.Writer, at: Place, m: Mismatch, layer: bo
     if m.offset is .Some(n) { w.field_u64("offset", n) }
     if m.expected_len is .Some(n) { w.field_u64("expected_len", n) }
     if m.actual_len is .Some(n) { w.field_u64("actual_len", n) }
+    if m.component is .Some(name) { w.field_str("component", name) }
     w.field_str("reproduce", at.reproduce(layer))
     w.end_object()
 }

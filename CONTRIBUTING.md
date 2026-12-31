@@ -23,6 +23,7 @@ tools/vectors fetch && tools/vectors verify     # NIST vectors, about 91 MB, int
 node --test tools/vectors.test.mjs
 blood build sanguine.assay.harness.main -o sanguine-harness
 ./sanguine-harness kat vectors/shrincs          # the SHRINCS vectors; --subset full takes about a minute
+node --test 'tests/harness/*.test.mjs'         # needs sanguine-harness and the Lean build
 ./sanguine-harness golf vectors/shrincs/golf.ndjson && node --test tests/golf/golf.test.mjs
 blood build sanguine.wasm --target wasm32-unknown-unknown --emit cdylib --release --wasm-stack-size 1048576 -o sanguine.wasm   # needs clang and wasm-ld: BLOOD_CC, BLOOD_WASM_LD
 node --test 'tools/wasm-host/*.test.mjs'        # needs sanguine.wasm and the vectors
