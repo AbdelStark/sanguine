@@ -1,0 +1,192 @@
+namespace sanguine.clot
+
+fn with_flip(bytes: [u8], at: u64, bit: u64) -> Vec<u8> {
+    let out = bytes.to_vec()
+    out[at] = out[at] ^ (1u64 << bit).to_u8()
+    out
+}
+
+// `at` are the places of the signature that change, one bit each.
+fn check_tamper<P: sanguine.pulse.Encoding + SigProfile + VerifyProfile>(at: [u64]) needs { std.test.Asserts, sanguine.assay.Assay } fails { sanguine.assay.Rejected, sanguine.Fault } {
+    let (sk, vk) = typed_keys<P>()?
+    defer { sanguine.pulse.SecretKey.retire(move sk) }
+    let (message, ctx) = (std.rand.stream_bytes(40, 50), Context.from_bytes([1, 2, 3])?)
+    let (sig, plain) = (seal_deterministic(sk, message, ctx)?, seal_deterministic(sk, message, Context.empty())?)
+    assert verify(vk, message, ctx, sig) && verify(vk, message, Context.empty(), plain)
+    for i in 0..at.len() {
+        assert !verify(vk, message, ctx, Signature.from_bytes<P>(with_flip(sig.bytes, at[i], i % 8))?)
+    }
+    assert !verify(vk, with_flip(message, 0, 0), ctx, sig) && !verify(vk, message[..49], ctx, sig)
+    assert !verify(vk, message, Context.from_bytes([1, 2, 2])?, sig)
+    assert !verify(vk, message, Context.empty(), sig) && !verify(vk, message, ctx, plain)
+    // The context and the message are not simply joined.
+    let moved = Vec.filled<u8>(1, 3u8)
+    for b in message { moved.push(b) }
+    assert !verify(vk, moved, Context.from_bytes([1, 2])?, sig)
+}
+
+// The first and the last byte of the commitment hash, of `z` and of the hint.
+fn check_mldsa_tamper<P: sanguine.pulse.Encoding + SigProfile + VerifyProfile>(c_tilde: u64, z: u64, hint: u64) needs { std.test.Asserts, sanguine.assay.Assay } fails { sanguine.assay.Rejected, sanguine.Fault } {
+    assert c_tilde + z + hint == sanguine.pulse.Encoding.sizes<P>().signature_max
+    check_tamper<P>([0, c_tilde - 1, c_tilde, c_tilde + z - 1, c_tilde + z, c_tilde + z + hint - 1])?
+}
+
+test "mldsa.tamper: a change of a part of the signature, of the message or of the context is not valid" {
+    provide { sanguine.assay.Assay.Audit } {
+        check_mldsa_tamper<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(32, 2304, 84)?
+        check_mldsa_tamper<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(48, 3200, 61)?
+        check_mldsa_tamper<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(64, 4480, 83)?
+        assert sanguine.assay.Assay.AuditControl.count() == 0
+    }
+}
+
+fn check_context_limit<P: sanguine.pulse.Encoding + SigProfile + VerifyProfile>() needs { std.test.Asserts, sanguine.assay.Assay } fails { sanguine.assay.Rejected, sanguine.Fault } {
+    let (sk, vk) = typed_keys<P>()?
+    defer { sanguine.pulse.SecretKey.retire(move sk) }
+    let (bytes, message) = (std.rand.stream_bytes(41, 256), std.rand.stream_bytes(42, 20))
+    for n in [0u64, 255] {
+        let ctx = Context.from_bytes(bytes[..n])?
+        assert verify(vk, message, ctx, seal_deterministic(sk, message, ctx)?)
+    }
+    assert (try Context.from_bytes(bytes)) is .Err(e) && e == sanguine.assay.Rejected { class: .Range, detail: .Some(.ContextLength { got: 256 }) }
+}
+
+test "mldsa.context_limit: 0 and 255 bytes sign and verify, and 256 are refused" {
+    provide { sanguine.assay.Assay.Audit } {
+        check_context_limit<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>()?
+        check_context_limit<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>()?
+        check_context_limit<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>()?
+    }
+}
+
+// The verdict of the engine on raw bytes, which have no length to keep to.
+fn engine_verdict<P: VerifyProfile>(pk: [u8], bound: [u8], sig: [u8]) -> bool {
+    match VerifyProfile.verifier<P>() {
+        .MlDsa { params } => sanguine.mldsa.derand.verify(params, pk, bound, sig),
+        .SlhDsa { params } => sanguine.slhdsa.derand.verify(params, bound, sig, pk),
+        .Shrincs { .. } => false,
+    }
+}
+
+// What a constructor answers: a refusal, or `.None` for a value that gives its bytes back.
+fn public_refusal<P: sanguine.pulse.Encoding>(bytes: [u8]) -> Option<sanguine.assay.Rejected> needs { std.test.Asserts, sanguine.assay.Assay } {
+    try {
+        assert sanguine.pulse.PublicKey.as_bytes(sanguine.pulse.PublicKey.from_bytes<P>(bytes)?) == bytes
+        .None
+    } catch { e => .Some(e) }
+}
+
+fn secret_refusal<P: sanguine.pulse.Encoding>(bytes: [u8]) -> Option<sanguine.assay.Rejected> needs { std.test.Asserts, sanguine.assay.Assay } {
+    try {
+        let sk = sanguine.pulse.SecretKey.from_bytes<P>(bytes)?
+        assert sanguine.pulse.SecretKey.expose(sk) == bytes
+        sanguine.pulse.SecretKey.retire(move sk)
+        .None
+    } catch { e => .Some(e) }
+}
+
+fn signature_refusal<P: sanguine.pulse.Encoding + VerifyProfile>(bytes: [u8]) -> Option<sanguine.assay.Rejected> needs { std.test.Asserts, sanguine.assay.Assay } {
+    try {
+        assert Signature.as_bytes(Signature.from_bytes<P>(bytes)?) == bytes
+        .None
+    } catch { e => .Some(e) }
+}
+
+fn length_refusal(why: sanguine.assay.Rejection) -> Option<sanguine.assay.Rejected> { .Some(sanguine.assay.Rejected { class: .Length, detail: .Some(why) }) }
+
+// Valid bytes, then one byte less and one more. The byte that is added is 0.
+fn check_wrong_lengths<P: sanguine.pulse.Encoding + SigProfile + VerifyProfile>() needs { std.test.Asserts, sanguine.assay.Assay } fails { sanguine.assay.Rejected, sanguine.Fault } {
+    let s = sanguine.pulse.Encoding.sizes<P>()
+    let (sk, vk) = typed_keys<P>()?
+    defer { sanguine.pulse.SecretKey.retire(move sk) }
+    let (pk, bound) = (sanguine.pulse.PublicKey.as_bytes(vk).to_vec(), [0u8, 0, 7, 8])
+    let sig = seal_deterministic(sk, [7, 8], Context.empty())?.bytes
+    assert engine_verdict<P>(pk, bound, sig)
+    let (long_pk, long_sig, long_sk) = (pk.clone(), sig.clone(), sanguine.pulse.SecretKey.expose(sk).to_vec())
+    long_pk.push(0)
+    long_sig.push(0)
+    long_sk.push(0)
+    for bad in [pk[..s.public_key - 1], long_pk.view_of()] {
+        assert public_refusal<P>(bad) == length_refusal(.PublicKeyLength { got: bad.len(), want: s.public_key })
+        assert !engine_verdict<P>(bad, bound, sig)
+    }
+    for bad in [sig[..s.signature_max - 1], long_sig.view_of()] {
+        assert signature_refusal<P>(bad) == length_refusal(.SignatureLength { got: bad.len(), min: s.signature_min, max: s.signature_max })
+        assert !engine_verdict<P>(pk, bound, bad)
+    }
+    for bad in [long_sk[..s.secret_key - 1], long_sk.view_of()] {
+        assert secret_refusal<P>(bad) == length_refusal(.SecretKeyLength { got: bad.len(), want: s.secret_key })
+    }
+}
+
+test "mldsa.lengths: a key or a signature with a byte less or more is refused, and the engine does not accept it" {
+    provide { sanguine.assay.Assay.Audit } {
+        check_wrong_lengths<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>()?
+        check_wrong_lengths<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>()?
+        check_wrong_lengths<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>()?
+        assert sanguine.assay.Assay.AuditControl.count() == 3 * 6
+    }
+}
+
+// Bytes of one length: zeros, ones or arbitrary bytes, with a few bytes that the search chooses. A signature of zeros
+// has a well-formed hint, which arbitrary bytes do not have.
+fn some_bytes(mut t: std.Tape, len: u64) -> Vec<u8> {
+    let out = match t.pick(3) { 0 => Vec.filled<u8>(len, 0u8), 1 => Vec.filled<u8>(len, 0xffu8), _ => std.rand.stream_bytes(t.pick_any(), len) }
+    if len > 0 {
+        for _ in 0..t.pick(8) { out[t.pick(len)] = t.pick(256).to_u8() }
+    }
+    out
+}
+
+// The right length in half of the cases, else a length up to twice the right one.
+fn some_input(mut t: std.Tape, want: u64) -> Vec<u8> {
+    let len = if t.bool() { want } else { t.pick(2 * want + 1) }
+    some_bytes(mut t, len)
+}
+
+// The constructors of this scheme check the length alone.
+fn check_length_only(answer: Option<sanguine.assay.Rejected>, right_length: bool) needs { std.test.Asserts } {
+    if answer is .Some(e) { assert !right_length && e.class == .Length } else { assert right_length }
+}
+
+fn check_no_trap<P: sanguine.pulse.Encoding + SigProfile + VerifyProfile>(mut t: std.Tape) needs { std.test.Asserts, sanguine.assay.Assay } {
+    let s = sanguine.pulse.Encoding.sizes<P>()
+    let (pk, sk, sig) = (some_input(mut t, s.public_key), some_input(mut t, s.secret_key), some_input(mut t, s.signature_max))
+    check_length_only(public_refusal<P>(pk), pk.len() == s.public_key)
+    check_length_only(secret_refusal<P>(sk), sk.len() == s.secret_key)
+    check_length_only(signature_refusal<P>(sig), sig.len() == s.signature_max)
+    let bound = some_input(mut t, 40)
+    assert !engine_verdict<P>(pk, bound, sig)
+}
+
+test "mldsa.no_trap: arbitrary bytes are a value or are refused, and no signature verifies" (seed: u64, mut t: std.Tape) {
+    provide { sanguine.assay.Assay.Strict } {
+        match t.pick(3) {
+            0 => check_no_trap<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(mut t),
+            1 => check_no_trap<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(mut t),
+            _ => check_no_trap<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(mut t),
+        }
+    }
+}
+
+// Every string of the right length is a secret key. The signing loop may reach its bound with it. The search with
+// `--fuzz` is in the tests of the engine, because the full loop is too long for the interpreter that runs the search.
+fn check_any_key<P: sanguine.pulse.Encoding + SigProfile>() needs { std.test.Asserts, sanguine.assay.Assay } {
+    let s = sanguine.pulse.Encoding.sizes<P>()
+    for i in 0u64..12 {
+        let bytes = match i { 0 => Vec.filled<u8>(s.secret_key, 0u8), 1 => Vec.filled<u8>(s.secret_key, 0xffu8), _ => std.rand.stream_bytes(50 + i, s.secret_key) }
+        try {
+            let sk = sanguine.pulse.SecretKey.from_bytes<P>(bytes)?
+            defer { sanguine.pulse.SecretKey.retire(move sk) }
+            assert seal_deterministic(sk, [1, 2, 3], Context.empty())?.bytes.len() == s.signature_max
+        } catch { sanguine.Fault.LoopBound { site } => assert site == .MlDsaSignLoop, _ => assert false }
+    }
+}
+
+test "mldsa.sk.malformed: an arbitrary secret key gives a signature or reaches the bound of the signing loop" {
+    provide { sanguine.assay.Assay.Strict } {
+        check_any_key<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>()
+        check_any_key<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>()
+        check_any_key<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>()
+    }
+}
