@@ -1,0 +1,135 @@
+namespace sanguine.mldsa.derand
+
+fn public_key(p: sanguine.mldsa.Params) -> Vec<u8> fails { sanguine.Fault } {
+    let (pk, sk) = key_buffers(p)
+    keygen(p, counting(32), mut pk, mut sk)?
+    pk
+}
+
+// The signature of a record of the model for the message 00 01 .. 64. The digest makes sure that these are the bytes of
+// the model.
+fn signature_of(v: SignRecord) -> Vec<u8> needs { std.test.Asserts } fails { sanguine.Fault } {
+    let p = sets()[v.set]
+    let sig = sig_buffer(p)
+    sign(p, secret_key(p)?, counting(101), rnd_of(v), mut sig)?
+    assert hash_of(sig) == v.sig
+    sig
+}
+
+fn flipped(bytes: Vec<u8>, at: u64, bit: u8) -> Vec<u8> {
+    let out = bytes.clone()
+    out[at] = out[at] ^ (1u8 << bit)
+    out
+}
+
+test "mldsa.verify.records: a signature of the model is valid, and it is not after a change of one bit" {
+    for v in sign_records() {
+        let p = sets()[v.set]
+        let (pk, m, sig) = (public_key(p)?, counting(101), signature_of(v)?)
+        assert hash_of(pk) == KEYS[v.set].0 && verify(p, pk, m, sig)
+        for at in [0u64, 50, 100] { assert !verify(p, pk, flipped(m, at, 3), sig) }
+        // `rho` and the first and the last byte of `t1`.
+        for at in [0u64, 32, pk.len() - 1] { assert !verify(p, flipped(pk, at, 7), m, sig) }
+        // `c_tilde`, its last byte, and the first and the last polynomial of `z`.
+        for at in [0u64, p.c_tilde_len - 1, p.c_tilde_len, sig.len() - p.omega - p.k - 1] { assert !verify(p, pk, m, flipped(sig, at, 0)) }
+        assert !verify(p, pk, [], sig)
+    }
+}
+
+test "mldsa.verify.lengths: a key or a signature of another length is not valid" {
+    for n in 0u64..3 {
+        let v = sign_records()[2 * n]
+        let p = sets()[n]
+        let (pk, m, sig) = (public_key(p)?, counting(101), signature_of(v)?)
+        let other = sets()[(n + 1) % 3]
+        assert !verify(p, [], m, sig) && !verify(p, pk, m, []) && !verify(p, [], [], [])
+        assert !verify(p, public_key(other)?, m, sig) && !verify(p, pk, m, signature_of(sign_records()[2 * ((n + 1) % 3)])?)
+        assert !verify(p, pk[..pk.len() - 1], m, sig) && !verify(p, pk, m, sig[..sig.len() - 1])
+        let (long_pk, long_sig) = (pk.clone(), sig.clone())
+        long_pk.push(0)
+        long_sig.push(0)
+        assert !verify(p, long_pk, m, sig) && !verify(p, pk, m, long_sig) && verify(p, pk, m, sig)
+    }
+}
+
+// In the rows 0 to 3 a reader that skips the check finds the hint of the valid signature, so only the check refuses them.
+test "mldsa.hint.malformed.verify: a signature whose hint is encoded in another way is not valid" {
+    for v in sign_records() {
+        let p = sets()[v.set]
+        let (pk, sig) = (public_key(p)?, signature_of(v)?)
+        let start = sig.len() - p.omega - p.k
+        let counters = start + p.omega
+        let ones = sig[sig.len() - 1].to_u64()
+        assert sig[counters] >= 2 && ones < p.omega
+        for row in 0u64..6 {
+            let bad = sig.clone()
+            match row {
+                // Decreasing positions.
+                0 => {
+                    bad[start] = sig[start + 1]
+                    bad[start + 1] = sig[start]
+                },
+                // Equal positions: the first one is there twice.
+                1 => {
+                    for i in 0..ones { bad[start + 1 + i] = sig[start + i] }
+                    for i in 0..p.k { bad[counters + i] = sig[counters + i] + 1 }
+                },
+                // Padding that is not zero, first and last.
+                2 => { bad[start + ones] = 1 },
+                3 => { bad[counters - 1] = 1 },
+                // A counter below the running index, and one above `omega`.
+                4 => { bad[counters + 1] = sig[counters] - 1 },
+                _ => { bad[sig.len() - 1] = p.omega.to_u8() + 1 },
+            }
+            assert bad != sig && !verify(p, pk, counting(101), bad)
+        }
+    }
+}
+
+test "mldsa.fault.verify_false: a bound that is reached makes a valid signature not valid" {
+    for n in 0u64..3 {
+        let p = sets()[n]
+        let (pk, sig) = (public_key(p)?, signature_of(sign_records()[2 * n])?)
+        let limits = standard_limits()
+        assert verify_core(p, pk, counting(101), sig, limits)
+        limits.rej_ntt_poly = 765
+        assert !verify_core(p, pk, counting(101), sig, limits)
+        limits = standard_limits()
+        limits.sample_in_ball = 7 + p.tau
+        assert !verify_core(p, pk, counting(101), sig, limits)
+    }
+}
+
+// From `Sanguine.MlDsa.signWith` for ML-DSA-44 with a bound for `z` that is greater by one, and `rnd` 54 00 .. 00. The norm
+// of `z` is `gamma1 - beta`. The model finds it valid for `beta = 0`, so the norm is its only fault.
+const LARGE_Z: str = "3ab6c8cd5dd82a77bd6534b8cee44c53632b6a563588083a6ae59df226e25f16a91648cc59d520aedf2c4c1178cad5046e09662b6cc93b50c9e15f3b83f2c8a6ed78882405e7692c4607d52bb3cf34eacaa2bd69e5b88db73e30313efa5586e50c0c7cd08d584c9654da1561e1e42cf3fd45c8189dac3603a4f15be4d30bc570148aba0194fc613bf152719b5ed2e933ed133ba70b41417beb240330c72df922fd90ee52938446ad98315d842cdeff79d6668b93555415541699ed72a564cc2a365ecf2d7631d1958c086c1bd58a363a5a65f142a4daa84b2340d2ec491598332a09586e09a78a4ce077637698a15012db49e229fb4cd432869cd8b16241309391b7c64606daff9cea68dbed892739e4dc22f53c3385fabd0cedccc71dc685086baa5130e7ac9e96058d62d3b6b023735bb5d387bff50006e850adb19110fa74db6c337dddb7d440329a30f72d79c1388cd7f1676adfed70d5a8553c036ede516a8fe99c5881ec6bb3d9b220edfb87354b83356a5f6c7a6d95a5ccddc216366b8cf6991aa0ab524126879a863e122db755b264445b39f47dff509847ed31600ff74e1f35b2e699bde0872073618bf1e56ebfaa61ab29c22975059c07dbc5b03b918769fae923487ebd279b09eb2380f3768ff5b6cca91df1b2ea30f63a8173b8a74b8f081e910b87955dd29cf14d9b6287f85668795728cf828a167250b784c6aa972d703d3b3eabef8466e377d00d6787baab5edf99308091361ecbf5e7cc08095db438b90a2e0b2b90c9320724e03bb54817d5ab38e9964f38e42979821b9e8d68440a8497e85245642ef7ac613684ede85ed63878cc280a19b2b7867f045af6416c7aab204db24ba889d60bc76cfdc76bf7806479da20f9918ba8509f9c6539da5570de31347839dcb895d819cd9fac8c0e3182990f198b91e4138e9f658ccbe1b1502245bc1ebbe519354bcb84fcf82a271bb0e7373dddf426476420f103a28dea50dbdbe60044bf75d62cf706a767e73dcd85880c1f86a12920e74fa6894af0473da05046f14ff247bf09a661f4f454577f280607db17b2bfaa85cbe5c1c79442e3e174f9e82e1c5b20a01287f3d48a27479318561e42b6874e5313eb00f8dd3b489394e9a3e90914b2009310f4e67edd6b7941446081c25986c935fe7baaf4ec58a91b14b27021709547ab9fd9942b38cb9ca2da88ecf86c57d77e6f9822607221fc476091a3c1f101879d1f883366b78a7bd68fd95791aeb62907e78a155ad96f5b34a7f8981052c41264384b076d12203d4dcad9e33a3fd512f4906297e7b5f487dc3ab3c55603f7dbb0a69d500e7991a104f68f610d2e73c207e36794da024f7aa5dc10381aeed4156e306269ac3e7b49a4c67d6f1cc4415570476144da6c947d3dd1ddcdf86da47718ad4d687dc861f20538d21d77c5774018a87ee7c8e980c1a535d40e76d665911c0f78daf2199dac06416ed005b4b10d007025578f333a74c517e962f237708d11e41648a68950bd77a76e4250470a29c7a46d760c5c35a1e0a287dfbaa700e91a06613fafb014ae0f93da735a795e1e714d02d4c9b8c7cf9d9f470f550ebd7d94fcb6d6e2b2d314f8f0cbee1b4428e767dc1ccffd69c1ef457fb8604942eb2d41ab00922979aa30c347f6f07fcfe75a80ecff51b9f231cea3f1362c3bed30ad4d46f06ed4ef7b0ef942fa71803e91608ec54df6e06f6151be9016e6edaf6c88a879ada08f739cac4cda4bfe147fdd87878eaaedcd732677342e9f95772647e165443a33b437d4e5d5ec2144cbbb2a99dad8ca8ac27cd3a7323f729f4cbb52c25e281e79fa3b7a462aaaef07332db7b5c7c468a3cd467c3e0115b74a2076408aaca20c22f49810a9af44dd20fb565f4bfaf447d80df0d2701d7b412b2762513835a5b8e69c863435033f889562d34ad445b00f32a3676c6f4df183ea3d2d508eb652374c369e266be896d4304be633f48257fc5b2660cb6823aca3c14d8c3540a5c07722bb65579204526d78008b8dc7c9d921385113e3b331db7423758ea0fbcb8bb7d10d2880effc1aaad77687b734f4d5dfbfa90cb3f3fed9e41d119d86ad227d7ba7f01848d8f9531346679484d315b1487026833330a2ea840d000da996c666f63d1282c3c3cc5894c84ead58a71989769f642d5a4ca910fedc68891423dbf3db0345841e5bd550d60346c07309966fe3bac9743990de7fc37fda7bd1bba94c2690c8942ba447bc53192a4cd8c116cf72b6a22abe0c57023e01d7f73d8af76f98559aaa8e8687db290fa46cc2483844a48c1a5837c92c0f0ebabf973c54b656fc66bd240a5bb34eaeab1600dbd13c0c2eb9a68f6e73b3608c7b78e8ab3ea76467db26e970326346370eb150d2fb5904ae709601b2ce0311d814b029d47bf34fc992b5994f72a8ec94f9884a987306b8d25f0c7edcc7b5e47b4f26da1073b91285ea845d85c4f773069ea79e55194f28a4f854e6e3c12376b464a8f7fae6f5b78d2c7691ed0b44738aeec4e28e48b735c220178f93cf9832f67d4847033e8c076d822275dad1d97025e6bc9945ee377635c58cb3b503a332991a901700b10ed635a029efd57a269fd656075e2bc4068fc36371f9d854e0a8cc5aa818742f4803112d1f528c3d829f730a22c38225f31d57718558d9c9b39c958276e05987c390e78c5be90c7582bfb3f7d631cb9b2b79b9ef0909829b642e416575202d3aec630f32e3dae5b01c055a661ab19683d9d66ae4a40d07aafa09bc3240623b15a7ed22162a95f7c32555766d13ef60192e6161b5d0f9bff1abd0e0723e664de18734f245eb64c35a01df452ad013292b3ca4a2e509ecccdb561ee496024840c0040fb76a6b997f7f59f3697c278a48139769ff5b7c68c6627fa2ec87a412520bc4bd1e667c30e8bdb8a491de0d9a67c9f1b37f387649d12dbcab0027cb08e69d5e5501f2296ec9807d8eb03d288c8092ddf71f8706b5f1881a4029a93c617f7c4e498fc90c0d89f313b54f017b8524b8a5c4bfe6daeebc1f9dfbcec3cf904d5fa029606f22636a3ff3a8ff9c86b0783476c6a34977fd266b6ea43465c0f042abb03ea2fe2e93e4857b075c7e3c237ce3d2ee276852b0f191cd3c442f97e022b7780640d4f5ad017688d429061ae45c7b20f8e76612b70ef812ef3ce6352137d8a39f060e466eac14b6a4f57a3a448528ae1d37bdcb3a66462a8516aa3679a4eb505b2a71e417c29c79abdd6828cfaddf235aa55ce103d05786bff82acd157152c6010f5045d6278bec41bdccdbc83fb298ea8c28383e474d556280a0afc4c6d6de031a1b6467686d759deceffc1a242d4c5b5f7c838dbdc9dc03060f1f242c353b66848ea7c5dee0fd00000000000000000000000000000000000000000000000000000e1a2636"
+
+test "mldsa.verify.norm: the norm of z must be below gamma1 - beta" {
+    let p = sanguine.mldsa.ml_dsa_44()
+    let pk = public_key(p)?
+    let large = std.enc.hex_decode_vec(LARGE_Z) ?? []
+    assert large.len() == 2420 && !verify(p, pk, counting(101), large)
+    // The case 35 of `mldsa.sign.borders`, with the norm `gamma1 - beta - 1`.
+    let rnd = Vec.filled<u8>(32, 0u8)
+    rnd[0] = 35
+    let sig = sig_buffer(p)
+    sign(p, secret_key(p)?, counting(101), rnd, mut sig)?
+    assert verify(p, pk, counting(101), sig)
+}
+
+test "mldsa.workspace.wiped.verify: verification leaves nothing in the workspace after the wipe" {
+    for n in 0u64..3 {
+        let p = sets()[n]
+        let (pk, sig) = (public_key(p)?, signature_of(sign_records()[2 * n])?)
+        let w = new_workspace(p)
+        let valid = try verify_body(p, pk, counting(101), sig, mut w, standard_limits())
+        let before = zero_fields(w)
+        wipe(mut w)
+        let after = zero_fields(w)
+        destroy(move w)
+        assert valid == .Ok(true)
+        // `true` is a field that verification does not use: `s1`, `s2`, `t0`, `w`, `key_seed` and `rho_pp`.
+        assert before == [false, true, true, true, false, false, false, true, false, false, false, false, false, false, true, false, false, true, false, false, false]
+        assert after == Vec.filled<bool>(21, true)
+    }
+}

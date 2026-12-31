@@ -1,0 +1,103 @@
+namespace sanguine.assay.harness
+
+// Inputs of the right lengths for ML-DSA-65, whose `k` and `l` differ. The output is empty, so a call ends as a mismatch.
+fn mldsa_inputs() -> Vec<(str, Vec<(str, str)>, str)> {
+    let (seed, p) = (zeros(32), zeros(1024))
+    [
+        ("mldsa.expand_a", [("rho", seed.clone())], "\"a_hat\":\"\""),
+        ("mldsa.expand_s", [("rho_prime", zeros(64))], "\"s1\":\"\",\"s2\":\"\""),
+        ("mldsa.expand_mask", [("rho_pp", zeros(64)), ("kappa#", "65531")], "\"y\":\"\""),
+        ("mldsa.sample_in_ball", [("c_tilde", zeros(48))], "\"c\":\"\""),
+        ("mldsa.power2round", [("t", p.clone())], "\"t1\":\"\",\"t0\":\"\""),
+        ("mldsa.decompose", [("r", p.clone())], "\"r1\":\"\",\"r0\":\"\""),
+        ("mldsa.make_hint", [("z", p.clone()), ("r", p.clone())], "\"h\":\"\""),
+        ("mldsa.use_hint", [("h", zeros(256)), ("r", p.clone())], "\"r1\":\"\""),
+        ("mldsa.keygen", [("xi", seed.clone())], "\"pk\":\"\",\"sk\":\"\""),
+    ]
+}
+
+test "harness.check.mldsa_lengths: each member of a wrong length ends the run, and the right lengths do not" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let refused = 0u64
+        for (point, input, output) in mldsa_inputs() {
+            let (code, report) = run_line(point_line(point, "ML-DSA-65", input, "\"out\":{$output}"))?
+            assert code == 1 && report.contains("\"kind\":\"bytes\"")
+            for i in 0..input.len() {
+                let (name, value) = (input[i].0.clone(), input[i].1.clone())
+                if name.ends_with("#") { continue }
+                for bad in ["${value[2..]}", "${value}00"] {
+                    let changed = input.clone()
+                    changed[i] = (name.clone(), bad.clone())
+                    let (stop, message) = run_line(point_line(point, "ML-DSA-65", changed, "\"out\":{$output}"))?
+                    assert stop == 2 && message.starts_with("t:1: in.$name has ") && message.ends_with(" bytes, not ${value.len() / 2}")
+                    refused += 1
+                }
+            }
+            if point != "mldsa.power2round" {
+                assert run_line(point_line(point, "ML-DSA-66", input, "\"out\":{$output}"))? == (2, "t:1: $point does not know the profile ML-DSA-66")
+            }
+        }
+        assert refused == 2 * 11
+        for (sk, rnd, name) in [(zeros(4031), zeros(32), "sk"), (zeros(4033), zeros(32), "sk"), (zeros(4032), zeros(31), "rnd"), (zeros(4032), zeros(33), "rnd")] {
+            let (stop, message) = run_line(point_line("mldsa.sign", "ML-DSA-65", [("sk", sk.clone()), ("m", ""), ("rnd", rnd.clone())], "\"out\":{\"sig\":\"\"}"))?
+            assert stop == 2 && message.starts_with("t:1: in.$name has ")
+        }
+    }
+}
+
+test "harness.check.mldsa_ranges: a coefficient of q, a hint byte of 2 and a counter above two bytes end the run" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        // 8380417 and 8380416 as the last coefficient, in little-endian order.
+        let (q, top) = ("${zeros(1020)}01e07f00", "${zeros(1020)}00e07f00")
+        for (point, name, other, output) in [
+            ("mldsa.power2round", "t", "", "\"t1\":\"\",\"t0\":\"\""), ("mldsa.decompose", "r", "", "\"r1\":\"\",\"r0\":\"\""),
+            ("mldsa.make_hint", "z", "r", "\"h\":\"\""), ("mldsa.make_hint", "r", "z", "\"h\":\"\""),
+        ] {
+            for (value, code) in [(q.clone(), 2u64), (top.clone(), 1)] {
+                let input: Vec<(str, str)> = [(name.clone(), value.clone())]
+                if other != "" { input.push((other.clone(), zeros(1024))) }
+                let (stop, message) = run_line(point_line(point, "ML-DSA-44", input, "\"out\":{$output}"))?
+                assert stop == code
+                if code == 2 { assert message == "t:1: in.$name has a coefficient outside 0 to 8380416" }
+            }
+        }
+        assert run_line(point_line("mldsa.use_hint", "ML-DSA-44", [("h", "${zeros(255)}02"), ("r", zeros(1024))], "\"out\":{\"r1\":\"\"}"))? == (2, "t:1: in.h has a byte that is not 0 or 1")
+        assert run_line(point_line("mldsa.use_hint", "ML-DSA-44", [("h", "${zeros(255)}01"), ("r", q)], "\"out\":{\"r1\":\"\"}"))?.0 == 2
+        for (profile, first) in [("ML-DSA-44", 65533u64), ("ML-DSA-65", 65532), ("ML-DSA-87", 65530)] {
+            assert run_line(point_line("mldsa.expand_mask", profile, [("rho_pp", zeros(64)), ("kappa#", "$first")], "\"out\":{\"y\":\"\"}"))?.0 == 2
+            assert run_line(point_line("mldsa.expand_mask", profile, [("rho_pp", zeros(64)), ("kappa#", "${first - 1}")], "\"out\":{\"y\":\"\"}"))?.0 == 1
+        }
+    }
+}
+
+test "harness.check.mldsa_refusals: the engine takes any length, and a refusal comes from the facade" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        for (pk, sig, expect) in [(1311u64, 2420u64, "PublicKeyLength"), (1313, 2420, "PublicKeyLength"), (1312, 2419, "SignatureLength"), (1312, 2421, "SignatureLength")] {
+            let input = [("pk", zeros(pk)), ("m", "00"), ("sig", zeros(sig))]
+            assert run_line(point_line("mldsa.verify", "ML-DSA-44", input, "\"expect\":\"$expect\",\"out\":{}"))?.0 == 0
+            assert run_line(point_line("mldsa.verify", "ML-DSA-44", input, "\"expect\":\"false\",\"out\":{}"))?.0 == 0
+            let (code, report) = run_line(point_line("mldsa.verify", "ML-DSA-44", input, "\"expect\":\"ContextLength\",\"out\":{}"))?
+            assert code == 1 && report.contains("\"kind\":\"outcome\",\"outcome\":\"$expect\"")
+        }
+        let (code, _) = run_line(point_line("mldsa.verify", "ML-DSA-44", [("pk", zeros(1312)), ("m", "00"), ("sig", zeros(2420))], "\"out\":{\"valid\":1}"))?
+        assert code == 1
+    }
+}
+
+test "harness.check.mldsa_draws: an operation makes the draws of its row, and no other script passes" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let (xi, rnd) = ("0000000400000020", "0000000500000020")
+        for profile in ["ML-DSA-44", "ML-DSA-65", "ML-DSA-87"] {
+            for (op, draws) in [("keygen", xi.clone()), ("seal", rnd.clone()), ("seal_deterministic", ""), ("verify", "")] {
+                assert run_line(draws_line(profile, op, draws))?.0 == 0
+                let (code, report) = run_line(draws_line(profile, op, "${draws}0000000500000001"))?
+                assert code == 1 && report.contains("\"outcome\":\"draws: 1 bytes are left\"")
+            }
+        }
+        for (op, draws) in [("keygen", rnd.clone()), ("seal", xi.clone()), ("seal", "")] {
+            let (code, report) = run_line(draws_line("ML-DSA-65", op, draws))?
+            assert code == 1 && report.contains("wanted")
+        }
+        assert run_line(draws_line("ML-DSA-65", "absorb", ""))? == (2, "t:1: ML-DSA-65 has no operation absorb")
+    }
+}

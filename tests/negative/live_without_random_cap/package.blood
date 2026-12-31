@@ -1,0 +1,7 @@
+Package {
+    name: "neg.live_without_random_cap"
+    version: "0.0.0"
+    entry: "neg.live_without_random_cap.main"
+    caps: []
+    deps: [Dep { name: "sanguine" }]
+}

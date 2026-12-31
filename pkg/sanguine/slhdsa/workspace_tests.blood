@@ -1,0 +1,34 @@
+namespace sanguine.slhdsa.derand
+
+fn blank(v: Vec<u8>) -> bool { v == zeros(v.len()) }
+
+// For each field of a workspace, whether it is as empty as after `Sha256.new` or zero. The pattern names every field, so a
+// new one must be added here.
+fn empty_fields(w: Workspace) -> Vec<bool> {
+    let Workspace { seeded: s, stack, chains, roots, pair, node, msg, digest, mgf_seed, digits } = w
+    let (a, b) = (sanguine.hash.Sha256.fork(s.sha256), sanguine.hash.Sha512.fork(s.sha512))
+    let (x, y) = (zeros(32), zeros(64))
+    sanguine.hash.Sha256.finish_into(mut a, mut x)
+    sanguine.hash.Sha512.finish_into(mut b, mut y)
+    [x == sha256_of([], 32), y == sha512_of([], 64), blank(s.pk_seed), blank(stack), blank(chains), blank(roots), blank(pair), blank(node), blank(msg), blank(digest), blank(mgf_seed), digits == Vec.filled<u32>(digits.len(), 0u32)]
+}
+
+test "slhdsa.workspace.wipe: the wipe leaves nothing in any field" {
+    for p in toys() {
+        let w = new_workspace(p, bytes_of(1, p.n))
+        for i in 0..w.stack.len() { w.stack[i] = 1 }
+        for i in 0..w.chains.len() { w.chains[i] = 1 }
+        for i in 0..w.roots.len() { w.roots[i] = 1 }
+        for i in 0..w.pair.len() { w.pair[i] = 1 }
+        for i in 0..w.node.len() { w.node[i] = 1 }
+        for i in 0..w.msg.len() { w.msg[i] = 1 }
+        for i in 0..w.digest.len() { w.digest[i] = 1 }
+        for i in 0..w.mgf_seed.len() { w.mgf_seed[i] = 1 }
+        for i in 0..w.digits.len() { w.digits[i] = 1 }
+        let before = empty_fields(w)
+        wipe(mut w)
+        let after = empty_fields(w)
+        destroy(move w)
+        assert before == Vec.filled<bool>(12, false) && after == Vec.filled<bool>(12, true)
+    }
+}

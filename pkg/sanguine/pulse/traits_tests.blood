@@ -1,0 +1,106 @@
+namespace sanguine.pulse
+
+fn row<P: Encoding>() -> (u32, [u64; 6]) {
+    let s = Encoding.sizes<P>()
+    (Encoding.id<P>().code, [s.public_key, s.secret_key, s.ciphertext, s.signature_min, s.signature_max, s.seed])
+}
+
+// Code, public key, secret key, ciphertext, shortest and longest signature, seed: the tables of section 03.
+fn table() -> Vec<((u32, [u64; 6]), (u32, [u64; 6]))> {
+    [
+        (row<Profile<TypeO, RhNeg, MlKem>>(), (0x0101, [800, 1632, 768, 0, 0, 64])),
+        (row<Profile<TypeA, RhNeg, MlKem>>(), (0x0102, [1184, 2400, 1088, 0, 0, 64])),
+        (row<Profile<TypeAB, RhNeg, MlKem>>(), (0x0103, [1568, 3168, 1568, 0, 0, 64])),
+        (row<Profile<TypeO, RhNeg, MlDsa>>(), (0x0201, [1312, 2560, 0, 2420, 2420, 32])),
+        (row<Profile<TypeA, RhNeg, MlDsa>>(), (0x0202, [1952, 4032, 0, 3309, 3309, 32])),
+        (row<Profile<TypeAB, RhNeg, MlDsa>>(), (0x0203, [2592, 4896, 0, 4627, 4627, 32])),
+        (row<Profile<TypeO, RhNeg, SlhSha2S>>(), (0x0301, [32, 64, 0, 7856, 7856, 48])),
+        (row<Profile<TypeO, RhNeg, SlhShakeS>>(), (0x0302, [32, 64, 0, 7856, 7856, 48])),
+        (row<Profile<TypeO, RhNeg, SlhSha2F>>(), (0x0303, [32, 64, 0, 17088, 17088, 48])),
+        (row<Profile<TypeO, RhNeg, SlhShakeF>>(), (0x0304, [32, 64, 0, 17088, 17088, 48])),
+        (row<Profile<TypeA, RhNeg, SlhSha2S>>(), (0x0305, [48, 96, 0, 16224, 16224, 72])),
+        (row<Profile<TypeA, RhNeg, SlhShakeS>>(), (0x0306, [48, 96, 0, 16224, 16224, 72])),
+        (row<Profile<TypeA, RhNeg, SlhSha2F>>(), (0x0307, [48, 96, 0, 35664, 35664, 72])),
+        (row<Profile<TypeA, RhNeg, SlhShakeF>>(), (0x0308, [48, 96, 0, 35664, 35664, 72])),
+        (row<Profile<TypeAB, RhNeg, SlhSha2S>>(), (0x0309, [64, 128, 0, 29792, 29792, 96])),
+        (row<Profile<TypeAB, RhNeg, SlhShakeS>>(), (0x030a, [64, 128, 0, 29792, 29792, 96])),
+        (row<Profile<TypeAB, RhNeg, SlhSha2F>>(), (0x030b, [64, 128, 0, 49856, 49856, 96])),
+        (row<Profile<TypeAB, RhNeg, SlhShakeF>>(), (0x030c, [64, 128, 0, 49856, 49856, 96])),
+        (row<Profile<TypeO, RhNeg, Shrincs>>(), (0x0401, [48, 82, 0, 548, 5777, 48])),
+        (row<Profile<TypeO, RhNeg, ShrincsPlusRef>>(), (0x04f1, [48, 82, 0, 548, 5025, 48])),
+    ]
+}
+
+test "dispatch.ids: each profile has the code of the table, and the 20 codes differ" {
+    let seen: Vec<u32> = []
+    for (profile, expected) in table() {
+        assert profile.0 == expected.0
+        assert ProfileId.from_code(profile.0).is_some()
+        assert !seen.contains(profile.0)
+        seen.push(profile.0)
+    }
+    assert seen.len() == 20
+}
+
+test "dispatch.sizes_table: each profile has the sizes of the table" {
+    for (profile, expected) in table() { assert profile.1 == expected.1 }
+    assert SHARED_SECRET_BYTES == 32
+}
+
+test "dispatch.select_by_code: the arm for a code has the profile with that code" {
+    for (profile, _) in table() {
+        let id = ProfileId { code: profile.0 }
+        let s = sizes_of(id) ?? kem_sizes(0, 0, 0)
+        assert [s.public_key, s.secret_key, s.ciphertext, s.signature_min, s.signature_max, s.seed] == profile.1
+        assert select(id) == .Some((id, s))
+    }
+    assert sizes_of(ProfileId { code: 0x0104 }).is_none()
+}
+
+fn kem_matches<P: Encoding + KemProfile>() -> bool {
+    let p = KemProfile.kem<P>()
+    Encoding.sizes<P>() == kem_sizes(sanguine.mlkem.Params.ek_len(p), sanguine.mlkem.Params.dk_len(p), sanguine.mlkem.Params.ct_len(p))
+}
+
+fn mldsa_matches<P: Encoding>(p: sanguine.mldsa.Params) -> bool {
+    Encoding.sizes<P>() == signature_sizes(sanguine.mldsa.Params.pk_len(p), sanguine.mldsa.Params.sk_len(p), sanguine.mldsa.Params.sig_len(p), 32)
+}
+
+// The seed is `SK.seed`, `SK.prf` and `PK.seed`, and a public key is two of such values.
+fn slhdsa_matches<P: Encoding>(p: sanguine.slhdsa.Params) -> bool {
+    let pk = sanguine.slhdsa.Params.pk_len(p)
+    Encoding.sizes<P>() == signature_sizes(pk, sanguine.slhdsa.Params.sk_len(p), sanguine.slhdsa.Params.sig_len(p), 3 * (pk / 2))
+}
+
+test "dispatch.sizes_from_params: the formulas of the parameter records give the sizes" {
+    assert kem_matches<Profile<TypeO, RhNeg, MlKem>>()
+    assert kem_matches<Profile<TypeA, RhNeg, MlKem>>()
+    assert kem_matches<Profile<TypeAB, RhNeg, MlKem>>()
+    assert mldsa_matches<Profile<TypeO, RhNeg, MlDsa>>(sanguine.mldsa.ml_dsa_44())
+    assert mldsa_matches<Profile<TypeA, RhNeg, MlDsa>>(sanguine.mldsa.ml_dsa_65())
+    assert mldsa_matches<Profile<TypeAB, RhNeg, MlDsa>>(sanguine.mldsa.ml_dsa_87())
+    assert slhdsa_matches<Profile<TypeO, RhNeg, SlhSha2S>>(sanguine.slhdsa.slh_dsa_sha2_128s())
+    assert slhdsa_matches<Profile<TypeO, RhNeg, SlhShakeS>>(sanguine.slhdsa.slh_dsa_shake_128s())
+    assert slhdsa_matches<Profile<TypeO, RhNeg, SlhSha2F>>(sanguine.slhdsa.slh_dsa_sha2_128f())
+    assert slhdsa_matches<Profile<TypeO, RhNeg, SlhShakeF>>(sanguine.slhdsa.slh_dsa_shake_128f())
+    assert slhdsa_matches<Profile<TypeA, RhNeg, SlhSha2S>>(sanguine.slhdsa.slh_dsa_sha2_192s())
+    assert slhdsa_matches<Profile<TypeA, RhNeg, SlhShakeS>>(sanguine.slhdsa.slh_dsa_shake_192s())
+    assert slhdsa_matches<Profile<TypeA, RhNeg, SlhSha2F>>(sanguine.slhdsa.slh_dsa_sha2_192f())
+    assert slhdsa_matches<Profile<TypeA, RhNeg, SlhShakeF>>(sanguine.slhdsa.slh_dsa_shake_192f())
+    assert slhdsa_matches<Profile<TypeAB, RhNeg, SlhSha2S>>(sanguine.slhdsa.slh_dsa_sha2_256s())
+    assert slhdsa_matches<Profile<TypeAB, RhNeg, SlhShakeS>>(sanguine.slhdsa.slh_dsa_shake_256s())
+    assert slhdsa_matches<Profile<TypeAB, RhNeg, SlhSha2F>>(sanguine.slhdsa.slh_dsa_sha2_256f())
+    assert slhdsa_matches<Profile<TypeAB, RhNeg, SlhShakeF>>(sanguine.slhdsa.slh_dsa_shake_256f())
+    let s = Encoding.sizes<Profile<TypeO, RhNeg, Shrincs>>()
+    let lengths: Vec<u64> = []
+    for i in 0u32..256 { if sanguine.shrincs.signature_len(sanguine.shrincs.baseline(), i.to_u8()) is .Some(n) { lengths.push(n) } }
+    assert lengths.len() == 256
+    for n in lengths { assert n >= s.signature_min && n <= s.signature_max }
+    assert lengths[254] == s.signature_min && lengths[255] == s.signature_max
+}
+
+fn key_material<P: Encoding + Scheme>() -> u64 { sanguine.pulse.Encoding.sizes<P>().seed }
+
+test "dispatch.two_bounds: a static call names its trait" {
+    assert key_material<Profile<TypeA, RhNeg, MlKem>>() == 64
+}

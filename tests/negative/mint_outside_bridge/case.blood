@@ -1,0 +1,8 @@
+// expect: unbound_name
+namespace neg.mint_outside_bridge
+
+pub fn main() {}
+
+fn call(move cell: sanguine.dialysis.WholeBlood) -> (sanguine.pulse.SecretKey<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlKem>>, sanguine.pulse.PublicKey<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlKem>>) {
+    sanguine.pulse.mint<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlKem>>(move cell, [])
+}

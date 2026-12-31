@@ -1,0 +1,113 @@
+namespace sanguine.assay.harness
+
+// The field mappings of the three ML-DSA and the three SLH-DSA directories (RFC-0017). The external interface goes
+// through the facade, and the internal one through the engine, which takes the formatted message as it stands.
+pub fn mldsa_case(c: Case) -> Result<CaseResult, MissingField> {
+    try {
+        match c.parameter_set {
+            "ML-DSA-44" => signature_run<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(c)?,
+            "ML-DSA-65" => signature_run<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(c)?,
+            "ML-DSA-87" => signature_run<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(c)?,
+            _ => fail MissingField { member: "parameterSet" },
+        }
+    }
+}
+
+pub fn slhdsa_case(c: Case) -> Result<CaseResult, MissingField> {
+    try {
+        match c.parameter_set {
+            "SLH-DSA-SHA2-128s" => signature_run<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S>>(c)?,
+            "SLH-DSA-SHA2-128f" => signature_run<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F>>(c)?,
+            "SLH-DSA-SHA2-192s" => signature_run<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S>>(c)?,
+            "SLH-DSA-SHA2-192f" => signature_run<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F>>(c)?,
+            "SLH-DSA-SHA2-256s" => signature_run<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S>>(c)?,
+            "SLH-DSA-SHA2-256f" => signature_run<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F>>(c)?,
+            "SLH-DSA-SHAKE-128s" => signature_run<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeS>>(c)?,
+            "SLH-DSA-SHAKE-128f" => signature_run<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF>>(c)?,
+            "SLH-DSA-SHAKE-192s" => signature_run<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeS>>(c)?,
+            "SLH-DSA-SHAKE-192f" => signature_run<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF>>(c)?,
+            "SLH-DSA-SHAKE-256s" => signature_run<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeS>>(c)?,
+            "SLH-DSA-SHAKE-256f" => signature_run<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF>>(c)?,
+            _ => fail MissingField { member: "parameterSet" },
+        }
+    }
+}
+
+// One script and one log for each case (KAT-1).
+priv fn signature_run<P: sanguine.pulse.Encoding + sanguine.pulse.Scheme + sanguine.clot.SigProfile + sanguine.clot.VerifyProfile>(c: Case) -> CaseResult fails { MissingField } {
+    provide { sanguine.marrow.Marrow.KatReplay, sanguine.assay.Assay.Audit } {
+        let result = try { signature_call<P>(c)? } catch {
+            MissingField { member } => fail MissingField { member: member.clone() },
+            sanguine.assay.Rejected { .. } => CaseResult { outcome: .Rejected, members: [] },
+            sanguine.Fault.LoopBound { .. } => CaseResult { outcome: .Fault, members: [] },
+            sanguine.Fault.GrindExhausted => CaseResult { outcome: .Fault, members: [] },
+            sanguine.marrow.Error.Exhausted { wanted, left } => CaseResult { outcome: .Marrow, members: [], refused_draw: .Some("$wanted bytes wanted, $left left") },
+            sanguine.marrow.Error.Mismatch { wanted, scripted } => CaseResult { outcome: .Marrow, members: [], refused_draw: .Some("$wanted wanted, $scripted scripted".replace("Purpose.", "")) },
+            sanguine.marrow.Error.Unavailable { .. } => CaseResult { outcome: .Marrow, members: [] },
+        }
+        for d in sanguine.marrow.Marrow.ReplayControl.log() { result.draws.push(Drawn { purpose: "${d.purpose}".replace("Purpose.", ""), len: d.len, offset: d.offset }) }
+        result.leftover = sanguine.marrow.Marrow.ReplayControl.remaining()
+        result
+    }
+}
+
+// Only a signature generation group has `deterministic`, and a key generation group has no `signatureInterface`.
+priv fn signature_call<P: sanguine.pulse.Encoding + sanguine.pulse.Scheme + sanguine.clot.SigProfile + sanguine.clot.VerifyProfile>(c: Case) -> CaseResult
+    needs { sanguine.marrow.Marrow, sanguine.marrow.Marrow.ReplayControl, sanguine.assay.Assay }
+    fails { MissingField, sanguine.assay.Rejected, sanguine.Fault, sanguine.marrow.Error }
+{
+    let engine = sanguine.clot.SigProfile.sig<P>()
+    if c.group.get_view("signatureInterface").is_none() {
+        if engine is .MlDsa { .. } { feed_draws(c, [(sanguine.marrow.Purpose.MlDsaXi, bytes_of(c.prompt, "seed")?)]) } else {
+            feed_draws(c, [(sanguine.marrow.Purpose.SlhSkSeed, bytes_of(c.prompt, "skSeed")?), (sanguine.marrow.Purpose.SlhSkPrf, bytes_of(c.prompt, "skPrf")?), (sanguine.marrow.Purpose.SlhPkSeed, bytes_of(c.prompt, "pkSeed")?)])
+        }
+        let (sk, pk) = sanguine.marrow.keygen<P>()?
+        let members: Vec<(str, Computed)> = [("pk", Computed.Bytes(sanguine.pulse.PublicKey.to_bytes(pk))), ("sk", Computed.Bytes(sanguine.pulse.SecretKey.expose(sk).to_vec()))]
+        sanguine.pulse.SecretKey.retire(move sk)
+        return CaseResult { outcome: .Completed, members }
+    }
+    let external = text_of(c.group, "signatureInterface")? == "external"
+    let message = bytes_of(c.prompt, "message")?
+    if c.group.get_view("deterministic").is_none() {
+        let (pk, signature) = (bytes_of(c.prompt, "pk")?, bytes_of(c.prompt, "signature")?)
+        let accepted = if external { facade_accepts<P>(pk, message, bytes_of(c.prompt, "context")?, signature) } else {
+            match engine {
+                .MlDsa { params } => sanguine.mldsa.derand.verify(params, pk, message, signature),
+                .SlhDsa { params } => sanguine.slhdsa.derand.verify(params, message, signature, pk),
+            }
+        }
+        return CaseResult { outcome: .Completed, members: [("testPassed", Computed.Verdict(accepted))] }
+    }
+    let (purpose, member, len) = match engine {
+        .MlDsa { .. } => (sanguine.marrow.Purpose.MlDsaRnd, "rnd", 32u64),
+        .SlhDsa { params } => (sanguine.marrow.Purpose.SlhAddRnd, "additionalRandomness", sanguine.slhdsa.Params.n(params)),
+    }
+    let rnd: Option<Vec<u8>> = if flag_of(c.group, "deterministic")? { .None } else { .Some(bytes_of(c.prompt, member)?) }
+    let sk = sanguine.pulse.SecretKey.from_bytes<P>(bytes_of(c.prompt, "sk")?)?
+    defer { sanguine.pulse.SecretKey.retire(move sk) }
+    let signature = if external {
+        let ctx = sanguine.clot.Context.from_bytes(bytes_of(c.prompt, "context")?)?
+        if rnd is .Some(bytes) {
+            feed_draws(c, [(purpose, bytes.clone())])
+            sanguine.clot.Signature.to_bytes(sanguine.clot.seal(sk, message, ctx)?)
+        } else { sanguine.clot.Signature.to_bytes(sanguine.clot.seal_deterministic(sk, message, ctx)?) }
+    } else {
+        if rnd is .Some(bytes) && bytes.len() != len { fail MissingField { member: member.clone() } }
+        let (key, out, zeros) = (sanguine.pulse.SecretKey.expose(sk), Vec.filled<u8>(sanguine.pulse.Encoding.sizes<P>().signature_max, 0u8), Vec.filled<u8>(32, 0u8))
+        match engine {
+            .MlDsa { params } => sanguine.mldsa.derand.sign(params, key, message, rnd ?? zeros, mut out)?,
+            // Deterministic means no additional randomness. The engine then takes `PK.seed`.
+            .SlhDsa { params } => if rnd is .Some(bytes) { sanguine.slhdsa.derand.sign(params, message, key, .Some(bytes), mut out) } else { sanguine.slhdsa.derand.sign(params, message, key, .None, mut out) },
+        }
+        out
+    }
+    CaseResult { outcome: .Completed, members: [("signature", Computed.Bytes(signature))] }
+}
+
+// A refusal of an input is the verdict "not accepted" (KAT-4).
+priv fn facade_accepts<P: sanguine.pulse.Encoding + sanguine.clot.VerifyProfile>(pk: [u8], message: [u8], context: [u8], signature: [u8]) -> bool needs { sanguine.assay.Assay } {
+    try {
+        let vk = sanguine.pulse.PublicKey.from_bytes<P>(pk)?
+        sanguine.clot.verify(vk, message, sanguine.clot.Context.from_bytes(context)?, sanguine.clot.Signature.from_bytes<P>(signature)?)
+    } catch { sanguine.assay.Rejected { .. } => false }
+}

@@ -9,14 +9,87 @@ test "shrincs.params.table: the baseline record and the constants equal the data
     assert HASH_BYTES == 16 && SHAPE_UNBALANCED == 0 && SHAPE_BALANCED == 1 && BXMSS_ACCEPTED_DEPTH == 20
 }
 
+// The baseline with another tree height and balanced depth, and another range of grind counters.
+fn variant(tree_height: u8, balanced_max_depth: u8, grind_range: u32) -> Option<Params> {
+    Params.checked(sanguine.slhdsa.shrincs_stateless(), 4, 32, 240, tree_height, 32, balanced_max_depth, grind_range)
+}
+
+fn same(a: Params, b: Params) -> bool {
+    a.stateless == b.stateless && a.chain_bits == b.chain_bits && a.chain_count == b.chain_count && a.constant_sum == b.constant_sum && a.tree_height == b.tree_height && a.index_bits == b.index_bits && a.balanced_max_depth == b.balanced_max_depth && a.grind_range == b.grind_range
+}
+
+test "shrincs.params.checked: a record exists only if every clause of SH-4 holds" {
+    assert variant(255, 32, 65536) is .Some(p) && same(p, baseline())
+    let small = baseline()
+    small.tree_height = 6
+    small.balanced_max_depth = 6
+    assert variant(6, 6, 65536) is .Some(p) && same(p, small)
+    let single = baseline()
+    single.grind_range = 1
+    assert variant(255, 32, 1) is .Some(p) && same(p, single)
+
+    let stateless = sanguine.slhdsa.shrincs_stateless()
+    assert Params.checked(sanguine.slhdsa.slh_dsa_shake_128s(), 4, 32, 240, 255, 32, 32, 65536).is_none()
+    assert Params.checked(sanguine.slhdsa.slh_dsa_sha2_192s(), 4, 32, 240, 255, 32, 32, 65536).is_none()
+    assert Params.checked(stateless, 0, 32, 240, 255, 32, 32, 65536).is_none()
+    assert Params.checked(stateless, 5, 32, 240, 255, 32, 32, 65536).is_none()
+    assert Params.checked(stateless, 4, 32, 480, 255, 32, 32, 65536) is .Some(p) && p.constant_sum == 480
+    assert Params.checked(stateless, 4, 32, 481, 255, 32, 32, 65536).is_none()
+    assert variant(255, 32, 0).is_none()
+    assert variant(255, 32, 65537).is_none()
+    assert variant(255, 0, 65536).is_none()
+    assert Params.checked(stateless, 4, 32, 240, 255, 33, 32, 65536).is_none()
+    assert Params.checked(stateless, 4, 32, 240, 255, 16, 17, 65536).is_none()
+    assert variant(6, 7, 65536).is_none()
+    // 16 bits for a digit do not fit in a byte.
+    assert Params.checked(stateless, 16, 8, 240, 255, 32, 32, 65536).is_none()
+    // The longest stateful signature has 6,151 bytes, more than a stateless one.
+    assert Params.checked(stateless, 1, 128, 64, 255, 32, 32, 65536).is_none()
+}
+
+test "shrincs.leaf_select.bounds: a counter has a leaf if and only if it is below the number of leaves" {
+    let p = baseline()
+    let structures: Vec<(u8, u8, u64)> = [
+        (0, 1, 2), (0, 2, 3), (0, 31, 32), (0, 255, 256),
+        (1, 1, 2), (1, 5, 32), (1, 8, 256), (1, 10, 1024), (1, 12, 4096), (1, 16, 65536), (1, 20, 1048576), (1, 32, 0x100000000),
+    ]
+    for (shape, depth, count) in structures {
+        assert leaf_count(p, shape, depth) == count
+        assert leaf_select(p, shape, depth, count - 1).is_some()
+        assert leaf_select(p, shape, depth, count).is_none()
+        assert leaf_select(p, shape, depth, std.u64.MAX).is_none()
+    }
+    for (shape, depth) in [(2u8, 5u8), (0, 0), (1, 0), (1, 33), (255, 255)] {
+        assert leaf_count(p, shape, depth) == 0
+        assert leaf_select(p, shape, depth, 0).is_none()
+    }
+    let small = variant(6, 6, 65536) ?? p
+    assert leaf_count(small, 0, 6) == 7 && leaf_count(small, 0, 7) == 0
+    assert leaf_count(small, 1, 6) == 64 && leaf_count(small, 1, 7) == 0
+}
+
+test "shrincs.leaf_select.table: the leaves are those of the data model, and no two counters share one" {
+    let p = baseline()
+    for depth in [1u8, 2, 31, 255] {
+        for counter in 0..depth.to_u64() { assert leaf_select(p, 0, depth, counter) == .Some(Leaf { index: 1, height: 254 - counter.to_u8() }) }
+        assert leaf_select(p, 0, depth, depth.to_u64()) == .Some(Leaf { index: 0, height: 255 - depth })
+    }
+    for depth in [1u8, 5, 8] {
+        for counter in 0..1u64 << depth.to_u64() { assert leaf_select(p, 1, depth, counter) == .Some(Leaf { index: counter.to_u32(), height: 255 - depth }) }
+    }
+    assert leaf_select(p, 1, 32, 0xffffffff) == .Some(Leaf { index: 0xffffffff, height: 223 })
+    // In a tree of height 6.
+    let small = variant(6, 6, 65536) ?? p
+    assert leaf_select(small, 0, 2, 0) == .Some(Leaf { index: 1, height: 5 })
+    assert leaf_select(small, 0, 2, 1) == .Some(Leaf { index: 1, height: 4 })
+    assert leaf_select(small, 0, 2, 2) == .Some(Leaf { index: 0, height: 4 })
+    assert leaf_select(small, 1, 6, 63) == .Some(Leaf { index: 63, height: 0 })
+}
+
 test "shrincs.signature_len.table: the lengths of the size table and of a tree of height 6" {
     let table: Vec<(u8, u64)> = [(254, 548), (247, 660), (246, 677), (239, 789), (238, 806), (231, 918), (230, 935), (0, 4615), (255, 5777)]
     for (indicator, len) in table { assert signature_len(baseline(), indicator) == .Some(len) }
-    let p = baseline()
-    p.tree_height = 6
-    p.balanced_max_depth = 6
-    assert signature_len(p, 0) == .Some(628)
-    assert signature_len(p, 5) == .Some(548)
-    assert signature_len(p, 6) == .Some(5777)
-    assert signature_len(p, 7) == .None
+    let small = variant(6, 6, 65536) ?? baseline()
+    for (indicator, len) in [(0u8, 628u64), (5, 548), (6, 5777)] { assert signature_len(small, indicator) == .Some(len) }
+    assert signature_len(small, 7) == .None
 }

@@ -1,0 +1,107 @@
+namespace sanguine.wasm.abi
+
+// The numbers of RFC-0018 for the values of the library. Each match is exhaustive, so a new variant does not compile
+// until it has a number.
+
+/// The entropy layer of a session: 0 the host import, 1 the script.
+@derive(Copy, Eq, Show)
+pub enum MarrowMode { Live, Replay }
+
+pub fn marrow_mode_of(mode: u32) -> Option<MarrowMode> {
+    match mode { 0 => .Some(.Live), 1 => .Some(.Replay), _ => .None }
+}
+
+/// The rejection layer of a session: 0 `Assay.Strict`, 1 `Assay.Audit`.
+@derive(Copy, Eq, Show)
+pub enum AssayMode { Strict, Audit }
+
+pub fn assay_mode_of(mode: u32) -> Option<AssayMode> {
+    match mode { 0 => .Some(.Strict), 1 => .Some(.Audit), _ => .None }
+}
+
+pub fn purpose_code(p: sanguine.marrow.Purpose) -> u32 {
+    match p {
+        .MlKemD => 1,
+        .MlKemZ => 2,
+        .MlKemM => 3,
+        .MlDsaXi => 4,
+        .MlDsaRnd => 5,
+        .SlhSkSeed => 6,
+        .SlhSkPrf => 7,
+        .SlhPkSeed => 8,
+        .SlhAddRnd => 9,
+        .ShrincsSeed => 10,
+        .ShrincsOptRand => 11,
+    }
+}
+
+pub fn purpose_of(code: u32) -> Option<sanguine.marrow.Purpose> {
+    match code {
+        1 => .Some(.MlKemD),
+        2 => .Some(.MlKemZ),
+        3 => .Some(.MlKemM),
+        4 => .Some(.MlDsaXi),
+        5 => .Some(.MlDsaRnd),
+        6 => .Some(.SlhSkSeed),
+        7 => .Some(.SlhSkPrf),
+        8 => .Some(.SlhPkSeed),
+        9 => .Some(.SlhAddRnd),
+        10 => .Some(.ShrincsSeed),
+        11 => .Some(.ShrincsOptRand),
+        _ => .None,
+    }
+}
+
+pub fn class_code(c: sanguine.assay.Class) -> u32 {
+    match c { .Length => 1, .Encoding => 2, .Range => 3, .Structure => 4 }
+}
+
+/// The tag of a rejection and its three values. Unused ones are 0.
+pub fn rejection_fields(why: sanguine.assay.Rejection) -> (u32, [u64; 3]) {
+    match why {
+        .PublicKeyLength { got, want } => (1, [got, want, 0]),
+        .SecretKeyLength { got, want } => (2, [got, want, 0]),
+        .CiphertextLength { got, want } => (3, [got, want, 0]),
+        .SignatureLength { got, min, max } => (4, [got, min, max]),
+        .EncapsKeyModulus { coefficient } => (5, [coefficient, 0, 0]),
+        .DecapsKeyHash => (6, [0, 0, 0]),
+        .SecretKeyInconsistent => (7, [0, 0, 0]),
+        .ContextLength { got } => (8, [got, 0, 0]),
+        .StructureShape { shape } => (9, [shape.to_u64(), 0, 0]),
+        .StructureDepth { shape, depth } => (10, [shape.to_u64(), depth.to_u64(), 0]),
+    }
+}
+
+/// The path of a SHRINCS signature: 0 stateful, else the reason for the stateless path.
+pub fn path_code(p: sanguine.clot.Path) -> u32 {
+    match p {
+        .Stateful { .. } => 0,
+        .Stateless { reason: .Missing } => 1,
+        .Stateless { reason: .Uncertain } => 2,
+        .Stateless { reason: .Exhausted } => 3,
+        .Stateless { reason: .OutOfRange } => 4,
+    }
+}
+
+/// The operation of `VolatileControl` for a fault kind. `.None` for an unknown kind and for arguments that it does not
+/// take: `raw` is a key id, and empty for kind 4, and `counter` is 0 except for kind 5.
+pub fn fault_of(kind: u32, raw: [u8], counter: u64) -> Option<Event> {
+    if kind == 4 { return if raw.len() == 0 && counter == 0 { .Some(.FailNextWrite) } else { .None } }
+    if counter != 0 && kind != 5 { return .None }
+    let .Some(key) = key_of(raw) else { return .None }
+    match kind {
+        1 => .Some(.Lose { key }),
+        2 => .Some(.MarkUncertain { key }),
+        3 => .Some(.Exhaust { key }),
+        5 => .Some(.Seek { key, counter }),
+        _ => .None,
+    }
+}
+
+/// `.None` unless `raw` has the 16 bytes of a key id.
+pub fn key_of(raw: [u8]) -> Option<sanguine.clot.KeyId> {
+    if raw.len() != 16 { return .None }
+    let id: [u8; 16] = [0; 16]
+    for i in 0..16 { id[i] = raw[i] }
+    .Some(sanguine.clot.KeyId { raw: id })
+}

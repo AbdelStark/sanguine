@@ -1,0 +1,2 @@
+1
+tools/gate/visibility.allow:2: visibility: EN-1 pkg/sanguine/assay/harness/signer.blood does not call VeinState.enroll

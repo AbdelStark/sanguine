@@ -1,0 +1,111 @@
+namespace sanguine.shrincs
+
+// WOTS+C, BIP-363 section "WOTS+C": a one-time signature without checksum chains. The signer searches for a counter under
+// which the digits of the digest have a constant sum. The digest, the counter and the digits are public. The functions
+// below the public ones take their memory as arguments and allocate nothing.
+
+/// `wots_c_map_digest`. True if the digits for `counter` have the constant sum. Then `indexes` holds them, one for each
+/// chain. Otherwise its content has no meaning.
+pub fn wotsc_map_digest(params: Params, pk_seed: [u8], digest: [u8], leaf: Leaf, counter: u32, mut indexes: [u8]) -> bool
+    requires pk_seed.len() == HASH_BYTES && digest.len() == 32 && leaf.height < params.tree_height && counter < 65536 && indexes.len() == params.chain_count.to_u64()
+{
+    let w = new_workspace(params, pk_seed)
+    defer { destroy(move w) }
+    map_digest(params, w.seeded, digest, leaf, counter, mut indexes)
+}
+
+/// `wots_c_grind_to_constant_sum`: the smallest valid counter, with its digits in `indexes`. Two counters at one leaf
+/// would reveal two sets of chain values, so it must be the smallest (SH-12). After a fault `indexes` is zero.
+pub fn wotsc_grind(params: Params, pk_seed: [u8], digest: [u8], leaf: Leaf, mut indexes: [u8]) -> u32 fails { sanguine.Fault }
+    requires pk_seed.len() == HASH_BYTES && digest.len() == 32 && leaf.height < params.tree_height && indexes.len() == params.chain_count.to_u64()
+{
+    let w = new_workspace(params, pk_seed)
+    defer { destroy(move w) }
+    grind(params, w.seeded, digest, leaf, mut indexes)?
+}
+
+/// `wots_c_pubkey_from_sig`. False if the counter in `sig` is not valid for `digest`. Then `pk` stays as it was.
+pub fn wotsc_pk_from_sig(params: Params, sig: [u8], digest: [u8], pk_seed: [u8], leaf: Leaf, mut pk: [u8]) -> bool
+    requires sig.len() == wotsc_sig_len(params) && digest.len() == 32 && pk_seed.len() == HASH_BYTES && leaf.height < params.tree_height && pk.len() == HASH_BYTES
+{
+    let w = new_workspace(params, pk_seed)
+    defer { destroy(move w) }
+    wotsc_pk_from_sig_core(params, w.seeded, sig, digest, leaf, mut w.indexes, mut w.chains, mut w.scratch, mut pk)
+}
+
+// The counter and one value for each chain.
+priv fn wotsc_sig_len(params: Params) -> u64 { 2 + params.chain_count.to_u64() * HASH_BYTES }
+
+// The last hash index of a chain.
+priv fn chain_end(params: Params) -> u32 { (1u32 << params.chain_bits.to_u32()) - 1 }
+
+priv fn map_digest(params: Params, seed: sanguine.hash.Sha256, digest: [u8], leaf: Leaf, counter: u32, mut indexes: [u8]) -> bool {
+    let (hashed, sum, bits) = ([0u8; 16], 0u64, params.chain_bits.to_u64())
+    h_grind(seed, leaf, digest, counter, mut hashed)
+    for i in 0..params.chain_count.to_u64() {
+        // The digits fill 128 bits, so their width divides 8 and none crosses a byte. The first stands in the high bits.
+        let at = i * bits
+        let digit = (hashed[at >> 3].to_u32() >> (8 - bits - (at & 7)).to_u32()) & chain_end(params)
+        indexes[i] = digit.to_u8()
+        sum = sum + digit.to_u64()
+    }
+    sum == params.constant_sum.to_u64()
+}
+
+priv fn grind(params: Params, seed: sanguine.hash.Sha256, digest: [u8], leaf: Leaf, mut indexes: [u8]) -> u32 fails { sanguine.Fault } {
+    for counter in 0..params.grind_range {
+        if map_digest(params, seed, digest, leaf, counter, mut indexes) { return counter }
+    }
+    for i in 0..indexes.len() { indexes[i] = 0 }
+    fail .GrindExhausted
+}
+
+// `wots_c_chain_iter`: advances `x` in place from the hash index `start` to `stop`. `scratch` is needed because a hash
+// cannot write to the buffer that it reads.
+priv fn wotsc_chain(seed: sanguine.hash.Sha256, leaf: Leaf, chain: u32, start: u32, stop: u32, mut x: [u8], mut scratch: [u8]) {
+    for j in start..stop {
+        f(seed, sanguine.slhdsa.Adrs.set_hash_address(chain_address(leaf, chain), j), x, mut scratch[..HASH_BYTES])
+        for n in 0..HASH_BYTES { x[n] = scratch[n] }
+    }
+}
+
+// The value of the secret chain `chain` at the hash index `stop`.
+priv fn secret_chain(seed: sanguine.hash.Sha256, sk_seed: [u8], leaf: Leaf, shape: u8, depth: u8, chain: u32, stop: u32, mut x: [u8], mut scratch: [u8]) {
+    prf(seed, sk_seed, prf_address(leaf, shape, depth, chain), mut x)
+    wotsc_chain(seed, leaf, chain, 0, stop, mut x, mut scratch)
+}
+
+// `wots_c_pubkey_gen`. The key is public.
+priv fn wotsc_pk_gen(params: Params, seed: sanguine.hash.Sha256, sk_seed: [u8], leaf: Leaf, shape: u8, depth: u8, mut chains: [u8], mut scratch: [u8], mut pk: [u8]) {
+    for i in 0..params.chain_count.to_u64() {
+        secret_chain(seed, sk_seed, leaf, shape, depth, i.to_u32(), chain_end(params), mut chains[HASH_BYTES * i..HASH_BYTES * (i + 1)], mut scratch)
+    }
+    t_sf(seed, node_address(leaf, WOTS_C_PK), chains, mut pk)
+}
+
+// `wots_c_sign`. Two signatures at one leaf over different digests allow forgeries, so this function is private (OT-1).
+// Nothing is written after a fault.
+priv fn wotsc_sign(params: Params, seed: sanguine.hash.Sha256, digest: [u8], sk_seed: [u8], leaf: Leaf, shape: u8, depth: u8, mut indexes: [u8], mut chains: [u8], mut scratch: [u8], mut sig: [u8]) fails { sanguine.Fault }
+    requires digest.len() == 32 && sk_seed.len() == HASH_BYTES && sig.len() == wotsc_sig_len(params)
+{
+    let counter = grind(params, seed, digest, leaf, mut indexes)?
+    sig[0] = (counter >> 8).to_u8()
+    sig[1] = counter.to_u8()
+    for i in 0..params.chain_count.to_u64() {
+        let (at, to) = (HASH_BYTES * i, HASH_BYTES * (i + 1))
+        secret_chain(seed, sk_seed, leaf, shape, depth, i.to_u32(), indexes[i].to_u32(), mut chains[at..to], mut scratch)
+        for j in at..to { sig[2 + j] = chains[j] }
+    }
+}
+
+priv fn wotsc_pk_from_sig_core(params: Params, seed: sanguine.hash.Sha256, sig: [u8], digest: [u8], leaf: Leaf, mut indexes: [u8], mut chains: [u8], mut scratch: [u8], mut pk: [u8]) -> bool {
+    let counter = (sig[0].to_u32() << 8) | sig[1].to_u32()
+    if !map_digest(params, seed, digest, leaf, counter, mut indexes) { return false }
+    for i in 0..params.chain_count.to_u64() {
+        let (at, to) = (HASH_BYTES * i, HASH_BYTES * (i + 1))
+        for j in at..to { chains[j] = sig[2 + j] }
+        wotsc_chain(seed, leaf, i.to_u32(), indexes[i].to_u32(), chain_end(params), mut chains[at..to], mut scratch)
+    }
+    t_sf(seed, node_address(leaf, WOTS_C_PK), chains, mut pk)
+    true
+}

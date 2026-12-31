@@ -1,0 +1,63 @@
+namespace sanguine.mldsa.derand
+
+// SHA-256 of `pk` and of `sk` from `Sanguine.MlDsa.keyGenInternal` for the seed 00 01 .. 1f.
+const KEYS: [(str, str); 3] = [
+    ("9f107644c1084526af3bc8098680b05499a2325a644e388fb4f970e058d19d46", "04bf6b9f579166a627961dfc5c3bf9717df868db88863856356c4668c8b56b0b"),
+    ("d666806e11cee19a7c989f7445f90dd419cf4d2d51db8c0fdb4c0f0a542238c9", "9f1e24f47795fe50040384e3d6183988047170fa2d866406b70fe0a3f8216063"),
+    ("91dc389cfaa01470b7f66eee45a4ae9026d154817c754dfe22298b3fa241ffcd", "764d3e223ed90c07bc91a0ab6ecd170e5c66ffe39f7039298596039a36005435"),
+]
+
+fn hash_of(bytes: Vec<u8>) -> str { std.enc.hex_str(sanguine.hash.sha256(bytes)) }
+
+fn junk(len: u64) -> Vec<u8> { Vec.filled<u8>(len, 0xaau8) }
+
+fn all_zero(bytes: Vec<u8>) -> bool { bytes == Vec.filled<u8>(bytes.len(), 0u8) }
+
+fn key_buffers(p: sanguine.mldsa.Params) -> (Vec<u8>, Vec<u8>) { (junk(sanguine.mldsa.Params.pk_len(p)), junk(sanguine.mldsa.Params.sk_len(p))) }
+
+test "mldsa.keygen.records: the keys equal those of the model for each parameter set" {
+    let lengths: [(u64, u64); 3] = [(1312, 2560), (1952, 4032), (2592, 4896)]
+    for n in 0u64..3 {
+        let (pk, sk) = key_buffers(sets()[n])
+        keygen(sets()[n], counting(32), mut pk, mut sk)?
+        assert (pk.len(), sk.len()) == lengths[n]
+        assert hash_of(pk) == KEYS[n].0 && hash_of(sk) == KEYS[n].1
+    }
+}
+
+test "mldsa.keygen.fault: at a bound the fault names the loop and both keys are zero" {
+    for p in sets() {
+        let (pk, sk) = key_buffers(p)
+        let limits = standard_limits()
+        limits.rej_ntt_poly = 765
+        assert (try keygen_core(p, counting(32), mut pk, mut sk, limits)) == .Err(.LoopBound { site: .MlDsaRejNttPoly })
+        assert all_zero(pk) && all_zero(sk)
+        let (pk2, sk2) = key_buffers(p)
+        limits = standard_limits()
+        limits.rej_bounded_poly = 127
+        assert (try keygen_core(p, counting(32), mut pk2, mut sk2, limits)) == .Err(.LoopBound { site: .MlDsaRejBoundedPoly })
+        assert all_zero(pk2) && all_zero(sk2)
+    }
+}
+
+// For each field of a workspace, whether it is zero. The pattern names every field, so a new one must be added here.
+fn zero_fields(w: Workspace) -> Vec<bool> {
+    let Workspace { matrix, s1, s2, t0, t1, operand, z, w: commitment, w1, c, product, sum, h, seeds, key_seed, tr, mu, rho_pp, w1_bytes, c_tilde, c_tilde_check } = w
+    [is_zero(matrix), is_zero(s1), is_zero(s2), is_zero(t0), is_zero(t1), is_zero(operand), is_zero(z), is_zero(commitment), is_zero(w1), is_zero(c), is_zero(product), is_zero(sum), all_zero(h), all_zero(seeds), all_zero(key_seed), all_zero(tr), all_zero(mu), all_zero(rho_pp), all_zero(w1_bytes), all_zero(c_tilde), all_zero(c_tilde_check)]
+}
+
+test "mldsa.workspace.wiped.keygen: key generation leaves nothing in the workspace after the wipe" {
+    for p in sets() {
+        let (pk, sk) = key_buffers(p)
+        let w = new_workspace(p)
+        let made = try keygen_body(p, counting(32), mut w, mut pk, mut sk, standard_limits())
+        let before = zero_fields(w)
+        wipe(mut w)
+        let after = zero_fields(w)
+        destroy(move w)
+        assert made is .Ok(_)
+        // `true` is a field that key generation does not use.
+        assert before == [false, false, false, false, false, false, true, true, true, true, false, false, true, false, true, false, true, true, true, true, true]
+        assert after == Vec.filled<bool>(21, true)
+    }
+}

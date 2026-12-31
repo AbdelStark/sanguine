@@ -1,0 +1,130 @@
+namespace sanguine.assay.harness
+
+// The harness must fail when something is wrong. Each test plants one defect in a file that passes without it.
+// The two files are synthetic (VP-2): the seeds and the answers are those of two records of `vectors/golden/`.
+
+const ML_KEM_HEAD: str = r#""algorithm":"ML-KEM","mode":"keyGen","revision":"FIPS203""#
+const ML_KEM_PROMPT: str = r#"{"tgId":1,"testType":"AFT","parameterSet":"ML-KEM-512","tests":[{"tcId":1,"deferred":false,"z":"1e84d7305017afec924819e9dbdbb76b97f5074567a856ebeb4fea02aa16f939","d":"d41fcb074045913ee07750a8b54caa722c7b31a96f691d848785b0efe6e9f47c"}]}"#
+const ML_KEM_ANSWER: str = r#"{"tgId":1,"tests":[{"tcId":1,"ek":"5866919adc021207377b70039c953a32004f2a3a4069eb66b157030e102de503469ac2354b7ba5d6bbb8ed1c632454583c89673e32cc25d63a17540724d11e35897d4a223a3db6c8ca314c4fc043c19a8e2b343d8fe74a56808df07b9421868d86a1100551c921aa2d01e85188c12341381516005c9bea1f2ee43447c72a75839da8eb0af628c7f37113c0a33ac4fb92c925a9f48a6f3eb848456700b0f657acb8cf8e07b6fd4ca9dc489a5a50223852a07be01d1cc50d669349d8895d0ac95600ecbea88003cfd03aca84148c008a181c8dd4a62e335886bfbc69e8f80c61a2994ba570197cbfd17954815023f2f6b313778de390caa024aa19ccc8eb24c89333cbd6b734c41202d7ec82774a8803777fcc67c5cf473253ca04c489c5b061bfa12852b7bcc18481b34a10a0f9d64ead1a818978326c088e4ed498ad0250f4395fdd766da46200c486a6f5639482ba50f6cc376fd23371db2259ccca4793b932a05aba601abd43a60bd7c8f561c7538a154a6a336825a3d079388b5880348323041b9bbdf53be8445f0a983d9da298c48c1eecd1a273f605873c4b6a312b4aa03f38654ddb7345f8652f5ab724264735600228c6799b0c4858e1287d32830558b10cc3b01d52b44a53868f6be71cf59930ce427af407969f71874daa60a5a3c114a46248d788413624127552988639f4367f172b995372cf9f934fcf808e89c9b6f0ec9f946c0e32d6c57b4abe10f03777e978500612869049a3cac5bacb9e86b893f23a1ca424453f31255de85a8724a52caa165257b2d3ba34a0a11031600c23157b9b024808b15b75f55fe83713fe8133413a794bb23c3af67666516894511d87519bf13858ad2084d5c0cee9d3b8c9a04ab9f5ba35e19e3eda00d3a50aca03938a1bc53fd71d0ee74f08106cc937500505496d6a3cd977ce17ccb87dc28154c70f9a925551e4832050b9845834d4d7b672255ae23c2f3462aac0819f6df943aca800b9a4189dd45e547bce376b9702383ad4ec221a8b95254bb9731188d78c63e50bbd966c3cb14751c24a6d9ac9b28e795c2990985b52cb10f706c919bb0cc92b2744f30764d9f96ef6581e781c4fb2d0448e9a52f902f8a8f4dca1fc1d","dk":"ea191082e3c37cf809b3e46eb758747f299f10a57c3f01a7e0aac6feaa4251265281208af54a48db9b2964915db0f09841fcae67935050a91b802602890bb57e854ca8eba23555a19eda54bf3213f986304ae9ba70f2b5cbc023bdf84ba3fb7ba1e23c05876d6257b99520791216cf981c1db41a24c43324be742df73707e24893893cb9bf77c35b447f2c42048e71c635c77c6e1cc8fc75cc91d458ccec2a5e2639479c32fbb4006ce864774c0c49b72525a20d2c8b44b1f8a9fd847801108ac59649d2f8cc19fa3f4eb7a57ed3a3b80643d88a995ce495bf702071f442ee584b87366d531993775043f7764b6ba5cef3e5530520217832a91d191e8a43ceb65205a8c655c6160eedec04c9036745512399c712621b29d2b2c13335a09d6c6827c1279e666785e161d2192e60f3167ffac4199a40ba6839467c6248c2347b15baef931edf67675324045f527116804ef7e837ae51366d2b11d5b79c6e410203e029ef0c2366c2541a206f6cb4bc65e1b193465023eb5fc33048fc2c56f352687952550e9770a34729ad50091aeba9c9f9afe1265b5940154c30c99867103c38216eb287bb2c1d5a55663e0936ccc9c4366823a359ba20fb5251029c2b06974dd7c476816cef4a14260030b2742241696e91d6350426344e71c9a361a530845670a20eb91702ea58842ab9013bb664bae32260b4bb86b6cfd5e9ccab574776440e24b24c84ca4c4fb3bfbe437e8d5a1e9d73325f830fafa50e904878dcd976e3fc5553418166193f5d6b740b86b8e02c3185b39ccc3806b54b7d430408d49b9b7ef31113524e4aac2b3900280787131dd872eda2b475f312df173631f742dfa565306020d2797036d38652020e86c5b2d41a09a1db59f1fb4e3ea634a38a25fe6b7466f3cf9bd397c20a4572250267e141408165fec2667a961f0194b9ac9743426906c5ab13a4c047b425903522a0b684b2b590ac188782535a99d78469626c4f9dc29c8e107caba702dc94a643b4aec1a92ffc3c61e702800e82474f69904f800a4b9b26949c8e0025977aa5c9dd113674fa903bfb9660cc04b78a68fe6c785866919adc021207377b70039c953a32004f2a3a4069eb66b157030e102de503469ac2354b7ba5d6bbb8ed1c632454583c89673e32cc25d63a17540724d11e35897d4a223a3db6c8ca314c4fc043c19a8e2b343d8fe74a56808df07b9421868d86a1100551c921aa2d01e85188c12341381516005c9bea1f2ee43447c72a75839da8eb0af628c7f37113c0a33ac4fb92c925a9f48a6f3eb848456700b0f657acb8cf8e07b6fd4ca9dc489a5a50223852a07be01d1cc50d669349d8895d0ac95600ecbea88003cfd03aca84148c008a181c8dd4a62e335886bfbc69e8f80c61a2994ba570197cbfd17954815023f2f6b313778de390caa024aa19ccc8eb24c89333cbd6b734c41202d7ec82774a8803777fcc67c5cf473253ca04c489c5b061bfa12852b7bcc18481b34a10a0f9d64ead1a818978326c088e4ed498ad0250f4395fdd766da46200c486a6f5639482ba50f6cc376fd23371db2259ccca4793b932a05aba601abd43a60bd7c8f561c7538a154a6a336825a3d079388b5880348323041b9bbdf53be8445f0a983d9da298c48c1eecd1a273f605873c4b6a312b4aa03f38654ddb7345f8652f5ab724264735600228c6799b0c4858e1287d32830558b10cc3b01d52b44a53868f6be71cf59930ce427af407969f71874daa60a5a3c114a46248d788413624127552988639f4367f172b995372cf9f934fcf808e89c9b6f0ec9f946c0e32d6c57b4abe10f03777e978500612869049a3cac5bacb9e86b893f23a1ca424453f31255de85a8724a52caa165257b2d3ba34a0a11031600c23157b9b024808b15b75f55fe83713fe8133413a794bb23c3af67666516894511d87519bf13858ad2084d5c0cee9d3b8c9a04ab9f5ba35e19e3eda00d3a50aca03938a1bc53fd71d0ee74f08106cc937500505496d6a3cd977ce17ccb87dc28154c70f9a925551e4832050b9845834d4d7b672255ae23c2f3462aac0819f6df943aca800b9a4189dd45e547bce376b9702383ad4ec221a8b95254bb9731188d78c63e50bbd966c3cb14751c24a6d9ac9b28e795c2990985b52cb10f706c919bb0cc92b2744f30764d9f96ef6581e781c4fb2d0448e9a52f902f8a8f4dca1fc1d7d50a9e4b61d6f0282b8970a250b38ef3517d0f9bda9a0ea011a35a821f0f7771e84d7305017afec924819e9dbdbb76b97f5074567a856ebeb4fea02aa16f939"}]}"#
+
+const SLH_DSA_HEAD: str = r#""algorithm":"SLH-DSA","mode":"keyGen","revision":"FIPS205""#
+const SLH_DSA_PROMPT: str = r#"{"tgId":1,"testType":"AFT","parameterSet":"SLH-DSA-SHA2-128f","tests":[{"tcId":1,"deferred":false,"skSeed":"81eb0e46d95d2d5a216aa330137e4f2f","skPrf":"410da1f216b3e3632cd5e0a316ce3e88","pkSeed":"06749e883eace34ccc8a1dbb297ad5c8"}]}"#
+const SLH_DSA_ANSWER: str = r#"{"tgId":1,"tests":[{"tcId":1,"sk":"81eb0e46d95d2d5a216aa330137e4f2f410da1f216b3e3632cd5e0a316ce3e8806749e883eace34ccc8a1dbb297ad5c8bd6bfeb38d01316484e016ed7e1c17c5","pk":"06749e883eace34ccc8a1dbb297ad5c8bd6bfeb38d01316484e016ed7e1c17c5"}]}"#
+
+fn ml_kem_file(prompt: str, answer: str) needs { std.sys.Fs } fails { std.sys.IoError } { setup(ML_KEM_HEAD, counts("ML-KEM-512", [1, 0, 0, 0, 0]), "\"ML-KEM-512\"", prompt, answer)? }
+
+fn slh_dsa_file() needs { std.sys.Fs } fails { std.sys.IoError } { setup(SLH_DSA_HEAD, counts("SLH-DSA-SHA2-128f", [1, 0, 0, 0, 0]), "\"SLH-DSA-SHA2-128f\"", SLH_DSA_PROMPT, SLH_DSA_ANSWER)? }
+
+// Whether a text has a hexadecimal member of 16 bytes or more of one of the files (OB-1).
+fn shows_bytes(text: str, files: [str]) -> bool {
+    let lower = text.lower()
+    for file in files {
+        for part in file.split("\"") {
+            if part.len() >= 32 && std.enc.is_lower_hex(part.lower()) && lower.contains(part.lower()) { return true }
+        }
+    }
+    false
+}
+
+// The run of the directory with the command's own mapping, or with a changed one. The report shows no bytes.
+fn self_test(changed: Option<Mapping>) -> (bool, str) needs { std.sys.Fs, std.sys.Stdio, std.test.Asserts } fails { CannotRun, std.sys.IoError, std.Malformed } {
+    let .Kat(a) = parse("kat c/T --lock l".split(" "))? else { fail CannotRun { message: "not a kat command" } }
+    let checked = if changed is .Some(m) { run_kat(a, LockEntry.read(a)?, m)? } else { kat(a)? }
+    let report = checked.report.finish()
+    let files = [std.sys.Fs.read_text("c/T/prompt.json")?, std.sys.Fs.read_text("c/T/expectedResults.json")?]
+    assert shows_bytes(files[0], files) && !shows_bytes(report, files)
+    (checked.passed, report)
+}
+
+// The only failure of a report, and the totals that go with it.
+fn only_failure(report: str) -> std.json.Value needs { std.test.Asserts } fails { MissingField, std.json.Bad } {
+    let r = std.json.Value.parse(report)?
+    assert summary(r)? == (0, 1, 0, true) && text_of(r, "result")? == "fail"
+    let failures = items_of(r, "failures")?
+    assert failures.len() == 1
+    failures[0].clone()
+}
+
+fn exchange_first_two(mut script: Vec<(sanguine.marrow.Purpose, Vec<u8>)>) -> () { script.swap(0, 1) }
+
+fn append_draw(mut script: Vec<(sanguine.marrow.Purpose, Vec<u8>)>) -> () { script.push((sanguine.marrow.Purpose.MlKemM, Vec.filled<u8>(32, 7u8))) }
+
+fn drop_last(mut script: Vec<(sanguine.marrow.Purpose, Vec<u8>)>) -> () { let _ = try script.pop() }
+
+fn dropped_case(c: Case) -> Result<CaseResult, MissingField> { mlkem_case(Case { parameter_set: c.parameter_set.clone(), group: c.group, prompt: c.prompt, answer: c.answer, change: .Some(drop_last) }) }
+
+fn exchanged_case(c: Case) -> Result<CaseResult, MissingField> { slhdsa_case(Case { parameter_set: c.parameter_set.clone(), group: c.group, prompt: c.prompt, answer: c.answer, change: .Some(exchange_first_two) }) }
+
+fn appended_case(c: Case) -> Result<CaseResult, MissingField> { mlkem_case(Case { parameter_set: c.parameter_set.clone(), group: c.group, prompt: c.prompt, answer: c.answer, change: .Some(append_draw) }) }
+
+test "harness.kat.corrupted_expected: a changed digit of `ek` is one mismatch at its offset" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        ml_kem_file(ML_KEM_PROMPT, ML_KEM_ANSWER)?
+        assert self_test(.None)?.0
+        // The low digit of byte 417.
+        let at = ML_KEM_ANSWER.find("\"ek\":\"")? + 6 + 2 * 417 + 1
+        let digit = if ML_KEM_ANSWER[at..at + 1] == "0" { "1" } else { "0" }
+        ml_kem_file(ML_KEM_PROMPT, "${ML_KEM_ANSWER[..at]}$digit${ML_KEM_ANSWER[at + 1..]}")?
+        let (passed, report) = self_test(.None)?
+        let failure = only_failure(report)?
+        assert !passed && text_of(failure, "reason")? == "mismatch" && text_of(failure, "member")? == "ek" && number_of(failure, "offset")? == 417
+    }
+}
+
+test "harness.kat.missing_field: a case without `z` fails and is not skipped" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        ml_kem_file(ML_KEM_PROMPT.replace("\"z\":", "\"zz\":"), ML_KEM_ANSWER)?
+        let (passed, report) = self_test(.None)?
+        let failure = only_failure(report)?
+        assert !passed && text_of(failure, "reason")? == "missing_field" && text_of(failure, "member")? == "z"
+    }
+}
+
+test "harness.kat.leftover_draws: one draw too many fails a case whose outputs are equal, and so does one too few" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        ml_kem_file(ML_KEM_PROMPT, ML_KEM_ANSWER)?
+        let (passed, report) = self_test(.Some(Mapping { run: appended_case }))?
+        let failure = only_failure(report)?
+        assert !passed && text_of(failure, "reason")? == "leftover_draws"
+        assert report.contains(r#""draws":[{"purpose":"MlKemD","len":32,"offset":0},{"purpose":"MlKemZ","len":32,"offset":32}]"#)
+        // One too few stops the operation. The log ends before the draw that failed.
+        let (short_passed, short) = self_test(.Some(Mapping { run: dropped_case }))?
+        assert !short_passed && text_of(only_failure(short)?, "reason")? == "marrow"
+        assert short.contains(r#""draws":[{"purpose":"MlKemD","len":32,"offset":0}],"refused_draw":"32 bytes wanted, 0 left""#)
+    }
+}
+
+// Both draws have 16 bytes, so only the purpose tells them apart.
+test "harness.kat.reordered_draws: the first two draws of an SLH-DSA key generation cannot change places" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        slh_dsa_file()?
+        assert self_test(.None)?.0
+        let (passed, report) = self_test(.Some(Mapping { run: exchanged_case }))?
+        let failure = only_failure(report)?
+        assert !passed && text_of(failure, "reason")? == "marrow" && text_of(failure, "refused_draw")? == "SlhSkSeed wanted, SlhSkPrf scripted"
+        assert failure.get_view("draws").is_none()
+    }
+}
+
+test "harness.kat.report_deterministic: two runs over one directory give the same bytes" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        slh_dsa_file()?
+        for changed in [Option<Mapping>.None, .Some(Mapping { run: exchanged_case })] { assert self_test(changed)? == self_test(changed)? }
+    }
+}
+
+test "harness.check.report_deterministic: two runs over one trace file give the same bytes, and none of the file" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let state = zeros(200)
+        let lines = "${record("hash", 0, "hash.keccak.f1600", "\"state\":\"$state\"", "\"state\":\"$state\"")}${record("hash", 1, "hash.shake.squeeze", "\"bits\":128,\"data\":\"$state\",\"total\":32,\"first\":7", "\"out\":\"${zeros(32)}\"")}"
+        std.sys.write_text("t", lines)?
+        let runs: Vec<str> = []
+        for _ in 0..2 {
+            let .Check(a) = parse(["check", "t"])? else { fail CannotRun { message: "not a check command" } }
+            let checked = check(a)?
+            assert !checked.passed
+            runs.push(checked.report.finish())
+        }
+        assert runs[0] == runs[1] && runs[0].contains("\"mismatch_total\":2") && shows_bytes(lines, [lines.clone()]) && !shows_bytes(runs[0], [lines.clone()])
+    }
+}

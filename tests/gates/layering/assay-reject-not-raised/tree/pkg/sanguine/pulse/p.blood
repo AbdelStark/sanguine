@@ -1,0 +1,5 @@
+namespace sanguine.pulse
+
+fn p(why: sanguine.assay.Rejection) needs { sanguine.assay.Assay } fails { sanguine.assay.Rejected } {
+    let r = sanguine.assay.Assay.reject(why)
+}

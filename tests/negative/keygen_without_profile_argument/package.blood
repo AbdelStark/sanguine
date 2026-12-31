@@ -1,0 +1,7 @@
+Package {
+    name: "neg.keygen_without_profile_argument"
+    version: "0.0.0"
+    entry: "neg.keygen_without_profile_argument.main"
+    caps: []
+    deps: [Dep { name: "sanguine" }]
+}

@@ -1,0 +1,28 @@
+namespace sanguine.slhdsa
+
+test "slhdsa.adrs.serialise: both forms have the layout of the standard for every type" {
+    for kind in 0u32..7 {
+        let a = Adrs.set_type_and_clear(Adrs.set_tree_address(Adrs.set_layer_address(Adrs.zero(), 0x01020304), 0x05060708090a0b0c), kind)
+        assert (a.w1, a.w2, a.w3) == (0, 0, 0)
+        let b = Adrs.set_hash_address(Adrs.set_chain_address(Adrs.set_key_pair_address(a, 0x11121314), 0x15161718), 0x191a1b1c)
+        assert b == Adrs.set_tree_index(Adrs.set_tree_height(Adrs.set_key_pair_address(a, 0x11121314), 0x15161718), 0x191a1b1c)
+        assert Adrs.key_pair_address(b) == 0x11121314 && Adrs.tree_index(b) == 0x191a1b1c
+        let (full, compressed) = (Vec.filled<u8>(32, 0xaau8), Vec.filled<u8>(22, 0xaau8))
+        Adrs.write_full(b, mut full)
+        Adrs.write_compressed(b, mut compressed)
+        let k = kind.to_u8()
+        assert full == [1, 2, 3, 4, 0, 0, 0, 0, 5, 6, 7, 8, 9, 10, 11, 12, 0, 0, 0, k, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28]
+        assert compressed == [4, 5, 6, 7, 8, 9, 10, 11, 12, k, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28]
+        assert Adrs.from_full(full) == b
+        // Each setter changes one field. The type clears the last three words.
+        let c = Adrs.set_type_and_clear(b, 9)
+        assert c == Adrs { layer: b.layer, tree: b.tree, kind: 9, w1: 0, w2: 0, w3: 0 }
+        assert Adrs.set_layer_address(b, 7) == Adrs { layer: 7, tree: b.tree, kind: b.kind, w1: b.w1, w2: b.w2, w3: b.w3 }
+        assert Adrs.set_tree_address(b, 7) == Adrs { layer: b.layer, tree: 7, kind: b.kind, w1: b.w1, w2: b.w2, w3: b.w3 }
+    }
+    assert Adrs.zero() == Adrs.from_full(Vec.filled<u8>(32, 0u8))
+}
+
+test "slhdsa.adrs.types: the types have the numbers of the standard" {
+    assert [WOTS_HASH, WOTS_PK, TREE, FORS_TREE, FORS_ROOTS, WOTS_PRF, FORS_PRF] == [0u32, 1, 2, 3, 4, 5, 6]
+}

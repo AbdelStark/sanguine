@@ -239,8 +239,8 @@ pub fn w1_encode(params: sanguine.mldsa.Params, w1: [i32], mut out: [u8])
 `hint_bit_unpack` and `sig_decode` return `bool`, `false` standing for the symbol the standard
 writes for a malformed hint; `h` is then zero. Lengths are the standard's and are asserted under
 DER-1. The functions the map above names and neither listing declares (`rej_ntt_poly`,
-`rej_bounded_poly`, `high_bits`, `low_bits`, the two coefficient helpers) are `priv`. The two
-listings of this section were not compiled.
+`rej_bounded_poly`, `high_bits`, `low_bits`, the two coefficient helpers) are `priv`. The first
+listing of this section was not compiled. The second one is in `encode.blood`.
 
 | Function | Preconditions (lengths in bytes or coefficients) | Postcondition | Failure |
 |---|---|---|---|
@@ -538,7 +538,8 @@ lengths are covered by the engine tests below. The Lean model runs the same in-s
 | `mldsa.fault.boundary` | A fixed input, with the bytes consumed `N` per sampler and the iterations `I` of signing obtained once by evaluating the Lean model and committed in the test file beside the input | Success at `N` and `I`; fault at `N - 1` (or `N - 3` for `RejNTTPoly`) and `I - 1` |
 | `mldsa.fault.verify_false` | `verify` core with reduced limits on a valid signature | `false` |
 | `mldsa.kappa.range` | Constants | `MLDSA_SIGN_MAX_ITERATIONS * 7 - 1 < 65536` |
-| `mldsa.sk.malformed` | `blood test --fuzz`: random bytes of length `sk_len` to `seal_deterministic` | A signature or `Fault.LoopBound`; no trap (MD-7) |
+| `mldsa.sk.malformed` | Per set, zeros, ones and ten arbitrary keys of length `sk_len` to `seal_deterministic` | A signature or `Fault.LoopBound`; no trap (MD-7) |
+| `mldsa.sk.malformed.search` | `blood test --fuzz`: arbitrary bytes of length `sk_len` to the `sign` core of ML-DSA-44 with one iteration. The interpreter that runs the search has a step limit, which the full loop exceeds for some keys | As above, and a zero signature after the fault |
 | `mldsa.no_trap` | `blood test --fuzz`: arbitrary bytes to the constructors and to `derand.verify` | No trap (NT-1, MD-5) |
 | `mldsa.workspace.wiped` | As `mlkem.workspace.wiped`, for the three cores | Every element of every field is zero |
 | `mldsa.bound.constants` | The Blood constants | 894, 481, 221, 814. Equality with the Lean constants is checked by `sanguine-harness check` on the golden manifest (rule LM-2 of [RFC-0015](RFC-0015-lean-spec-architecture-and-proofs.md)) |

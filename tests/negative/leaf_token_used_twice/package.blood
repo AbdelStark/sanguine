@@ -1,0 +1,7 @@
+Package {
+    name: "neg.leaf_token_used_twice"
+    version: "0.0.0"
+    entry: "neg.leaf_token_used_twice.main"
+    caps: []
+    deps: [Dep { name: "sanguine" }]
+}

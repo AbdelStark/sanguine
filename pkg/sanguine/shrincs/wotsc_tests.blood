@@ -1,0 +1,113 @@
+namespace sanguine.shrincs
+
+// The baseline, and records with the other three digit widths. Each sum is half of the largest one.
+fn widths() -> Vec<Params> {
+    let out = [baseline()]
+    for (bits, count, sum) in [(1u8, 128u8, 64u16), (2, 64, 96), (8, 16, 2040)] {
+        if Params.checked(sanguine.slhdsa.shrincs_stateless(), bits, count, sum, 6, 6, 6, 65536) is .Some(p) { out.push(p) }
+    }
+    out
+}
+
+// The digits of the row of `H_grind`, bit by bit, from the whole input.
+fn digits_of(p: Params, pk_seed: Vec<u8>, digest: Vec<u8>, leaf: Leaf, counter: u32) -> Vec<u8> {
+    let hashed = sha256_of([pk_seed, same_bytes(48, 0), address_of(leaf, 22, 0, 0, 0)[..10], digest, same_bytes(8, 0), big_endian(counter.to_u64(), 2)], 16)
+    let out = same_bytes(p.chain_count.to_u64(), 0)
+    for i in 0..128 {
+        let to = i / p.chain_bits.to_u64()
+        out[to] = 2 * out[to] + ((hashed[i / 8] >> (7 - i % 8).to_u8()) & 1)
+    }
+    out
+}
+
+fn sum_of(digits: Vec<u8>) -> u64 {
+    let sum = 0u64
+    for d in digits { sum = sum + d.to_u64() }
+    sum
+}
+
+test "shrincs.grind.smallest: the counter is valid, every smaller one is not, and the digits have the constant sum" {
+    assert widths().len() == 4
+    for p in widths() {
+        for s in 0u64..8 {
+            let (pk_seed, digest, leaf) = (random(100 + s, 16), random(200 + s, 32), Leaf { index: (s & 1).to_u32(), height: (s >> 1).to_u8() })
+            let (found, indexes) = (same_bytes(p.chain_count.to_u64(), 0), same_bytes(p.chain_count.to_u64(), 0))
+            let counter = wotsc_grind(p, pk_seed, digest, leaf, mut found)?
+            assert found == digits_of(p, pk_seed, digest, leaf, counter) && sum_of(found) == p.constant_sum.to_u64()
+            assert wotsc_map_digest(p, pk_seed, digest, leaf, counter, mut indexes) && indexes == found
+            for smaller in 0..counter {
+                assert !wotsc_map_digest(p, pk_seed, digest, leaf, smaller, mut indexes)
+                assert sum_of(digits_of(p, pk_seed, digest, leaf, smaller)) != p.constant_sum.to_u64()
+            }
+        }
+    }
+}
+
+// Case 1 of the point `shrincs.wotsc.grind` in `vectors/golden/shrincs.ndjson`, from the Lean model.
+test "shrincs.grind.exhausted: a range without a valid counter is a fault, and the baseline gives the smallest one" {
+    let digest = std.enc.hex_decode_vec("7c2f2bd500db9293c3b9f6e0686c8e2d5132e5e520802bf4c491dac51b94477c") ?? []
+    let want = std.enc.hex_decode_vec("06020d030f0c0f050b0b020005020e0a0704000d0705060f0a080d0b0201020a") ?? []
+    let (pk_seed, leaf) = (same_bytes(16, 2), Leaf { index: 0, height: 254 })
+    let indexes = same_bytes(32, 1)
+    assert wotsc_grind(baseline(), pk_seed, digest, leaf, mut indexes)? == 67 && indexes == want
+    // The last range without the counter, and the first with it.
+    for (range, found) in [(1u32, false), (67, false), (68, true)] {
+        let p = variant(255, 32, range) ?? baseline()
+        assert p.grind_range == range
+        let got = try wotsc_grind(p, pk_seed, digest, leaf, mut indexes)
+        if found { assert got == .Ok(67) && indexes == want } else { assert got == .Err(.GrindExhausted) && is_zero(indexes) }
+    }
+}
+
+// The signature of `digest` at `leaf`, and the public key of the leaf.
+fn signed(p: Params, sk_seed: Vec<u8>, pk_seed: Vec<u8>, digest: Vec<u8>, leaf: Leaf, shape: u8, depth: u8) -> (Vec<u8>, Vec<u8>) fails { sanguine.Fault } {
+    let (sig, pk) = (same_bytes(wotsc_sig_len(p), 0), same_bytes(16, 0))
+    let w = new_workspace(p, pk_seed)
+    defer { destroy(move w) }
+    wotsc_pk_gen(p, w.seeded, sk_seed, leaf, shape, depth, mut w.chains, mut w.scratch, mut pk)
+    wotsc_sign(p, w.seeded, digest, sk_seed, leaf, shape, depth, mut w.indexes, mut w.chains, mut w.scratch, mut sig)?
+    (sig, pk)
+}
+
+test "shrincs.wotsc.round_trip: a signature leads to the key of its leaf, and an altered one does not" {
+    assert wotsc_sig_len(baseline()) == 514
+    for p in widths() {
+        for s in 0u64..4 {
+            let (sk_seed, pk_seed, digest, leaf) = (random(300 + s, 16), random(400 + s, 16), random(500 + s, 32), Leaf { index: s.to_u32(), height: 3 })
+            let (sig, pk) = signed(p, sk_seed, pk_seed, digest, leaf, 1, 3)?
+            let got = same_bytes(16, 0)
+            assert wotsc_pk_from_sig(p, sig, digest, pk_seed, leaf, mut got) && got == pk
+            // The same seed in another structure (SH-8) or at another leaf gives another key.
+            for (other, shape, depth) in [(leaf, 0u8, 3u8), (leaf, 1, 4), (Leaf { index: s.to_u32() + 1, height: 3 }, 1, 3)] {
+                assert signed(p, sk_seed, pk_seed, digest, other, shape, depth)?.1 != pk
+            }
+            for at in [2u64, 17, sig.len() - 1] {
+                let bad = sig.clone()
+                bad[at] = bad[at] ^ 1
+                assert wotsc_pk_from_sig(p, bad, digest, pk_seed, leaf, mut got) && got != pk
+            }
+        }
+    }
+}
+
+test "shrincs.wotsc.counter: a counter without the constant sum gives no key, and a fault writes no signature" {
+    let (pk_seed, digest, leaf) = (random(1, 16), random(2, 32), Leaf { index: 1, height: 254 })
+    let (sig, pk) = signed(baseline(), random(3, 16), pk_seed, digest, leaf, 0, 1)?
+    let bad = 0u64
+    for counter in 0u32..300 {
+        if sum_of(digits_of(baseline(), pk_seed, digest, leaf, counter)) != 240 {
+            let (other, got) = (sig.clone(), same_bytes(16, 7))
+            other[0] = (counter >> 8).to_u8()
+            other[1] = counter.to_u8()
+            assert !wotsc_pk_from_sig(baseline(), other, digest, pk_seed, leaf, mut got) && got == same_bytes(16, 7)
+            bad = bad + 1
+        }
+    }
+    assert bad > 200 && pk != same_bytes(16, 0)
+
+    let p = variant(255, 32, 1) ?? baseline()
+    let (out, w) = (same_bytes(514, 7), new_workspace(p, same_bytes(16, 2)))
+    let result = try wotsc_sign(p, w.seeded, same_bytes(32, 0), random(3, 16), leaf, 0, 1, mut w.indexes, mut w.chains, mut w.scratch, mut out)
+    destroy(move w)
+    assert result == .Err(.GrindExhausted) && out == same_bytes(514, 7)
+}

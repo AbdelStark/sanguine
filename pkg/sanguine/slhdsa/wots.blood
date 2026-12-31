@@ -1,0 +1,101 @@
+namespace sanguine.slhdsa.derand
+
+// WOTS+, FIPS 205 section 5. The address of each function has the type `WOTS_HASH` and names a layer, a tree and a key
+// pair. The cores take their memory as arguments and allocate nothing (SLH-7). `scratch` is one node, because a hash
+// cannot write to the buffer that it reads.
+
+/// FIPS 205 Algorithm 5, chain: `s` steps of `F` from the index `i` on. The address also names the chain.
+pub fn chain(params: sanguine.slhdsa.Params, x: [u8], i: u64, s: u64, pk_seed: [u8], adrs: sanguine.slhdsa.Adrs, mut out: [u8])
+    requires x.len() == params.n && pk_seed.len() == params.n && out.len() == params.n && i < 64 && s < 64 && i + s < (1u64 << params.lg_w)
+{
+    let w = new_workspace(params, pk_seed)
+    defer { destroy(move w) }
+    for n in 0..params.n { out[n] = x[n] }
+    chain_core(params, w.seeded, adrs, i, s, mut out, mut w.node)
+}
+
+/// FIPS 205 Algorithm 6, wots_pkGen. The result is public.
+pub fn wots_pkgen(params: sanguine.slhdsa.Params, sk_seed: [u8], pk_seed: [u8], adrs: sanguine.slhdsa.Adrs, mut pk: [u8])
+    requires sk_seed.len() == params.n && pk_seed.len() == params.n && pk.len() == params.n
+{
+    let w = new_workspace(params, pk_seed)
+    defer { destroy(move w) }
+    wots_pkgen_core(params, w.seeded, sk_seed, adrs, mut w.chains, mut w.node, mut pk)
+}
+
+/// FIPS 205 Algorithm 8, wots_pkFromSig. All its operands are public.
+pub fn wots_pk_from_sig(params: sanguine.slhdsa.Params, sig: [u8], m: [u8], pk_seed: [u8], adrs: sanguine.slhdsa.Adrs, mut pk: [u8])
+    requires sig.len() == params.n * sanguine.slhdsa.Params.len(params) && m.len() == params.n && pk_seed.len() == params.n && pk.len() == params.n
+{
+    let w = new_workspace(params, pk_seed)
+    defer { destroy(move w) }
+    wots_pk_from_sig_core(params, w.seeded, sig, m, adrs, mut w.digits, mut w.chains, mut w.node, mut pk)
+}
+
+// Advances `x` in place.
+priv fn chain_core(params: sanguine.slhdsa.Params, seed: Seeded, adrs: sanguine.slhdsa.Adrs, i: u64, s: u64, mut x: [u8], mut scratch: [u8]) {
+    for j in i..i + s {
+        hash_f(params, seed, sanguine.slhdsa.Adrs.set_hash_address(adrs, j.to_u32()), x, mut scratch)
+        for n in 0..params.n { x[n] = scratch[n] }
+    }
+}
+
+priv fn wots_pkgen_core(params: sanguine.slhdsa.Params, seed: Seeded, sk_seed: [u8], adrs: sanguine.slhdsa.Adrs, mut chains: [u8], mut scratch: [u8], mut pk: [u8]) {
+    let n = params.n
+    for i in 0..sanguine.slhdsa.Params.len(params) {
+        secret_chain(params, seed, sk_seed, adrs, i, (1u64 << params.lg_w) - 1, mut chains[n * i..n * (i + 1)], mut scratch)
+    }
+    compress_chains(params, seed, adrs, chains, mut pk)
+}
+
+// FIPS 205 Algorithm 7, wots_sign. Two signatures of one address over different values allow forgeries, so this function
+// is private (OT-1).
+priv fn wots_sign(params: sanguine.slhdsa.Params, seed: Seeded, m: [u8], sk_seed: [u8], adrs: sanguine.slhdsa.Adrs, mut digits: [u32], mut chains: [u8], mut scratch: [u8], mut sig: [u8])
+    requires m.len() == params.n && sk_seed.len() == params.n && sig.len() == params.n * sanguine.slhdsa.Params.len(params)
+{
+    let n = params.n
+    wots_digits(params, m, mut digits)
+    for i in 0..sanguine.slhdsa.Params.len(params) {
+        secret_chain(params, seed, sk_seed, adrs, i, digits[i].to_u64(), mut chains[n * i..n * (i + 1)], mut scratch)
+        for j in n * i..n * (i + 1) { sig[j] = chains[j] }
+    }
+}
+
+priv fn wots_pk_from_sig_core(params: sanguine.slhdsa.Params, seed: Seeded, sig: [u8], m: [u8], adrs: sanguine.slhdsa.Adrs, mut digits: [u32], mut chains: [u8], mut scratch: [u8], mut pk: [u8]) {
+    let (n, last) = (params.n, (1u64 << params.lg_w) - 1)
+    wots_digits(params, m, mut digits)
+    for i in 0..sanguine.slhdsa.Params.len(params) {
+        for j in n * i..n * (i + 1) { chains[j] = sig[j] }
+        let digit = digits[i].to_u64()
+        chain_core(params, seed, sanguine.slhdsa.Adrs.set_chain_address(adrs, i.to_u32()), digit, last - digit, mut chains[n * i..n * (i + 1)], mut scratch)
+    }
+    compress_chains(params, seed, adrs, chains, mut pk)
+}
+
+// The value of the secret chain `i` after `s` steps.
+priv fn secret_chain(params: sanguine.slhdsa.Params, seed: Seeded, sk_seed: [u8], adrs: sanguine.slhdsa.Adrs, i: u64, s: u64, mut x: [u8], mut scratch: [u8]) {
+    prf(params, seed, sk_seed, sanguine.slhdsa.Adrs.set_chain_address(with_type(adrs, sanguine.slhdsa.WOTS_PRF), i.to_u32()), mut x)
+    chain_core(params, seed, sanguine.slhdsa.Adrs.set_chain_address(adrs, i.to_u32()), 0, s, mut x, mut scratch)
+}
+
+// `T_len` of the ends of the chains.
+priv fn compress_chains(params: sanguine.slhdsa.Params, seed: Seeded, adrs: sanguine.slhdsa.Adrs, chains: [u8], mut pk: [u8]) { hash_t(params, seed, with_type(adrs, sanguine.slhdsa.WOTS_PK), chains, mut pk) }
+
+// The same key pair with another type, and the other words zero.
+priv fn with_type(adrs: sanguine.slhdsa.Adrs, kind: u32) -> sanguine.slhdsa.Adrs {
+    sanguine.slhdsa.Adrs.set_key_pair_address(sanguine.slhdsa.Adrs.set_type_and_clear(adrs, kind), sanguine.slhdsa.Adrs.key_pair_address(adrs))
+}
+
+// Lines 1 to 7 of Algorithms 7 and 8: the digits of the message, then those of its checksum. `m` is a public root.
+priv fn wots_digits(params: sanguine.slhdsa.Params, m: [u8], mut digits: [u32]) {
+    let (len1, len2) = (params.len1, params.len2)
+    base_2b(m, params.lg_w, mut digits[..len1])
+    let checksum = 0u64
+    for i in 0..len1 { checksum = checksum + (1u64 << params.lg_w) - 1 - digits[i].to_u64() }
+    // The bits stand at the left end of the bytes.
+    let bits = len2 * params.lg_w
+    let bytes = [0u8; 4]
+    let used = (bits + 7) >> 3
+    to_byte(checksum << (8 * used - bits), mut bytes[..used])
+    base_2b(bytes[..used], params.lg_w, mut digits[len1..len1 + len2])
+}

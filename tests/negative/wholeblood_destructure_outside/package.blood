@@ -1,0 +1,7 @@
+Package {
+    name: "neg.wholeblood_destructure_outside"
+    version: "0.0.0"
+    entry: "neg.wholeblood_destructure_outside.main"
+    caps: []
+    deps: [Dep { name: "sanguine" }]
+}

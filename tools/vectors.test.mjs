@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { canonical, valid } from "../tests/golden/trace.mjs";
 
 const repository = fileURLToPath(new URL("../", import.meta.url));
 const scratch = mkdtempSync(join(tmpdir(), "vectors-"));
@@ -219,4 +220,65 @@ test("lock --shrincs rewrites everything but the source, and verify covers each 
   // A listed file may not vanish from the manifest without notice.
   rmSync(join(root, D, "plusref.ndjson"));
   assert.equal((await run(root, ["lock", "--shrincs"])).code, 1);
+});
+
+const SHRINCS = "vectors/shrincs";
+const shrincs = JSON.parse(readFileSync(join(repository, SHRINCS, "manifest.json"), "utf8"));
+
+test("vectors.shrincs.reference_hash: the vendored script is the pinned one, and verify accepts the directory", async () => {
+  const pin = "cd481acc116bab3ada824498389e76735ca4a8f0beccfa7ee0fb8ab22228778a"; // RFC-0012, section Pin and authority
+  assert.equal(sha256(readFileSync(join(repository, shrincs.source.reference.path))), pin);
+  assert.equal(shrincs.source.reference.sha256, pin);
+  assert.ok(readFileSync(join(repository, "NOTICE"), "utf8").includes(pin));
+  const root = tree();
+  cpSync(join(repository, SHRINCS), join(root, SHRINCS), { recursive: true });
+  assert.equal((await run(root, ["fetch", "--base", base])).code, 0);
+  assert.equal((await run(root, ["verify"])).code, 0);
+});
+
+test("every SHRINCS record satisfies the schema, is in canonical form and has a case number of its own", () => {
+  const cases = new Set();
+  const counts = {};
+  for (const { path, tier, records } of shrincs.files) {
+    const lines = readFileSync(join(repository, path), "utf8").split("\n").slice(0, -1);
+    assert.equal(lines.length, records);
+    for (const line of lines) {
+      const record = JSON.parse(line);
+      assert.ok(valid(record) && canonical(record) === line && !cases.has(record.case), `${path}: case ${record.case}`);
+      cases.add(record.case);
+      const count = (counts[record.profile] ??= { parameter_set: record.profile, in_scope: 0, pull_request: 0 });
+      count.in_scope++;
+      if (tier === "pr") count.pull_request++;
+    }
+  }
+  assert.deepEqual(shrincs.expected, Object.values(counts));
+});
+
+test("vectors.shrincs.regenerate: the generator gives the committed bytes, and stops at another reference", async () => {
+  const root = join(scratch, `${trees++}`);
+  const at = (path) => join(root, path);
+  cpSync(join(repository, SHRINCS), at(""), { recursive: true });
+  const generate = (...args) => new Promise((done) =>
+    execFile("python3", ["-I", at("generate.py"), ...args], (error, stdout, stderr) => done({ code: error?.code ?? 0, stdout, stderr })));
+  const change = (path) => {
+    const data = readFileSync(at(path));
+    data[100] ^= 1;
+    writeFileSync(at(path), data);
+    return data;
+  };
+  assert.equal((await generate("--check")).code, 0);
+  const changed = change("baseline.ndjson");
+  const { code, stdout } = await generate("--check", "--tier", "pr");
+  assert.equal(code, 1);
+  assert.match(stdout, /baseline\.ndjson: .*differs/);
+  assert.deepEqual(readFileSync(at("baseline.ndjson")), changed); // --check writes nothing
+
+  change("reference/shrincs.py");
+  rmSync(at("baseline.ndjson"));
+  for (const args of [["--check"], ["--tier", "pr"]]) {
+    const stopped = await generate(...args);
+    assert.equal(stopped.code, 2);
+    assert.match(stopped.stderr, /shrincs\.py/);
+  }
+  assert.ok(!existsSync(at("baseline.ndjson")));
 });

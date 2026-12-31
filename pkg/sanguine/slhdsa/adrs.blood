@@ -1,0 +1,75 @@
+namespace sanguine.slhdsa
+
+/// An address, FIPS 205 section 4.2. The standard has 12 bytes for the tree. SLH-1 keeps the value below `2^64`. The
+/// meaning of the last three words depends on the type.
+@derive(Copy, Eq, Show)
+pub struct Adrs { priv layer: u32, priv tree: u64, priv kind: u32, priv w1: u32, priv w2: u32, priv w3: u32 }
+
+pub const WOTS_HASH: u32 = 0
+pub const WOTS_PK: u32 = 1
+pub const TREE: u32 = 2
+pub const FORS_TREE: u32 = 3
+pub const FORS_ROOTS: u32 = 4
+pub const WOTS_PRF: u32 = 5
+pub const FORS_PRF: u32 = 6
+
+pub fn Adrs.zero() -> Adrs { Adrs { layer: 0, tree: 0, kind: 0, w1: 0, w2: 0, w3: 0 } }
+
+/// Reads the full form. The bytes 4 to 7 must be zero.
+pub fn Adrs.from_full(bytes: [u8]) -> Adrs requires bytes.len() == 32 && word(bytes, 4) == 0 {
+    Adrs { layer: word(bytes, 0), tree: (word(bytes, 8).to_u64() << 32) | word(bytes, 12).to_u64(), kind: word(bytes, 16), w1: word(bytes, 20), w2: word(bytes, 24), w3: word(bytes, 28) }
+}
+
+pub fn Adrs.set_layer_address(a: Adrs, layer: u32) -> Adrs { Adrs { layer, tree: a.tree, kind: a.kind, w1: a.w1, w2: a.w2, w3: a.w3 } }
+
+pub fn Adrs.set_tree_address(a: Adrs, tree: u64) -> Adrs { Adrs { layer: a.layer, tree, kind: a.kind, w1: a.w1, w2: a.w2, w3: a.w3 } }
+
+/// The last three words become zero.
+pub fn Adrs.set_type_and_clear(a: Adrs, kind: u32) -> Adrs { Adrs { layer: a.layer, tree: a.tree, kind, w1: 0, w2: 0, w3: 0 } }
+
+pub fn Adrs.set_key_pair_address(a: Adrs, i: u32) -> Adrs { Adrs { layer: a.layer, tree: a.tree, kind: a.kind, w1: i, w2: a.w2, w3: a.w3 } }
+
+pub fn Adrs.set_chain_address(a: Adrs, i: u32) -> Adrs { Adrs { layer: a.layer, tree: a.tree, kind: a.kind, w1: a.w1, w2: i, w3: a.w3 } }
+
+pub fn Adrs.set_tree_height(a: Adrs, i: u32) -> Adrs { Adrs.set_chain_address(a, i) }
+
+pub fn Adrs.set_hash_address(a: Adrs, i: u32) -> Adrs { Adrs { layer: a.layer, tree: a.tree, kind: a.kind, w1: a.w1, w2: a.w2, w3: i } }
+
+pub fn Adrs.set_tree_index(a: Adrs, i: u32) -> Adrs { Adrs.set_hash_address(a, i) }
+
+pub fn Adrs.key_pair_address(a: Adrs) -> u32 { a.w1 }
+
+pub fn Adrs.tree_index(a: Adrs) -> u32 { a.w3 }
+
+/// The 32 bytes that the SHAKE sets hash.
+pub fn Adrs.write_full(a: Adrs, mut out: [u8]) requires out.len() == 32 {
+    put_word(a.layer, mut out[..4])
+    put_word(0, mut out[4..8])
+    put_word((a.tree >> 32).to_u32(), mut out[8..12])
+    put_word(a.tree.to_u32(), mut out[12..16])
+    put_word(a.kind, mut out[16..20])
+    put_word(a.w1, mut out[20..24])
+    put_word(a.w2, mut out[24..28])
+    put_word(a.w3, mut out[28..32])
+}
+
+/// The 22 bytes that the SHA-2 sets hash (section 11.2): one byte for the layer and one for the type.
+pub fn Adrs.write_compressed(a: Adrs, mut out: [u8]) requires out.len() == 22 {
+    out[0] = a.layer.to_u8()
+    put_word((a.tree >> 32).to_u32(), mut out[1..5])
+    put_word(a.tree.to_u32(), mut out[5..9])
+    out[9] = a.kind.to_u8()
+    put_word(a.w1, mut out[10..14])
+    put_word(a.w2, mut out[14..18])
+    put_word(a.w3, mut out[18..22])
+}
+
+// The high byte first.
+priv fn word(bytes: [u8], at: u64) -> u32 { (bytes[at].to_u32() << 24) | (bytes[at + 1].to_u32() << 16) | (bytes[at + 2].to_u32() << 8) | bytes[at + 3].to_u32() }
+
+priv fn put_word(x: u32, mut out: [u8]) {
+    out[0] = (x >> 24).to_u8()
+    out[1] = (x >> 16).to_u8()
+    out[2] = (x >> 8).to_u8()
+    out[3] = x.to_u8()
+}

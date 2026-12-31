@@ -223,6 +223,9 @@ over stand-in records.
 | `check_secret(bytes)` | The same for secret keys. The payload of a returned `Rejection` carries no secret-derived value (AS-4). |
 | `derive(seed, mut secret, mut public)` | Precondition: the three lengths equal `sizes().seed`, `sizes().secret_key` and `sizes().public_key`. The only caller is `marrow.keygen`; a violation is a library defect and traps. Postcondition: both buffers hold the standard's encodings of the key pair determined by `seed`. Fails only with `Fault.LoopBound`; both buffers are zero on failure (LN-4). |
 
+`check_public` and `check_secret` have a default body in the trait: the length check, with the size
+from `sizes`. A profile with further checks writes its own body, which checks the length first.
+
 Implementations of the three `pulse` traits live in `pkg/sanguine/pulse/`; those of the three
 `clot` traits live in `pkg/sanguine/clot/` and name the type in full:
 
@@ -260,12 +263,11 @@ parameter records have private fields, so a record literal in this position is r
 | PD-5 | A typed value is constructed only by code in its own namespace: by a checked `from_bytes` constructor, by a facade operation, or by `mint`. No public function builds a typed value from unchecked bytes. |
 | PD-6 | Every argument and result of one facade call carries the same `P`. |
 
-RISK: whether a package outside this repository can implement these traits for its own type was
-not tested. If it can, it can run an engine with a non-standard parameter record, which is the
-misuse the conformance surface already permits and
-[spec 06](../spec/06-security.md#not-claimed) excludes from every claim. Resolution: the dispatch
-issue of this milestone adds a fixture recording the compiler's behaviour and this paragraph is
-amended with the result.
+A package outside this repository can implement these traits for a type of its own. It can then run
+an engine with another valid parameter record, which the conformance surface permits already and
+[spec 06](../spec/06-security.md#not-claimed) excludes from every claim. It cannot implement them
+for an instantiation of `Profile`, defined here or not: Blood 0.0.27 reports `orphan_impl`, which
+the fixture `foreign_profile_impl` pins. The first half has no fixture, because it compiles.
 
 ### Entry points and bounds
 
@@ -441,6 +443,7 @@ were run against Blood 0.0.27, and each produced one diagnostic with the listed 
 | A profile must be named where it cannot be inferred | `keygen_without_profile_argument` | `type_argument` |
 | A typed value cannot be written as a literal | `forge_public_key_literal`, `forge_secret_key_literal` | `privacy_violation` |
 | `mint` cannot be called from outside | `mint_outside_bridge` | `unbound_name` |
+| Another package cannot add an operation to a profile of the library | `foreign_profile_impl` | `orphan_impl` |
 | A static call without the trait name under two bounds | `bare_static_call_two_bounds` | `type_argument` |
 
 ### Stability and one-time material
@@ -551,10 +554,13 @@ Considered because it removes one branch per call. Rejected: function values wit
    this RFC and to spec 03; add one fixture per operation the profile must not have; extend the
    `dispatch.*` tests. Removing a profile retires its code permanently.
 
-RISK: a trapping body for a function whose result is a typed or linear value was not compiled.
-Resolution: the issue that declares the first entry point records the accepted form in this
-section. If the toolchain accepts none, that entry point is declared together with its engine,
-and the fixtures that call it move to the engine's milestone.
+The accepted form of a stand-in body is `assert false` and nothing else. Blood 0.0.27 compiles it for
+every result type, typed and linear values included, and it stops with `assertion_failed` in debug
+and release builds. `transfuse` and `absorb` have this body themselves until their engine is merged,
+because their real bodies arrive with it; so has each arm in `seal`, `seal_deterministic` and
+`verify`. The 18 `Scheme` instances call one private stand-in per
+family, with the parameter record of the profile. While a stand-in exists, `blood lint` advises that
+its `needs` and `fails` rows are unused; the advice ends with the stand-in.
 
 ## Testing Strategy
 

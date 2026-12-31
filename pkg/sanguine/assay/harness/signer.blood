@@ -1,0 +1,70 @@
+namespace sanguine.assay.harness
+
+priv const STEP: str = "shrincs.signer.step"
+
+// The replay of signer scripts in mode `layer`: the state layer alone, without a key pair or a signature (RFC-0016).
+pub fn layer_binding() -> Binding { Binding { point: STEP, run: .Script(layer_script) } }
+
+// The layers live as long as the script, so the store starts empty and ends with it.
+priv fn layer_script(script: Vec<Record>) -> Vec<Result<Found, BadRecord>> {
+    let out: Vec<Result<Found, BadRecord>> = []
+    let given: Vec<(u64, u64)> = []
+    provide { sanguine.clot.VeinState.Volatile } {
+        for r in script { out.push(try layer_step(r, mut given)) }
+    }
+    out
+}
+
+// `given` has the key and the counter of every reservation so far.
+priv fn layer_step(r: Record, mut given: Vec<(u64, u64)>) -> Found needs { sanguine.clot.VeinState, sanguine.clot.VeinState.VolatileControl } fails { BadRecord } {
+    let event = token_at(r, "event")?
+    let out: Vec<(str, Field)> = []
+    // Mode `seal` compares these two. Here they are taken from the record.
+    for m in r.output { if m.0 == "path" || m.0 == "reason" { out.push(m.clone()) } }
+    if event == "fail_next_write" {
+        sanguine.clot.VeinState.VolatileControl.fail_next_write()
+        return .Members(out)
+    }
+    let key = integer_at(r, "key")?
+    let id = key_id(key)
+    match event {
+        "enroll" => {
+            let answer = match sanguine.clot.VeinState.enroll(id, integer_at(r, "capacity")?) { .Enrolled => "enrolled", .Known => "known", .Refused => "refused" }
+            out.push(("enrollment", Field.Token(answer.clone())))
+        },
+        "request" => {
+            let answer = match sanguine.clot.VeinState.reserve(id) {
+                .Reserved { counter } => {
+                    // No two signatures at one counter, whatever the record expects (SC-6).
+                    if given.contains((key, counter)) { return .Outcome("repeated_counter") }
+                    given.push((key, counter))
+                    out.push(("counter", Field.Integer(counter)))
+                    "reserved"
+                },
+                .Missing => "missing",
+                .Uncertain => "uncertain",
+                .Exhausted => "exhausted",
+            }
+            out.push(("reservation", Field.Token(answer.clone())))
+        },
+        "seek" => out.push(("moved", Field.Integer(if sanguine.clot.VeinState.VolatileControl.seek(id, integer_at(r, "counter")?) { 1 } else { 0 }))),
+        "lose" => sanguine.clot.VeinState.VolatileControl.lose(id),
+        "mark_uncertain" => sanguine.clot.VeinState.VolatileControl.mark_uncertain(id),
+        "exhaust" => sanguine.clot.VeinState.VolatileControl.exhaust(id),
+        _ => fail BadRecord { message: "in.event: no action for $event" },
+    }
+    if sanguine.clot.VeinState.VolatileControl.peek(id) is .Some(next) { out.push(("peek", Field.Integer(next))) }
+    .Members(out)
+}
+
+// The integer that names a key in a script, as 16 bytes big-endian.
+priv fn key_id(key: u64) -> sanguine.clot.KeyId {
+    let raw = [0u8; 16]
+    for i in 0u64..8 { raw[15 - i] = (key >> (8 * i)).to_u8() }
+    sanguine.clot.KeyId { raw }
+}
+
+priv fn token_at(r: Record, name: str) -> str fails { BadRecord } {
+    for m in r.input { if m.0 == name { if m.1 is .Token(t) { return t.clone() } } }
+    fail BadRecord { message: "no input $name" }
+}

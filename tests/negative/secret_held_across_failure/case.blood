@@ -1,0 +1,16 @@
+// expect: linear_not_consumed
+namespace neg.secret_held_across_failure
+
+@derive(Copy)
+struct Refused {}
+
+fn may_fail(ok: bool) fails { Refused } { if !ok { fail Refused {} } }
+
+// The secret is lost when the second call fails.
+fn hold(ok: bool) fails { Refused } {
+    let secret = sanguine.dialysis.WholeBlood.zeroed(32)
+    may_fail(ok)?
+    sanguine.dialysis.scrub(move secret)
+}
+
+pub fn main() {}

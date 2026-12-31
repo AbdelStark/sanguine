@@ -1,0 +1,8 @@
+// expect: trait_impl
+namespace neg.absorb_on_mldsa
+
+pub fn main() {}
+
+fn call(dk: sanguine.pulse.SecretKey<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>, ct: sanguine.pulse.Ciphertext<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>) -> sanguine.pulse.SharedSecret fails { sanguine.Fault } {
+    sanguine.pulse.absorb(dk, ct)?
+}

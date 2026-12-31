@@ -1,0 +1,51 @@
+{
+ "modules": [],
+ "deps": [],
+ "deps_total": 0,
+ "cycles": [],
+ "hotspots": [],
+ "smells": [],
+ "outline": [
+  {
+   "name": "sanguine.shrincs.derand.sign_stateless",
+   "file": "pkg/sanguine/shrincs/derand.blood",
+   "module": "pkg/sanguine/shrincs",
+   "kind": "fn",
+   "visibility": "pub",
+   "sig": "pub fn sign_stateless()",
+   "exprs": 1,
+   "cc": 1,
+   "callers": 0,
+   "callees": 0,
+   "wrapper": false
+  },
+  {
+   "name": "sanguine.shrincs.signature_len",
+   "file": "pkg/sanguine/shrincs/derand.blood",
+   "module": "pkg/sanguine/shrincs",
+   "kind": "fn",
+   "visibility": "pub",
+   "sig": "pub fn signature_len()",
+   "exprs": 1,
+   "cc": 1,
+   "callers": 0,
+   "callees": 0,
+   "wrapper": false
+  },
+  {
+   "name": "sanguine.clot.sign_x",
+   "file": "pkg/sanguine/clot/c.blood",
+   "module": "pkg/sanguine/clot",
+   "kind": "fn",
+   "visibility": "pub",
+   "sig": "pub fn sign_x()",
+   "exprs": 1,
+   "cc": 1,
+   "callers": 0,
+   "callees": 0,
+   "wrapper": false
+  }
+ ],
+ "sigs": [],
+ "skipped": 0
+}

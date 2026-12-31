@@ -1,0 +1,8 @@
+// expect: trait_impl
+namespace neg.seal_vein_on_slhdsa
+
+pub fn main() {}
+
+fn call(sk: sanguine.pulse.SecretKey<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S>>, ctx: sanguine.clot.Context) -> sanguine.clot.Sealed<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S>> needs { sanguine.marrow.Marrow, sanguine.clot.VeinState } fails { sanguine.marrow.Error, sanguine.Fault } {
+    sanguine.clot.seal_vein(sk, [], ctx)?
+}

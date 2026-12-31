@@ -1,0 +1,8 @@
+// expect: use_after_move
+namespace neg.leaf_token_used_twice
+
+pub fn main() {}
+
+fn pass(move token: sanguine.clot.LeafToken) -> sanguine.clot.LeafToken { token }
+
+fn twice(move token: sanguine.clot.LeafToken) -> (sanguine.clot.LeafToken, sanguine.clot.LeafToken) { (pass(move token), pass(move token)) }

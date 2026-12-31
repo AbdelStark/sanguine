@@ -1,0 +1,7 @@
+Package {
+    name: "neg.burn_outside_clot"
+    version: "0.0.0"
+    entry: "neg.burn_outside_clot.main"
+    caps: []
+    deps: [Dep { name: "sanguine" }]
+}

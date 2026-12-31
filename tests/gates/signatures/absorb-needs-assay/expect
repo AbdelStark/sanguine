@@ -1,0 +1,2 @@
+1
+tools/gate/signatures.expected:3: signatures: sanguine.pulse.absorb has needs sanguine.assay.Assay, the row has none

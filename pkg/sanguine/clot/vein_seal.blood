@@ -1,0 +1,74 @@
+namespace sanguine.shrincs
+
+// The one door to the stateful kernel. It stands in the file of `seal_vein`, so no other file can name it (CO-1).
+priv fn sign_stateful(params: Params, sk: [u8], leaf: Leaf, message: [u8], ctx: [u8], mut out: [u8]) -> u64 fails { sanguine.Fault } {
+    sign_leaf(params, sk, leaf, message, ctx, mut out)?
+}
+
+namespace sanguine.clot
+
+/// One reserved counter of one key. The compiler makes sure that each ends in one stateful attempt or in `burn`
+/// (SG-2). It holds no secret.
+pub linear struct LeafToken { priv key: KeyId, priv counter: u64 }
+
+// Gives the counter up. The store has already moved past it.
+priv fn burn(move token: LeafToken) { let LeafToken { .. } = move token }
+
+// The stateful root of the key.
+priv fn key_id(sk: [u8]) -> KeyId {
+    let raw: [u8; 16] = [0; 16]
+    for i in 0u64..16 { raw[i] = sk[66 + i] }
+    KeyId { raw }
+}
+
+// The token ends before the call that can fail. After a fault the counter stays used, and no stateless signature
+// takes the place of the failed one (SG-5).
+priv fn stateful(params: sanguine.shrincs.Params, signature_max: u64, sk: [u8], leaf: sanguine.shrincs.Leaf, move token: LeafToken, message: [u8], ctx: Context) -> (Vec<u8>, Path) fails { sanguine.Fault } {
+    let LeafToken { counter, .. } = move token
+    let out = Vec.filled<u8>(signature_max, 0u8)
+    let len = sanguine.shrincs.sign_stateful(params, sk, leaf, message, Context.as_bytes(ctx), mut out)?
+    (out[0..len].to_vec(), .Stateful { counter })
+}
+
+// The draw comes after the answer of the state layer. The length is that of the first byte `tree_height`, which means the
+// stateless path.
+priv fn stateless(params: sanguine.shrincs.Params, sk: [u8], message: [u8], ctx: Context, reason: FallbackReason) -> (Vec<u8>, Path) needs { sanguine.marrow.Marrow } fails { sanguine.marrow.Error } {
+    let drawn = Vec.filled<u8>(16, 0u8)
+    // A failed draw leaves the bytes zero (MR-1).
+    sanguine.marrow.Marrow.draw(.ShrincsOptRand, mut drawn)?
+    let rnd = sanguine.dialysis.WholeBlood.from_bytes(move drawn)
+    defer { sanguine.dialysis.scrub(move rnd) }
+    let out = Vec.filled<u8>(sanguine.shrincs.signature_len(params, params.tree_height) ?? 0, 0u8)
+    sanguine.shrincs.derand.sign_stateless(params, sk, message, Context.as_bytes(ctx), rnd.expose(), mut out)
+    (out, .Stateless { reason })
+}
+
+// Reserves first and signs after (SG-1). Each answer but a counter with a leaf leads to a stateless signature (SG-4).
+// The caller cannot choose the path.
+priv fn route(params: sanguine.shrincs.Params, signature_max: u64, sk: [u8], message: [u8], ctx: Context) -> (Vec<u8>, Path) needs { sanguine.marrow.Marrow, VeinState } fails { sanguine.marrow.Error, sanguine.Fault } {
+    let key = key_id(sk)
+    match VeinState.reserve(key) {
+        .Reserved { counter } => {
+            let token = LeafToken { key, counter }
+            match sanguine.shrincs.leaf_select(params, sk[64], sk[65], counter) {
+                .Some(leaf) => stateful(params, signature_max, sk, leaf, move token, message, ctx)?,
+                .None => {
+                    burn(move token)
+                    stateless(params, sk, message, ctx, .OutOfRange)?
+                },
+            }
+        },
+        .Missing => stateless(params, sk, message, ctx, .Missing)?,
+        .Uncertain => stateless(params, sk, message, ctx, .Uncertain)?,
+        .Exhausted => stateless(params, sk, message, ctx, .Exhausted)?,
+    }
+}
+
+/// Signs with a SHRINCS key: at the next counter of the key if `VeinState` gives one that has a leaf, and on the
+/// stateless path otherwise. `path` says which. After `Fault.GrindExhausted` the counter is used up, and a second call
+/// takes the next one.
+pub fn seal_vein<P: sanguine.pulse.Encoding + VeinProfile>(sk: sanguine.pulse.SecretKey<P>, message: [u8], ctx: Context) -> Sealed<P>
+    needs { sanguine.marrow.Marrow, VeinState } fails { sanguine.marrow.Error, sanguine.Fault } {
+    let (bytes, path) = route(VeinProfile.vein<P>(), sanguine.pulse.Encoding.sizes<P>().signature_max, sanguine.pulse.SecretKey.expose(sk), message, ctx)?
+    Sealed { signature: Signature { bytes }, path }
+}

@@ -1,0 +1,7 @@
+Package {
+    name: "neg.profile_mix_key_ciphertext"
+    version: "0.0.0"
+    entry: "neg.profile_mix_key_ciphertext.main"
+    caps: []
+    deps: [Dep { name: "sanguine" }]
+}

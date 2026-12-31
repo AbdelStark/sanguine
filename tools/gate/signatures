@@ -1,0 +1,123 @@
+#!/usr/bin/env node
+// Compares the public functions of the facade with the capability rows of section 02 (items (a) to (d) of RFC-0021).
+// Usage: signatures [--root DIR] [--map FILE]    FILE is the output of `blood --json map --sig`.
+// The rows are in tools/gate/signatures.expected under the root.
+// Exit: 0 passed, 1 violation, 2 could not run.
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { CannotRun, bloodMap, layeringRules } from "./source.mjs";
+
+const here = dirname(process.argv[1]);
+const ROWS = "tools/gate/signatures.expected";
+const FACADE = ["marrow", "pulse", "clot", "assay", "dialysis"];
+// EM-1: a facade function fails with these types only.
+const FAILURES = ["sanguine.assay.Rejected", "sanguine.marrow.Error", "sanguine.Fault"];
+let violations = 0;
+
+function fail(path, line, message) {
+  console.error(`${path}:${line}: signatures: ${message}`);
+  violations++;
+}
+
+const set = (names) => [...new Set(names)].sort().join(", ") || "none";
+const list = (text, separator) => (text === "none" ? [] : text.split(separator).map((s) => s.trim()));
+
+// The bounds of a row or a signature in one form: `P: a.A + a.B; Q: a.C`.
+const bounds = (params, qualify) =>
+  params
+    .filter((p) => p.includes(":"))
+    .map((p) => {
+      const [name, traits] = p.split(/:(.*)/s);
+      return `${name.trim()}: ${traits.split("+").map((t) => qualify(t.trim())).sort().join(" + ")}`;
+    })
+    .sort()
+    .join("; ") || "none";
+
+function readRows(root) {
+  if (!existsSync(join(root, ROWS))) throw new CannotRun(`no ${ROWS} under ${root}`);
+  const rows = [];
+  readFileSync(join(root, ROWS), "utf8").split("\n").forEach((text, i) => {
+    if (!text || text.startsWith("#")) return;
+    const [name, on, needs, fails, ...rest] = text.split("|").map((c) => c.trim());
+    if (!/^[\w.*]+$/.test(name) || !fails || rest.length || rows.some((r) => r.name === name)) throw new CannotRun(`${ROWS}:${i + 1}: cannot parse ${text}`);
+    const pattern = new RegExp(`^${name.replaceAll(".", "\\.").replaceAll("*", "[\\w.]*")}$`);
+    rows.push({ name, line: i + 1, pattern, bounds: on === "as declared" ? undefined : bounds(list(on, ";"), String), needs: set(list(needs, ",")), fails: set(list(fails, ",")) });
+  });
+  return rows;
+}
+
+// The index after the bracket that closes the one at `start`.
+function close(text, start, pair) {
+  let depth = 0;
+  for (let i = start; i < text.length; i++) {
+    if (text[i] === pair[0]) depth++;
+    // The `>` of an arrow closes nothing.
+    if (text[i] === pair[1] && text[i - 1] !== "-" && --depth === 0) return i + 1;
+  }
+  throw new CannotRun(`cannot parse the signature ${text}`);
+}
+
+function parse({ name, sig }) {
+  const namespace = name.split(".")[1];
+  // Inside its namespace a name is printed without it.
+  const qualify = (n) => (/^(sanguine|std)\./.test(n) ? n : `sanguine.${namespace}.${n}`);
+  let at = sig.indexOf(name) + name.length;
+  let params = [];
+  if (sig[at] === "<") {
+    const end = close(sig, at, "<>");
+    params = sig.slice(at + 1, end - 1).split(",");
+    at = end;
+  }
+  if (!sig.includes(name) || sig[at] !== "(") throw new CannotRun(`cannot parse the signature ${sig}`);
+  const tail = sig.slice(close(sig, at, "()"));
+  const clause = (word) => {
+    const found = [...tail.matchAll(new RegExp(`\\b${word}\\b(?: \\{([^}]*)\\})?`, "g"))];
+    if (found.length > 1 || (found.length && found[0][1] === undefined)) throw new CannotRun(`cannot parse the signature ${sig}`);
+    return (found[0]?.[1] ?? "").split(",").map((n) => n.trim()).filter(Boolean).map(qualify);
+  };
+  return { namespace, bounds: bounds(params, qualify), needs: clause("needs"), fails: clause("fails") };
+}
+
+function run(root, file) {
+  if (!existsSync(join(root, "pkg/sanguine"))) throw new CannotRun(`no pkg/sanguine under ${root}`);
+  const { tiers, packages } = layeringRules(here);
+  const rows = readRows(root);
+  const map = bloodMap(root, file, ["--sig"]);
+  if (!Array.isArray(map?.sigs) || map.skipped !== 0 || !map.sigs.every((s) => [s?.name, s?.file, s?.kind, s?.visibility, s?.sig].every((v) => typeof v === "string")))
+    throw new CannotRun(`the listing has no signatures: ${map?.message ?? map?.diagnostics?.[0] ?? "unknown form"}`);
+
+  const used = new Set();
+  const functions = map.sigs.filter((s) => s.kind === "fn" && s.name.startsWith("sanguine.") && !packages.some((p) => s.file.startsWith(`pkg/sanguine/${p}/`)));
+  for (const f of functions) {
+    const seen = parse(f);
+    // A name of the root namespace has no folder.
+    const tier = tiers.get(tiers.has(seen.namespace) ? seen.namespace : ".").tier;
+    if (tier < 2 && seen.needs.length) fail(f.file, 0, `LAY-2 ${f.name} needs ${set(seen.needs)} in tier ${tier}`);
+    if (!FACADE.includes(seen.namespace)) continue;
+    const other = seen.fails.filter((e) => !FAILURES.includes(e));
+    if (other.length) fail(f.file, 0, `EM-1 ${f.name} fails with ${set(other)}`);
+    const row = rows.find((r) => r.name === f.name) ?? rows.find((r) => r.name.includes("*") && r.pattern.test(f.name));
+    if (!row) {
+      if (f.visibility === "pub") fail(f.file, 0, `${f.name} has no row in ${ROWS}`);
+      continue;
+    }
+    used.add(row);
+    for (const [part, is] of [["bounds", seen.bounds], ["needs", set(seen.needs)], ["fails", set(seen.fails)]])
+      if (row[part] !== undefined && row[part] !== is) fail(ROWS, row.line, `${f.name} has ${part} ${is}, the row has ${row[part]}`);
+  }
+  for (const row of rows) if (!used.has(row)) fail(ROWS, row.line, `no function ${row.name}`);
+}
+
+try {
+  const options = {};
+  const args = process.argv.slice(2);
+  for (let i = 0; i < args.length; i += 2) {
+    if (!["--root", "--map"].includes(args[i]) || args[i + 1] === undefined) throw new CannotRun("usage: signatures [--root DIR] [--map FILE]");
+    options[args[i]] = args[i + 1];
+  }
+  run(options["--root"] ?? join(here, "../.."), options["--map"]);
+} catch (e) {
+  console.error(`signatures: ${e.message}`);
+  process.exit(2);
+}
+process.exit(violations ? 1 : 0);

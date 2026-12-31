@@ -1,0 +1,82 @@
+namespace sanguine.mlkem.derand
+
+// What an algorithm computes beside its outputs. FIPS 203 section 3.3 lets none of it survive, so the whole record is
+// wiped, with its public parts. It is linear: the compiler refuses a path that does not end in `destroy` (MK-4).
+priv linear struct Workspace {
+    // The matrix, row by row. It is apart from the rest, because the bodies read it while they write the rest.
+    matrix: Vec<u16>
+    scratch: Scratch
+    kem: KemCells
+}
+
+// What ML-KEM adds to K-PKE.
+priv struct KemCells {
+    // `m || H(ek)`.
+    message: Vec<u8>
+    // `K || r`, which is `G` of the message.
+    pair: Vec<u8>
+    // The key of an implicit rejection.
+    reject: Vec<u8>
+    // The ciphertext of the second encryption.
+    ct: Vec<u8>
+}
+
+priv struct Scratch {
+    // The secret vector: `s`, `y` or the decoded decryption key, in the NTT domain.
+    secret: Vec<u16>
+    // The other operand of an inner product: the decoded encryption key or `u`, in the NTT domain.
+    operand: Vec<u16>
+    // One polynomial each.
+    sum: Vec<u16>
+    addend: Vec<u16>
+    product: Vec<u16>
+    // `d || k`, or a seed and the counter `N`.
+    input: Vec<u8>
+    // `rho || sigma`.
+    seeds: Vec<u8>
+    // The output of the PRF: `64 * eta` bytes, with `eta` at most 3.
+    prf: Vec<u8>
+}
+
+// `polys` is the number of matrix entries: `k * k`, or 0 for an algorithm without a matrix.
+priv fn new_workspace(params: sanguine.mlkem.Params, polys: u64) -> Workspace {
+    let k = params.k
+    let scratch = Scratch {
+        secret: Vec.filled<u16>(256 * k, 0u16)
+        operand: Vec.filled<u16>(256 * k, 0u16)
+        sum: Vec.filled<u16>(256, 0u16)
+        addend: Vec.filled<u16>(256, 0u16)
+        product: Vec.filled<u16>(256, 0u16)
+        input: Vec.filled<u8>(33, 0u8)
+        seeds: Vec.filled<u8>(64, 0u8)
+        prf: Vec.filled<u8>(192, 0u8)
+    }
+    let kem = KemCells {
+        message: Vec.filled<u8>(64, 0u8)
+        pair: Vec.filled<u8>(64, 0u8)
+        reject: Vec.filled<u8>(32, 0u8)
+        ct: Vec.filled<u8>(sanguine.mlkem.Params.ct_len(params), 0u8)
+    }
+    Workspace { matrix: Vec.filled<u16>(256 * polys, 0u16), scratch, kem }
+}
+
+// Apart from `destroy`, so that a test can read the cells after the wipe.
+priv fn drain(move w: Workspace) -> (Vec<u16>, Scratch, KemCells) {
+    let Workspace { matrix, scratch, kem } = move w
+    sanguine.dialysis.scrub_u16(mut matrix)
+    sanguine.dialysis.scrub_u16(mut scratch.secret)
+    sanguine.dialysis.scrub_u16(mut scratch.operand)
+    sanguine.dialysis.scrub_u16(mut scratch.sum)
+    sanguine.dialysis.scrub_u16(mut scratch.addend)
+    sanguine.dialysis.scrub_u16(mut scratch.product)
+    sanguine.dialysis.scrub_bytes(mut scratch.input)
+    sanguine.dialysis.scrub_bytes(mut scratch.seeds)
+    sanguine.dialysis.scrub_bytes(mut scratch.prf)
+    sanguine.dialysis.scrub_bytes(mut kem.message)
+    sanguine.dialysis.scrub_bytes(mut kem.pair)
+    sanguine.dialysis.scrub_bytes(mut kem.reject)
+    sanguine.dialysis.scrub_bytes(mut kem.ct)
+    (matrix, scratch, kem)
+}
+
+priv fn destroy(move w: Workspace) { let _ = drain(move w) }

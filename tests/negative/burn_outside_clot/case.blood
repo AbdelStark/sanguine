@@ -1,0 +1,6 @@
+// expect: unbound_name
+namespace neg.burn_outside_clot
+
+pub fn main() {}
+
+fn end(move token: sanguine.clot.LeafToken) { sanguine.clot.burn(move token) }

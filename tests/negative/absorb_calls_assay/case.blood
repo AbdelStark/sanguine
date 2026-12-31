@@ -1,0 +1,10 @@
+// expect: service_wiring
+namespace neg.absorb_calls_assay
+
+pub fn main() {}
+
+// The signature of `absorb` has no `needs`, so an implicit rejection cannot be reported (AS-3).
+fn absorb<P: sanguine.pulse.Encoding + sanguine.pulse.KemProfile>(dk: sanguine.pulse.SecretKey<P>, ct: sanguine.pulse.Ciphertext<P>) -> sanguine.pulse.SharedSecret fails { sanguine.Fault } {
+    let _ = sanguine.assay.Assay.reject(.DecapsKeyHash)
+    sanguine.pulse.absorb(dk, ct)?
+}

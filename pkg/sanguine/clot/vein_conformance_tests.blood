@@ -1,0 +1,436 @@
+namespace sanguine.clot
+
+const KEY_A: KeyId = KeyId { raw: [0xa1; 16] }
+const KEY_B: KeyId = KeyId { raw: [0xb2; 16] }
+
+test "vein.kit.enroll_idempotent: a second enrolment changes nothing" {
+    provide { VeinState.Volatile } {
+        assert VeinState.enroll(KEY_A, 5) == .Enrolled
+        assert VeinState.VolatileControl.peek(KEY_A) == .Some(0)
+        assert VeinState.reserve(KEY_A) == .Reserved { counter: 0 }
+        assert VeinState.reserve(KEY_A) == .Reserved { counter: 1 }
+        for capacity in [0u64, 5, 9] {
+            assert VeinState.enroll(KEY_A, capacity) == .Known
+            assert VeinState.VolatileControl.peek(KEY_A) == .Some(2)
+        }
+    }
+}
+
+test "vein.kit.exhaustion: every counter comes once, and then none" {
+    provide { VeinState.Volatile } {
+        assert VeinState.enroll(KEY_A, 3) == .Enrolled
+        for counter in 0u64..3 { assert VeinState.reserve(KEY_A) == .Reserved { counter } }
+        assert VeinState.VolatileControl.peek(KEY_A).is_none()
+        assert !VeinState.VolatileControl.seek(KEY_A, 3)
+        assert VeinState.reserve(KEY_A) == .Exhausted
+    }
+}
+
+test "vein.kit.seek_forward_only: a counter never moves back" {
+    provide { VeinState.Volatile } {
+        assert VeinState.enroll(KEY_A, 16) == .Enrolled
+        assert VeinState.VolatileControl.seek(KEY_A, 7)
+        assert VeinState.reserve(KEY_A) == .Reserved { counter: 7 }
+        for (counter, moved) in [(7u64, false), (0, false), (8, true), (16, true)] {
+            assert VeinState.VolatileControl.seek(KEY_A, counter) == moved
+        }
+        assert VeinState.reserve(KEY_A) == .Exhausted
+    }
+}
+
+test "vein.kit.tombstone: a lost key cannot be enrolled again" {
+    provide { VeinState.Volatile } {
+        assert VeinState.enroll(KEY_A, 4) == .Enrolled
+        assert VeinState.reserve(KEY_A) == .Reserved { counter: 0 }
+        VeinState.VolatileControl.lose(KEY_A)
+        assert VeinState.VolatileControl.peek(KEY_A).is_none()
+        assert VeinState.enroll(KEY_A, 4) == .Known
+        assert VeinState.reserve(KEY_A) == .Missing
+        assert VeinState.VolatileControl.peek(KEY_A).is_none()
+        VeinState.VolatileControl.mark_uncertain(KEY_A)
+        assert VeinState.reserve(KEY_A) == .Uncertain
+        assert VeinState.VolatileControl.peek(KEY_A).is_none()
+    }
+}
+
+test "vein.kit.interleaved_keys: each key has its own counters" {
+    provide { VeinState.Volatile } {
+        assert VeinState.enroll(KEY_A, 9) == .Enrolled
+        assert VeinState.enroll(KEY_B, 9) == .Enrolled
+        for counter in 0u64..3 {
+            assert VeinState.reserve(KEY_A) == .Reserved { counter }
+            assert VeinState.reserve(KEY_B) == .Reserved { counter }
+        }
+        VeinState.VolatileControl.exhaust(KEY_A)
+        assert VeinState.reserve(KEY_A) == .Exhausted
+        assert VeinState.reserve(KEY_B) == .Reserved { counter: 3 }
+    }
+}
+
+test "vein.volatile.failed_write: a failed write makes no record or leaves the record uncertain for good" {
+    provide { VeinState.Volatile } {
+        VeinState.VolatileControl.fail_next_write()
+        // These two write nothing, so the failure waits.
+        assert VeinState.reserve(KEY_A) == .Missing
+        assert VeinState.enroll(KEY_A, 0) == .Refused
+        assert VeinState.enroll(KEY_A, 4) == .Refused
+        assert VeinState.VolatileControl.peek(KEY_A).is_none()
+        assert VeinState.enroll(KEY_A, 4) == .Enrolled
+
+        VeinState.VolatileControl.fail_next_write()
+        assert VeinState.enroll(KEY_A, 4) == .Known
+        assert VeinState.VolatileControl.peek(KEY_A) == .Some(0)
+        for _ in 0u64..3 { assert VeinState.reserve(KEY_A) == .Uncertain }
+        assert VeinState.VolatileControl.peek(KEY_A).is_none()
+        // The failure is used up.
+        assert VeinState.enroll(KEY_B, 4) == .Enrolled
+    }
+}
+
+test "vein.volatile.fresh_store: a store ends with its block, and control needs a record" {
+    provide { VeinState.Volatile } { assert VeinState.enroll(KEY_A, 4) == .Enrolled }
+    provide { VeinState.Volatile } {
+        assert VeinState.reserve(KEY_A) == .Missing
+        VeinState.VolatileControl.lose(KEY_A)
+        VeinState.VolatileControl.mark_uncertain(KEY_A)
+        VeinState.VolatileControl.exhaust(KEY_A)
+        assert !VeinState.VolatileControl.seek(KEY_A, 0)
+        assert VeinState.reserve(KEY_A) == .Missing
+        assert VeinState.enroll(KEY_A, 4) == .Enrolled
+    }
+}
+
+// The conformance kit. It runs a layer on sequences of actions for two keys and compares every answer with a model,
+// and it checks the obligations of RFC-0013 on the answers alone, without the model. A layer without control
+// operations runs the interface part: `enroll` and `reserve` only.
+
+@derive(Copy, Eq, Show)
+enum Action {
+    Enroll { k: u64, capacity: u64 }
+    Seek { k: u64, counter: u64 }
+    Reserve { k: u64 }
+    Lose { k: u64 }
+    MarkUncertain { k: u64 }
+    Exhaust { k: u64 }
+    FailNextWrite
+}
+
+@derive(Copy, Eq, Show)
+enum Answer { Nothing, Enrollment { is: Enrollment }, Reservation { is: Reservation }, Moved { is: bool } }
+
+@derive(Copy, Eq, Show)
+enum Status { Active, Uncertain, Exhausted, Lost }
+
+@derive(Copy)
+struct Entry { next: u64, capacity: u64, status: Status }
+
+@derive(Copy)
+struct Model { entries: [Option<Entry>; 2], failing: bool }
+
+fn empty_model() -> Model { Model { entries: [.None, .None], failing: false } }
+
+fn set_status(mut m: Model, k: u64, status: Status) { if m.entries[k] is .Some(e) { m.entries[k] = .Some(Entry { status, ..e }) } }
+
+// The operation table of RFC-0013, one row for each line.
+fn step(mut m: Model, a: Action) -> Answer {
+    match a {
+        .Enroll { k, capacity } => {
+            if m.entries[k].is_some() { return .Enrollment { is: .Known } }
+            if capacity == 0 { return .Enrollment { is: .Refused } }
+            if m.failing { m.failing = false; return .Enrollment { is: .Refused } }
+            m.entries[k] = .Some(Entry { next: 0, capacity, status: .Active })
+            .Enrollment { is: .Enrolled }
+        },
+        .Reserve { k } => {
+            let e = m.entries[k] ?? Entry { next: 0, capacity: 0, status: .Lost }
+            if e.status == .Lost { return .Reservation { is: .Missing } }
+            if e.status == .Uncertain { return .Reservation { is: .Uncertain } }
+            if e.status == .Exhausted { return .Reservation { is: .Exhausted } }
+            if m.failing { m.failing = false; set_status(mut m, k, .Uncertain); return .Reservation { is: .Uncertain } }
+            m.entries[k] = .Some(Entry { next: e.next + 1, status: if e.next + 1 == e.capacity { .Exhausted } else { .Active }, ..e })
+            .Reservation { is: .Reserved { counter: e.next } }
+        },
+        .Seek { k, counter } => {
+            if m.entries[k] is .Some(e) && e.status == .Active && counter >= e.next {
+                m.entries[k] = .Some(Entry { next: counter, status: if counter >= e.capacity { .Exhausted } else { .Active }, ..e })
+                return .Moved { is: true }
+            }
+            .Moved { is: false }
+        },
+        .Lose { k } => { set_status(mut m, k, .Lost); .Nothing },
+        .MarkUncertain { k } => { set_status(mut m, k, .Uncertain); .Nothing },
+        .Exhaust { k } => { set_status(mut m, k, .Exhausted); .Nothing },
+        .FailNextWrite => { m.failing = true; .Nothing },
+    }
+}
+
+fn peek_of(m: Model, k: u64) -> Option<u64> { if m.entries[k] is .Some(e) && e.status == .Active { .Some(e.next) } else { .None } }
+
+fn key_of(k: u64) -> KeyId { if k == 0 { KEY_A } else { KEY_B } }
+
+fn act(a: Action) -> Answer needs { VeinState, VeinState.VolatileControl } {
+    match a {
+        .Seek { k, counter } => .Moved { is: VeinState.VolatileControl.seek(key_of(k), counter) },
+        .Lose { k } => { VeinState.VolatileControl.lose(key_of(k)); .Nothing },
+        .MarkUncertain { k } => { VeinState.VolatileControl.mark_uncertain(key_of(k)); .Nothing },
+        .Exhaust { k } => { VeinState.VolatileControl.exhaust(key_of(k)); .Nothing },
+        .FailNextWrite => { VeinState.VolatileControl.fail_next_write(); .Nothing },
+        _ => ask(a),
+    }
+}
+
+// The two operations of the interface.
+fn ask(a: Action) -> Answer needs { VeinState } {
+    match a {
+        .Enroll { k, capacity } => .Enrollment { is: VeinState.enroll(key_of(k), capacity) },
+        .Reserve { k } => .Reservation { is: VeinState.reserve(key_of(k)) },
+        _ => .Nothing,
+    }
+}
+
+// What the answers have shown so far. `closed` keys may not get a counter again.
+@derive(Copy)
+struct Seen { capacity: [Option<u64>; 2], last: [Option<u64>; 2], closed: [bool; 2], armed: bool }
+
+fn nothing_seen() -> Seen { Seen { capacity: [.None, .None], last: [.None, .None], closed: [false, false], armed: false } }
+
+// Whether an answer keeps VS-1, VS-2 and VS-4 to VS-6, judged by the earlier answers.
+fn kept(mut s: Seen, a: Action, answer: Answer) -> bool {
+    match (a, answer) {
+        (.Enroll { k, .. }, .Enrollment { is: .Known }) => s.capacity[k].is_some(),
+        (.Enroll { k, capacity }, .Enrollment { is: .Enrolled }) => {
+            if s.capacity[k].is_some() || capacity == 0 || s.armed { return false }
+            s.capacity[k] = .Some(capacity)
+            true
+        },
+        (.Enroll { k, capacity }, .Enrollment { is: .Refused }) => {
+            if capacity > 0 { s.armed = false }
+            s.capacity[k].is_none()
+        },
+        (.Reserve { k }, .Reservation { is: .Reserved { counter } }) => {
+            let fresh = if s.last[k] is .Some(l) { counter > l } else { true }
+            let ok = fresh && !s.closed[k] && !s.armed && counter < (s.capacity[k] ?? 0)
+            s.last[k] = .Some(counter)
+            ok
+        },
+        (.Reserve { k }, .Reservation { is: .Missing }) => s.capacity[k].is_none() || s.closed[k],
+        (.Reserve { k }, .Reservation { is }) => {
+            if is == .Uncertain && !s.closed[k] { s.armed = false }
+            s.closed[k] = true
+            s.capacity[k].is_some()
+        },
+        (.Lose { k }, _) => { if s.capacity[k].is_some() { s.closed[k] = true }; true },
+        (.MarkUncertain { k }, _) => { if s.capacity[k].is_some() { s.closed[k] = true }; true },
+        (.Exhaust { k }, _) => { if s.capacity[k].is_some() { s.closed[k] = true }; true },
+        (.FailNextWrite, _) => { s.armed = true; true },
+        _ => true,
+    }
+}
+
+// The full part: the model and the obligations.
+fn conforms(actions: [Action]) -> bool needs { VeinState, VeinState.VolatileControl } {
+    let m = empty_model()
+    let s = nothing_seen()
+    for a in actions {
+        let answer = act(a)
+        if answer != step(mut m, a) || !kept(mut s, a, answer) { return false }
+        for k in 0u64..2 { if VeinState.VolatileControl.peek(key_of(k)) != peek_of(m, k) { return false } }
+    }
+    true
+}
+
+// The obligations without the model.
+fn obeys(actions: [Action]) -> bool needs { VeinState, VeinState.VolatileControl } {
+    let s = nothing_seen()
+    for a in actions { if !kept(mut s, a, act(a)) { return false } }
+    true
+}
+
+// The interface part, which every layer must pass.
+fn keeps_interface(actions: [Action]) -> bool needs { VeinState } {
+    let s = nothing_seen()
+    for a in actions { if !kept(mut s, a, ask(a)) { return false } }
+    true
+}
+
+fn interface_actions() -> Vec<Action> {
+    let out: Vec<Action> = []
+    for k in 0u64..2 {
+        for capacity in 0u64..4 { out.push(.Enroll { k, capacity }) }
+        out.push(.Reserve { k })
+    }
+    out
+}
+
+fn all_actions() -> Vec<Action> {
+    let out = interface_actions()
+    for k in 0u64..2 {
+        for counter in 0u64..4 { out.push(.Seek { k, counter }) }
+        out.push(.Lose { k })
+        out.push(.MarkUncertain { k })
+        out.push(.Exhaust { k })
+    }
+    out.push(.FailNextWrite)
+    out
+}
+
+// The first sequence of `len` actions that fails the check. Shorter ones are prefixes, and each check stops at the
+// first wrong answer, so they are covered.
+fn first_failure(alphabet: [Action], len: u64, check: |[Action]| -> bool) -> Option<Vec<Action>> {
+    let at = Vec.filled<u64>(len, 0u64)
+    let actions = Vec.filled<Action>(len, alphabet[0])
+    loop {
+        if !check(actions) { return .Some(actions) }
+        let i = 0u64
+        while i < len && at[i] + 1 == alphabet.len() {
+            at[i] = 0
+            actions[i] = alphabet[0]
+            i += 1
+        }
+        if i == len { return .None }
+        at[i] += 1
+        actions[i] = alphabet[at[i]]
+    }
+}
+
+// The model as a layer, with one flaw of the kind that a layer author could make.
+@derive(Copy, Eq, Show)
+enum Flaw {
+    None
+    /// Breaks VS-6.
+    ResetOnEnroll
+    /// Breaks VS-5.
+    ReserveAfterUncertain
+    /// Breaks VS-2 and VS-4: it gives a counter whose write failed.
+    RepeatAfterFailedWrite
+    /// Gives counters that no leaf has.
+    IgnoreCapacity
+    /// Deletes the record, so the key can be enrolled again (SM-1).
+    ForgetOnLose
+}
+
+fn flawed_step(mut m: Model, flaw: Flaw, a: Action) -> Answer {
+    match (flaw, a) {
+        (.ResetOnEnroll, .Enroll { k, .. }) => {
+            if m.entries[k] is .Some(e) { m.entries[k] = .Some(Entry { next: 0, status: .Active, ..e }) }
+        },
+        (.ReserveAfterUncertain, .Reserve { k }) => { if m.entries[k] is .Some(e) && e.status == .Uncertain { set_status(mut m, k, .Active) } },
+        (.RepeatAfterFailedWrite, .Reserve { k }) => {
+            if m.failing && peek_of(m, k) is .Some(counter) {
+                m.failing = false
+                return .Reservation { is: .Reserved { counter } }
+            }
+        },
+        (.IgnoreCapacity, .Reserve { k }) => {
+            if m.entries[k] is .Some(e) && e.status == .Exhausted && e.next >= e.capacity {
+                m.entries[k] = .Some(Entry { next: e.next + 1, ..e })
+                return .Reservation { is: .Reserved { counter: e.next } }
+            }
+        },
+        (.ForgetOnLose, .Lose { k }) => { m.entries[k] = .None },
+        _ => {},
+    }
+    step(mut m, a)
+}
+
+fn shared_model() -> std.sync.Shared<std.sync.Mutex<Model>> { std.sync.Shared.new_mutex<Model>(empty_model()) }
+
+layer VeinState.Mutant(flaw: Flaw): VeinState, VeinState.VolatileControl {
+    let state: std.sync.Shared<std.sync.Mutex<Model>> = shared_model()
+
+    fn enroll(key: KeyId, capacity: u64) -> Enrollment { if answer_of(state, flaw, .Enroll { k: number_of(key), capacity }) is .Enrollment { is } { is } else { .Refused } }
+    fn reserve(key: KeyId) -> Reservation { if answer_of(state, flaw, .Reserve { k: number_of(key) }) is .Reservation { is } { is } else { .Missing } }
+    fn lose(key: KeyId) { let _ = answer_of(state, flaw, .Lose { k: number_of(key) }) }
+    fn mark_uncertain(key: KeyId) { let _ = answer_of(state, flaw, .MarkUncertain { k: number_of(key) }) }
+    fn exhaust(key: KeyId) { let _ = answer_of(state, flaw, .Exhaust { k: number_of(key) }) }
+    fn fail_next_write() { let _ = answer_of(state, flaw, .FailNextWrite) }
+    fn seek(key: KeyId, counter: u64) -> bool { answer_of(state, flaw, .Seek { k: number_of(key), counter }) == .Moved { is: true } }
+    fn peek(key: KeyId) -> Option<u64> { std.sync.Shared.with_mutex<Model, Option<u64>>(state) { mut m => peek_of(m, number_of(key)) } }
+}
+
+fn number_of(key: KeyId) -> u64 { if key == KEY_A { 0 } else { 1 } }
+
+fn answer_of(state: std.sync.Shared<std.sync.Mutex<Model>>, flaw: Flaw, a: Action) -> Answer {
+    std.sync.Shared.with_mutex<Model, Answer>(state) { mut m => flawed_step(mut m, flaw, a) }
+}
+
+test "vein.kit.monotonic: the volatile layer answers every sequence of 4 actions as the model does" {
+    assert first_failure(all_actions(), 4, |actions| { provide { VeinState.Volatile } { conforms(actions) } }).is_none()
+}
+
+// 25^6 sequences. A release build takes about a minute, a debug build many.
+@tag("slow")
+@timeout(ms: 1800000)
+test "vein.kit.monotonic.full: the volatile layer answers every sequence of 6 actions as the model does" {
+    assert first_failure(all_actions(), 6, |actions| { provide { VeinState.Volatile } { conforms(actions) } }).is_none()
+}
+
+fn is_fault(a: Action) -> bool { a == .FailNextWrite || a is .Lose { k: 0 } || a is .MarkUncertain { k: 0 } }
+
+// No model here: a key with counters left, then a fault, then every sequence of 3 actions.
+fn fails_closed(fault: Action, actions: [Action]) -> bool needs { VeinState, VeinState.VolatileControl } {
+    let _ = VeinState.enroll(KEY_A, 9)
+    let _ = VeinState.reserve(KEY_A)
+    let _ = act(fault)
+    // An armed failure changes nothing yet.
+    let armed = fault == .FailNextWrite
+    if VeinState.VolatileControl.peek(KEY_A) != (if armed { .Some(1) } else { .None }) { return false }
+    if armed {
+        if VeinState.reserve(KEY_A) != .Uncertain || VeinState.VolatileControl.peek(KEY_A).is_some() { return false }
+    }
+    for a in actions {
+        if act(a) is .Reservation { is: .Reserved { .. } } && a is .Reserve { k: 0 } { return false }
+        if VeinState.VolatileControl.peek(KEY_A).is_some() { return false }
+    }
+    true
+}
+
+test "vein.kit.fail_closed: after a fault a key gets no counter, whatever follows" {
+    for fault in all_actions() {
+        if !is_fault(fault) { continue }
+        assert first_failure(all_actions(), 3, |actions| { provide { VeinState.Volatile } { fails_closed(fault, actions) } }).is_none()
+    }
+}
+
+fn random_actions(mut t: std.Tape) -> Vec<Action> {
+    let alphabet = all_actions()
+    let out: Vec<Action> = []
+    for _ in 0..t.pick(65) { out.push(alphabet[t.pick(alphabet.len())]) }
+    out
+}
+
+test "vein.kit.sampled: the volatile layer answers sequences of up to 64 actions as the model does" {
+    verify.property(seed: 77, trials: 2000) { mut t =>
+        let actions = random_actions(mut t)
+        provide { VeinState.Volatile } { conforms(actions) }
+    }
+}
+
+test "vein.kit.interface: both layers keep the obligations that a layer without control operations can show" {
+    assert first_failure(interface_actions(), 5, |actions| { provide { VeinState.Volatile } { keeps_interface(actions) } }).is_none()
+    assert first_failure(interface_actions(), 5, |actions| { provide { VeinState.Absent } { keeps_interface(actions) } }).is_none()
+}
+
+test "vein.kit.absent: the absent layer refuses every key and has no counter" {
+    provide { VeinState.Absent } {
+        for a in interface_actions() {
+            let want: Answer = if a is .Reserve { .. } { .Reservation { is: .Missing } } else { .Enrollment { is: .Refused } }
+            assert ask(a) == want
+        }
+    }
+}
+
+test "vein.kit.mutants: the kit finds each flaw, by enumeration and by sampling, and none in the sound layer" {
+    for flaw in [Flaw.None, .ResetOnEnroll, .ReserveAfterUncertain, .RepeatAfterFailedWrite, .IgnoreCapacity, .ForgetOnLose] {
+        let found = first_failure(all_actions(), 4, |actions| { provide { VeinState.Mutant(flaw) } { conforms(actions) } })
+        assert found.is_some() == (flaw != .None)
+        let sampled = verify.check(.{ seed: 78, trials: 300 }) { mut t =>
+            let actions = random_actions(mut t)
+            provide { VeinState.Mutant(flaw) } { conforms(actions) }
+        }
+        assert (sampled is .Violated { .. }) == (flaw != .None)
+        // The obligations alone, without the model.
+        let judged = first_failure(all_actions(), 4, |actions| { provide { VeinState.Mutant(flaw) } { obeys(actions) } })
+        assert judged.is_some() == (flaw != .None)
+    }
+}

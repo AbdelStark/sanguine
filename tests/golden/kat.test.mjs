@@ -2,11 +2,11 @@
 // (VP-2). The expected values come from the cryptography of Node.
 import assert from "node:assert/strict";
 import { createHash, createHmac } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { run } from "./trace.mjs";
+import { root, run } from "./trace.mjs";
 
 const scratch = mkdtempSync(join(tmpdir(), "kat-"));
 after(() => rmSync(scratch, { recursive: true }));
@@ -171,9 +171,28 @@ test("--classify counts from metadata alone, before the lock file has counts", (
   assert.deepEqual([open.status, open.report.failures[0].reason, open.report.failures[0].member], [1, "missing_field", "externalMu"]);
   // A run needs the counts, and a mapping.
   assert.equal(kat(dir).status, 2);
-  const run = kat(write(head, groups, [counts("ML-DSA-44", 2, 1, 1), counts("ML-DSA-87", 1)]));
+  const other = { algorithm: "LMS", mode: "keyGen", revision: "1.0" };
+  const run = kat(write(other, [one({ parameterSet: "LMS_SHA256_M24_H5" })], [counts("LMS_SHA256_M24_H5", 1)]));
   assert.deepEqual([run.status, run.stdout], [2, ""]);
   assert.match(run.stderr, /no mapping/);
+});
+
+test("a key check takes a refusal as its answer for the reason of the group alone", () => {
+  const ek = Buffer.alloc(800);
+  const unreduced = Buffer.from(ek);
+  unreduced.fill(0xff, 0, 2);
+  const dk = Buffer.concat([Buffer.alloc(768), ek, digest("sha3-256", ek), Buffer.alloc(32)]);
+  const changed = Buffer.from(dk);
+  changed[768] ^= 1;
+  const keys = { ek: [ek, unreduced, ek.subarray(1)], dk: [dk, changed, dk.subarray(1)] };
+  const group = (name, member) => [
+    { testType: "VAL", parameterSet: "ML-KEM-512", function: name, tests: keys[member].map((k, i) => ({ tcId: i + 1, [member]: hex(k) })) },
+    keys[member].map((_, i) => ({ tcId: i + 1, testPassed: i === 0 })),
+  ];
+  const { report } = kat(write({ algorithm: "ML-KEM", mode: "encapDecap", revision: "FIPS203" },
+    [group("encapsulationKeyCheck", "ek"), group("decapsulationKeyCheck", "dk")], [counts("ML-KEM-512", 6)]));
+  assert.deepEqual(report.totals, totals(4, 2, 0));
+  assert.deepEqual(report.failures.map((f) => [f.tg_id, f.tc_id, f.reason]), [[1, 3, "rejected"], [2, 3, "rejected"]]);
 });
 
 test("spec.cli.exit_codes: unusable input exits 2 without a report", () => {
@@ -189,4 +208,45 @@ test("spec.cli.exit_codes: unusable input exits 2 without a report", () => {
   const { status, stderr } = kat(dir);
   assert.equal(status, 2);
   assert.match(stderr, /prompt\.json: malformed JSON/);
+});
+
+test("the trace files of SHRINCS run by case number, and a full run needs both profiles", () => {
+  const dir = join(scratch, "shrincs");
+  mkdirSync(dir);
+  const all = readFileSync(join(root, "vectors/shrincs/baseline.ndjson"), "utf8").split("\n").slice(0, -1).map((line) => JSON.parse(line));
+  // The first refused structure, valid signature and refused signature.
+  const sample = [(r) => r.expect === "StructureDepth", (r) => r.out.valid === 1, (r) => r.expect === "false"].map((is) => all.find(is));
+  const go = (records, { tier = "pr", count = records.length, expected = records.length } = {}, ...args) => {
+    writeFileSync(join(dir, "a.ndjson"), records.map((r) => `${JSON.stringify(r)}\n`).join(""));
+    writeFileSync(join(dir, "manifest.json"), JSON.stringify({ schema: "sanguine.vectors/v1", kind: "shrincs", source: { commit: "c0" },
+      files: [{ path: "vectors/shrincs/a.ndjson", tier, records: count }],
+      expected: [{ parameter_set: "SHRINCS", in_scope: records.length, pull_request: tier === "pr" ? expected : 0 }] }));
+    const { status, stdout } = run("kat", "--dir", dir, ...args);
+    return { status, report: stdout && JSON.parse(stdout) };
+  };
+  const { status, report } = go(sample);
+  assert.deepEqual([status, report.totals, report.counts_match, report.set], [0, totals(3, 0, 0), true, "shrincs"]);
+  assert.equal(go(sample, {}, "--subset", "full").status, 1);
+  assert.equal(go(sample, {}, "--subset", "full", "--parameter-set", "SHRINCS").status, 0);
+  assert.equal(go(sample, {}, "--parameter-set", "ShrincsPlusRef").status, 2);
+  assert.equal(go(sample, { tier: "nightly" }).status, 2); // no case in the subset
+  for (const wrong of [{ count: 4 }, { expected: 4 }]) assert.deepEqual([go(sample, wrong).status, go(sample, wrong).report.counts_match], [1, false]);
+
+  const [structure, valid, refused] = sample;
+  const swapped = [{ ...structure, expect: "StructureShape" }, { ...valid, out: {}, expect: "false" }, { ...refused, out: { valid: 1 }, expect: undefined }];
+  const failed = go(swapped);
+  assert.equal(failed.status, 1);
+  assert.deepEqual(failed.report.failures.map((f) => [f.case, f.reason, f.member]), sample.map((r) => [r.case, "mismatch", "expect"]));
+  assert.equal(failed.report.failures[1].reproduce, `sanguine-spec kat --dir ${dir} --case ${valid.case}`);
+  assert.equal(go(swapped, {}, "--case", `${valid.case}`).report.totals.failed, 1);
+  assert.equal(go(sample, {}, "--case", "999999").status, 2);
+
+  // The overlap table of RFC-0014: under the baseline record a stateful signature of the other profile is valid for the
+  // same public key, and a stateless one is not. The model gives the verdicts.
+  const golden = readFileSync(join(root, "vectors/golden/shrincs-slow.ndjson"), "utf8").split("\n").slice(0, -1).map((line) => JSON.parse(line));
+  const other = golden.filter((r) => r.profile === "ShrincsPlusRef" && r.point === "shrincs.verify");
+  const stateless = (r) => r.in.sig.length === 2 * 5025;
+  assert.deepEqual([other.length, other.filter(stateless).length], [6, 2]);
+  const moved = other.map((r) => ({ ...r, profile: "SHRINCS", ...(stateless(r) ? { out: {}, expect: "false" } : {}) }));
+  assert.deepEqual(go(moved).report.totals, totals(6, 0, 0));
 });

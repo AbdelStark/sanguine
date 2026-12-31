@@ -330,7 +330,7 @@ namespace by `shrincs.stateful.reduced` and `shrincs.grind.exhausted` of
 | `ntt` | `ntt.*` | Random canonical polynomials through each of the five kernels |
 | `mlkem` | `mlkem.*`, `ntt.3329.*`, `marrow.draws` | Parameter set `case mod 3`: key generation, encapsulation, decapsulation of the ciphertext and of the ciphertext with one seeded byte altered; the K-PKE records of that flow; the first two calls of each sampler; the first forward transform, inverse transform and product of the flow, with `profile` set |
 | `mldsa` | `mldsa.*`, `ntt.8380417.*`, `marrow.draws` | Parameter set `case mod 3`: key generation, signing (seeded `rnd` on even cases, zero `rnd` on odd), verification, verification of an altered signature; kernel records from the first signing iteration, including its first forward and inverse transform |
-| `slhdsa` | `slh.*` | Test-only record `case mod 6`: key generation, signing, verification, altered verification; one record of each kernel point. `m` is the message handed to the internal functions. Cases 0 to 23 are boundary cases: all-zero seeds with the empty message (0 to 5); all-`0xFF` seeds with a 10,000-byte message (6 to 11); the first seeded message whose digest selects leaf 0 (12 to 17) and the last leaf (18 to 23) |
+| `slhdsa` | `slh.*` | Test-only record `case mod 6`: key generation, signing, verification, altered verification; one record of each kernel point. `m` is the message handed to the internal functions. Cases 0 to 23 are boundary cases: all-zero seeds with the empty message (0 to 5); all-`0xFF` seeds with a 10,000-byte message (6 to 11); the first seeded message whose digest selects leaf 0 (12 to 17) and the last leaf (18 to 23). Groups of six cases sign with and without `addrnd` in turn |
 | `shrincs` | `shrincs.*` except the signer point | Profile `SHRINCS`, seeded shape and a depth of at most 8: key generation; one stateful signature at a seeded counter below the leaf count; on every fourth case a stateless signature, alternately without a counter and with a counter equal to the leaf count; verification of each and one altered verification; one record of each kernel point taken from the stateful signature; `shrincs.leaf_select` at the seeded counter, at the leaf count and at one seeded 64-bit value |
 | `signer` | `shrincs.signer.step` | One script of 8 to 24 events over one or two keys ([Signer scripts](#signer-scripts)). The first event of a key is its `enroll`; later events are drawn from all seven kinds, a repeated `enroll` after `lose` included |
 
@@ -364,9 +364,10 @@ because they end the stateful path of a key.
 
 RISK (R-5): these counts are chosen before any timing exists. Resolution: the first differential
 issue of each milestone records measured times and adjusts the plan file; counts are data, not
-part of this RFC's contract. Measured for generation of the four M1 suites with the fixed seeds on
-macOS arm64: 7 s of processor time and 15 MB for `pr`, 108 s and 233 MB for `nightly`. The time of a
-replay is still unknown.
+part of this RFC's contract. Measured for generation of the seven suites with the fixed seeds
+on macOS arm64: 31 s of processor time and 29 MB for `pr`, 358 s and 449 MB for `nightly`. The suite
+`shrincs` takes 9 s for the 4 cases of one seed and 75 s for 32. The golden set takes 74 s of
+processor time. The time of a replay is still unknown.
 
 ### Golden set
 
@@ -377,7 +378,7 @@ set is a function of the `spec/` tree. CI regenerates it and compares bytes.
 |---|---|---|
 | `hash.ndjson`, `ntt.ndjson` | `pr` | Boundary inputs (zero state, all-ones block, zero polynomial, all `q − 1`, basis polynomials, squeeze lengths at the rate boundary) and seeded cases |
 | `mlkem.ndjson`, `mldsa.ndjson` | `pr` | Every parameter set end to end; every negative variant listed above; `marrow.draws` for every operation |
-| `slhdsa.ndjson` | `pr` | The six test-only records; the six `f` sets end to end; `marrow.draws` for those profiles |
+| `slhdsa.ndjson` | `pr` | The six test-only records; the six `f` sets end to end; `marrow.draws` for those profiles; the two refused lengths at `slh.verify`, for a profile, because a test-only record has no constructor in the facade |
 | `slhdsa-slow.ndjson` | `nightly` | The six `s` sets end to end, with `marrow.draws` for those profiles; `slh.sign` with the two SHRINCS-family stateless records |
 | `shrincs.ndjson` | `pr` | Profile `SHRINCS`. Both shapes at minimum depth and at small depths; first and last counter, a counter equal to the leaf count and no counter; one stateless signature with and one without `opt_rand`; `marrow.draws` for the three vein operations; records of the five kernel points, with `shrincs.leaf_select` at the leaf count, at `2^32` and at `2^64 − 1`; the negative records listed above |
 | `shrincs-slow.ndjson` | `nightly` | Unbalanced depth 255; further stateless signatures; the same families for `ShrincsPlusRef`, with its `marrow.draws` records |
@@ -423,7 +424,7 @@ and ends with the case. There are two replay modes:
 | Mode | `enroll` | `request` | Compared | Needs |
 |---|---|---|---|---|
 | `seal` (default) | As in the table above | `clot.seal_vein` | `enrollment`; `Sealed.path` against `path`, `counter` and `reason`; `moved`; `peek`. Every signature is verified with `clot.verify`. Over the script no stateful `(key, counter)` pair may repeat | The SHRINCS engine (M5) |
-| `layer` (`--signer layer`) | `VeinState.enroll(key_id, capacity)`, where `key_id` is `key` as 16 bytes big-endian; no key pair | `VeinState.reserve(key_id)` | `enrollment`, `reservation`, `counter`, `moved`, `peek` | The state layer only (M3) |
+| `layer` (`--signer layer`) | `VeinState.enroll(key_id, capacity)`, where `key_id` is `key` as 16 bytes big-endian; no key pair | `VeinState.reserve(key_id)` | `enrollment`, `reservation`, `counter`, `moved`, `peek`. A `reserved` answer that repeats a `(key, counter)` pair of the script is a mismatch of kind `outcome` with the outcome `repeated_counter`, whatever the record expects | The state layer only (M3) |
 
 Before M5 mode `seal` has no binding. A run without `--signer layer` then reports
 `shrincs.signer.step` as `unbound` under rule CK-2 and exits 1; it does not fall back to mode
@@ -507,10 +508,11 @@ A mismatch entry has `file`, `line`, `suite`, `case`, `seed` (when known), `poin
 members), `offset` (first differing byte), `expected_len`, `actual_len`, `component` and `reproduce`.
 Members that do not apply are omitted. A record gives at most one entry, for its first differing
 member in catalogue order. `kind` is `bytes` (a byte member differs), `value` (an integer or token member
-differs), `outcome` (a different result class: a rejection, `false`, a fault or a signing path
-other than the expected one) or `unbound`. `reproduce` is a command line: for a
+differs), `outcome` (a different result class: a rejection, `false`, a fault, a repeated counter or
+a signing path other than the expected one) or `unbound`. `reproduce` is a command line: for a
 generated case, `sanguine-spec gen --suite S --seed SEED --count CASE+1 | sanguine-harness check - --case CASE`;
-for a golden record, `sanguine-harness check FILE --case CASE --point ID`. The report never
+for a golden record, `sanguine-harness check FILE --case CASE --point ID`. Both end with
+`--signer layer` for a signer script that was replayed in that mode. The report never
 contains input or output bytes (OB-1).
 
 `component` names the signature field that contains `offset`, computed from the parameter record:

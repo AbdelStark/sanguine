@@ -1,0 +1,148 @@
+namespace sanguine.slhdsa.derand
+
+fn key_pair(p: sanguine.slhdsa.Params, seed: u64) -> (Vec<u8>, Vec<u8>) {
+    let (sk, pk) = (zeros(4 * p.n), zeros(2 * p.n))
+    keygen(p, bytes_of(seed, p.n), bytes_of(seed + 1, p.n), bytes_of(seed + 2, p.n), mut sk, mut pk)
+    (sk, pk)
+}
+
+fn signature(p: sanguine.slhdsa.Params, m: Vec<u8>, sk: Vec<u8>, addrnd: Option<[u8]>) -> Vec<u8> {
+    let sig = zeros(sanguine.slhdsa.Params.sig_len(p))
+    sign(p, m, sk, addrnd, mut sig)
+    sig
+}
+
+fn check_roundtrip(p: sanguine.slhdsa.Params) needs { std.test.Asserts } {
+    let n = p.n
+    let (sk, pk) = key_pair(p, 80)
+    assert sk == joined([bytes_of(80, n), bytes_of(81, n), pk]) && pk[..n].to_vec() == bytes_of(82, n)
+    let (m, rnd) = (bytes_of(83, 100), bytes_of(84, n))
+    let (hedged, fixed) = (signature(p, m, sk, .Some(rnd)), signature(p, m, sk, .None))
+    assert verify(p, m, hedged, pk) && verify(p, m, fixed, pk) && hedged != fixed
+    // `.None` stands for `PK.seed`, and no state is left between two calls.
+    assert fixed == signature(p, m, sk, .Some(pk[..n]))
+    assert !verify(p, bytes_of(85, 100), hedged, pk)
+}
+
+test "slhdsa.derand.roundtrip: a signature verifies, with and without additional randomness" {
+    for p in toys() { check_roundtrip(p) }
+    check_roundtrip(sanguine.slhdsa.slh_dsa_shake_128f())
+}
+
+// A round trip does not see a wrong choice that signing and verification share. This test follows the parts of a signature.
+test "slhdsa.derand.parts: the randomiser, the digest and the addresses are those of Algorithm 19" {
+    for p in toys() {
+        let n = p.n
+        let (sk, pk) = key_pair(p, 86)
+        assert p.m == 4
+        // Several messages, so that the tree and the leaf are not always zero.
+        for seed in 0u64..4 {
+            let (m, rnd) = (bytes_of(seed, 50), bytes_of(89, n))
+            let sig = signature(p, m, sk, .Some(rnd))
+            let (r, mgf_seed, digest, fors_pk) = (zeros(n), zeros(2 * n + 64), zeros(4), zeros(n))
+            prf_msg(p, bytes_of(87, n), rnd, m, mut r)
+            assert sig[..n].to_vec() == r
+            h_msg(p, r, pk[..n], pk[n..], m, mut mgf_seed, mut digest)
+            // Two bytes for FORS, one for the 3 bits of the tree and one for the 3 bits of the leaf. The type is 3.
+            let (tree, leaf, end) = (digest[2] & 7, digest[3] & 7, n + 20 * n)
+            let adrs = sanguine.slhdsa.Adrs.from_full([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, tree, 0, 0, 0, 3, 0, 0, 0, leaf, 0, 0, 0, 0, 0, 0, 0, 0])
+            let root = zeros(n)
+            fors_node(p, bytes_of(86, n), 0, 4, pk[..n], adrs, mut root)
+            let first = hash_of_first_tree(p, sig[n..6 * n].to_vec(), digest[0] >> 4, pk[..n].to_vec(), tree, leaf)
+            assert first == root
+            fors_pk_from_sig(p, sig[n..end], digest[..2], pk[..n], adrs, mut fors_pk)
+            assert ht_verify(p, fors_pk, sig[end..], pk[..n], tree.to_u64(), leaf.to_u64(), pk[n..])
+        }
+    }
+}
+
+// The root of the first FORS tree from its part of a signature, with addresses written as bytes.
+fn hash_of_first_tree(p: sanguine.slhdsa.Params, part: Vec<u8>, index: u8, pk_seed: Vec<u8>, tree: u8, leaf: u8) -> Vec<u8> {
+    let (n, i) = (p.n, index)
+    let node = definition_of(p, pk_seed, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, tree, 0, 0, 0, 3, 0, 0, 0, leaf, 0, 0, 0, 0, 0, 0, 0, i], part[..n].to_vec(), false)
+    for h in 0u64..4 {
+        let next = part[n * (h + 1)..n * (h + 2)].to_vec()
+        let pair = if i & 1 == 0 { joined([node, next]) } else { joined([next, node]) }
+        i = i >> 1
+        node = definition_of(p, pk_seed, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, tree, 0, 0, 0, 3, 0, 0, 0, leaf, 0, 0, 0, (h + 1).to_u8(), 0, 0, 0, i], pair, true)
+    }
+    node
+}
+
+@tag("slow")
+@timeout(ms: 1800000)
+test "slhdsa.nonapproved.roundtrip: the SHRINCS record and the contract reference record sign and verify" {
+    assert sanguine.slhdsa.Params.sig_len(sanguine.slhdsa.shrincs_stateless()) == 5776 && sanguine.slhdsa.Params.sig_len(reference_record()) == 5024
+    check_roundtrip(sanguine.slhdsa.shrincs_stateless())
+    check_roundtrip(reference_record())
+}
+
+test "slhdsa.derand.tamper: a change of any part of a signature or a key makes the signature not valid" {
+    for p in toys() {
+        let (sk, pk) = key_pair(p, 90)
+        let (m, n) = (bytes_of(93, 33), p.n)
+        let sig = signature(p, m, sk, .None)
+        let end = sig.len()
+        // `R`, a secret value, a path of FORS, and both layers of the hypertree.
+        for at in [0u64, n, 2 * n, n + fors_sig_len(p), end - xmss_sig_len(p), end - 1] {
+            let bad = sig.clone()
+            bad[at] = bad[at] ^ 1
+            assert !verify(p, m, bad, pk)
+        }
+        for at in [0u64, n - 1, n, 2 * n - 1] {
+            let bad = pk.clone()
+            bad[at] = bad[at] ^ 1
+            assert !verify(p, m, sig, bad)
+        }
+        let (long_sig, long_pk) = (sig.clone(), pk.clone())
+        long_sig.push(0)
+        long_pk.push(0)
+        assert !verify(p, m, [], pk) && !verify(p, m, sig[..end - 1], pk) && !verify(p, m, long_sig, pk)
+        assert !verify(p, m, sig, []) && !verify(p, m, sig, pk[..2 * n - 1]) && !verify(p, m, sig, long_pk)
+        assert verify(p, m, sig, pk)
+    }
+}
+
+test "slhdsa.idx.width: the largest positions fit their types" {
+    for (p, tree, leaf) in [
+        (sanguine.slhdsa.slh_dsa_sha2_128s(), 0x003fffffffffffffu64, 0x1ffu64)
+        (sanguine.slhdsa.slh_dsa_sha2_128f(), 0x7fffffffffffffff, 7)
+        (sanguine.slhdsa.slh_dsa_shake_256s(), 0x00ffffffffffffff, 0xff)
+        (sanguine.slhdsa.slh_dsa_shake_256f(), 0xffffffffffffffff, 15)
+    ] { assert position(p, Vec.filled<u8>(p.m, 0xffu8)) == (tree, leaf) }
+    // 21 bytes for FORS, 7 for the tree and 2 for the leaf.
+    let digest = zeros(30)
+    for i in 0u64..30 { digest[i] = i.to_u8() }
+    assert position(sanguine.slhdsa.slh_dsa_sha2_128s(), digest) == (0x15161718191a1b, 0x01d)
+}
+
+test "slhdsa.workspace.wiped: key generation, signing and verification leave nothing after the wipe" {
+    let p = toys()[0]
+    let (sk, pk) = key_pair(p, 95)
+    let m = bytes_of(98, 40)
+    let sig = signature(p, m, sk, .None)
+    for body in 0u64..3 {
+        let w = new_workspace(p, pk[..p.n])
+        let (sk_out, pk_out, sig_out) = (sk.clone(), pk.clone(), sig.clone())
+        let done = match body {
+            0 => {
+                keygen_body(p, sk[..16], sk[16..32], sk[32..48], mut w, mut sk_out, mut pk_out)
+                pk_out == pk
+            },
+            1 => {
+                sign_body(p, m, sk, .None, mut w, mut sig_out)
+                sig_out == sig
+            },
+            _ => verify_body(p, m, sig, pk, mut w),
+        }
+        let before = empty_fields(w)
+        wipe(mut w)
+        let after = empty_fields(w)
+        destroy(move w)
+        assert done && after == Vec.filled<bool>(12, true)
+        // `true` is a field that key generation does not use: `roots`, `msg`, `digest`, `mgf_seed` and `digits`.
+        let want = Vec.filled<bool>(12, false)
+        if body == 0 { for i in [5u64, 8, 9, 10, 11] { want[i] = true } }
+        assert before == want
+    }
+}

@@ -1,0 +1,9 @@
+// expect: privacy_violation
+namespace neg.foreign_namespace_forge
+
+pub fn main() {}
+
+// Another package opens the namespace. The private fields stay out of reach.
+namespace sanguine.pulse
+
+pub fn forge<P>(move bytes: Vec<u8>) -> PublicKey<P> { PublicKey { bytes: move bytes } }

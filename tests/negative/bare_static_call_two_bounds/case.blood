@@ -1,0 +1,7 @@
+// expect: type_argument
+namespace neg.bare_static_call_two_bounds
+
+pub fn main() {}
+
+// With two bounds the trait has to be named: `sanguine.pulse.Encoding.sizes<P>()`.
+fn seed_len<P: sanguine.pulse.Encoding + sanguine.pulse.Scheme>() -> u64 { P.sizes().seed }

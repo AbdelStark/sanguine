@@ -44,12 +44,52 @@ pub fn baseline() -> Params {
     }
 }
 
+/// `.None` unless the values form a sound record (SH-4). It is the only way to a record that has no name.
+pub fn Params.checked(stateless: sanguine.slhdsa.Params, chain_bits: u8, chain_count: u8, constant_sum: u16, tree_height: u8, index_bits: u8, balanced_max_depth: u8, grind_range: u32) -> Option<Params> {
+    if sanguine.slhdsa.Params.family(stateless) != .Sha2 || sanguine.slhdsa.Params.n(stateless) != HASH_BYTES { return .None }
+    // The digits cover the hash, so there is at least one bit in each, and each fits in a byte.
+    if chain_bits > 8 || chain_bits.to_u64() * chain_count.to_u64() != 8 * HASH_BYTES { return .None }
+    if constant_sum.to_u64() > chain_count.to_u64() * ((1u64 << chain_bits.to_u64()) - 1) { return .None }
+    // The counter of WOTS+C fits in two bytes.
+    if grind_range == 0 || grind_range > 65536 { return .None }
+    // A leaf index fits in 32 bits, and each balanced leaf has a height in the tree.
+    if balanced_max_depth == 0 || balanced_max_depth > index_bits || index_bits > 32 || balanced_max_depth > tree_height { return .None }
+    let params = Params { stateless, chain_bits, chain_count, constant_sum, tree_height, index_bits, balanced_max_depth, grind_range }
+    // The longest stateful signature is shorter than a stateless one, so a length belongs to one path.
+    if signature_len(params, 0)? >= signature_len(params, tree_height)? { return .None }
+    .Some(params)
+}
+
+/// The position of a one-time key in the tree. The leaves of a height are counted from the left.
+@derive(Copy, Eq, Show)
+pub struct Leaf { pub index: u32, pub height: u8 }
+
+/// The number of one-time keys of a structure, and 0 for one that the scheme does not define.
+pub fn leaf_count(params: Params, shape: u8, depth: u8) -> u64 {
+    if depth == 0 { return 0 }
+    if shape == SHAPE_UNBALANCED && depth <= params.tree_height { return depth.to_u64() + 1 }
+    if shape == SHAPE_BALANCED && depth <= params.balanced_max_depth { return 1u64 << depth.to_u64() }
+    0
+}
+
+/// The leaf that a counter selects, and `.None` for a counter that no leaf has. Two counters never select the same
+/// leaf. The unbalanced shape starts with the leaves nearest to the root, whose signatures are the shortest.
+pub fn leaf_select(params: Params, shape: u8, depth: u8, counter: u64) -> Option<Leaf> {
+    if counter >= leaf_count(params, shape, depth) { return .None }
+    let bottom = params.tree_height - depth
+    if shape == SHAPE_BALANCED { return .Some(Leaf { index: counter.to_u32(), height: bottom }) }
+    if counter == depth.to_u64() { return .Some(Leaf { index: 0, height: bottom }) }
+    .Some(Leaf { index: 1, height: params.tree_height - 1 - counter.to_u8() })
+}
+
 /// Bytes of a signature whose first byte is `indicator`: the height of the leaf, or `tree_height` for the stateless
 /// path. `.None` for a larger indicator. No other function computes a signature size (SH-5).
 pub fn signature_len(params: Params, indicator: u8) -> Option<u64> {
     if indicator > params.tree_height { return .None }
     if indicator == params.tree_height { return .Some(1 + sanguine.slhdsa.Params.sig_len(params.stateless)) }
     let depth = (params.tree_height - indicator).to_u64()
-    let index_bytes = (std.num.min(depth, params.index_bits.to_u64()) + 7) >> 3
-    .Some(1 + HASH_BYTES + index_bytes + 2 + HASH_BYTES * (params.chain_count.to_u64() + depth))
+    .Some(1 + HASH_BYTES + index_len(params, indicator) + 2 + HASH_BYTES * (params.chain_count.to_u64() + depth))
 }
+
+// Bytes of the leaf index in the signature of a leaf at `height`.
+priv fn index_len(params: Params, height: u8) -> u64 { (std.num.min((params.tree_height - height).to_u64(), params.index_bits.to_u64()) + 7) >> 3 }

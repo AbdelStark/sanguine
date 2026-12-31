@@ -2,14 +2,14 @@
 // and the vectors of `tools/vectors fetch`.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, test } from "node:test";
 import { replay } from "./check.mjs";
 import { classify } from "./kat.mjs";
 import { AbiError, InstanceLost, Sanguine, StatusError } from "./sanguine.mjs";
-import { CATALOGUE, parseRecord } from "./trace.mjs";
+import { CATALOGUE, frame, parseRecord } from "./trace.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
 const wasm = resolve(process.env.SANGUINE_WASM ?? join(root, "sanguine.wasm"));
@@ -17,6 +17,10 @@ const module = new WebAssembly.Module(readFileSync(wasm));
 const scratch = mkdtempSync(join(tmpdir(), "wasm-host-"));
 after(() => rmSync(scratch, { recursive: true }));
 
+const SCHEME_SETS = [
+  "ML-KEM-keyGen-FIPS203", "ML-KEM-encapDecap-FIPS203", "ML-DSA-keyGen-FIPS204", "ML-DSA-sigGen-FIPS204", "ML-DSA-sigVer-FIPS204",
+  "SLH-DSA-keyGen-FIPS205", "SLH-DSA-sigVer-FIPS205",
+];
 const HASH_SETS = ["SHA2-256-1.0", "SHA2-512-1.0", "SHA3-256-2.0", "SHA3-512-2.0", "SHAKE-128-1.0", "SHAKE-256-1.0"];
 const GOLDEN = ["vectors/golden/hash.ndjson", "vectors/golden/ntt.ndjson"];
 const lines = (path) => readFileSync(join(root, path), "utf8").trimEnd().split("\n");
@@ -92,13 +96,14 @@ test("wrapper: a negative status is an error with the code, and the instance sta
     throw new Error("no entropy");
   });
   const h = host.sessionNew();
+  const keygen = () => host.keygen(h, 0x0101, new Uint8Array(800), new Uint8Array(1632));
   // Whether a buffer that was released still holds the marker. The first bytes of a free block may be in use.
   const remains = () => {
-    assert.throws(() => host.marrowMode(h, 0), StatusError);
+    assert.throws(keygen, StatusError);
     return memory.includes(marker.subarray(16));
   };
   const marker = Buffer.from("a message that no other part of the memory holds");
-  assert.throws(() => host.marrowMode(h, 0), (e) => e instanceof StatusError && e.code === -18 && e.required === undefined);
+  assert.throws(keygen, (e) => e instanceof StatusError && e.code === -18 && e.required === undefined);
   const out = new Uint8Array(31).fill(7);
   assert.throws(() => host.hash(1, marker, out), (e) => e instanceof StatusError && e.code === -65);
   assert.deepEqual(out, new Uint8Array(31).fill(7));
@@ -121,7 +126,7 @@ test("wrapper: buffers are released after a success and after an error", () => {
     host.hash(1, message, new Uint8Array(32));
     assert.throws(() => host.hash(1, message, new Uint8Array(31)), StatusError);
   }
-  host.marrowMode(h, 0);
+  host.keygen(h, 0x0101, new Uint8Array(800), new Uint8Array(1632));
   assert.ok(size < 16 << 20, `${size} bytes of memory after 400 calls with 1 MiB`);
 });
 
@@ -235,6 +240,57 @@ test("kat: each Monte Carlo result is compared, and their number", () => {
   assert.deepEqual([reports[1].reason, reports[1].member], ["missing_field", "resultsArray"]);
 });
 
+// The signatures of SLH-DSA take longest. CI runs that directory on its own.
+test("wasm.parity.kat: the scheme directories pass with the counts of the lock file", () => {
+  const lock = JSON.parse(readFileSync(join(root, "vectors/acvp.lock.json"), "utf8"));
+  for (const set of SCHEME_SETS) {
+    const { status, stderr, report } = run("kat", `vectors/cache/${set}`, "--module", wasm);
+    assert.equal(status, 0, stderr);
+    const { expected, pull_request: names } = lock.sets.find((s) => s.name === set);
+    const cases = expected.filter((e) => names.includes(e.parameter_set)).reduce((n, e) => n + e.in_scope, 0);
+    assert.ok(cases > 0);
+    assert.deepEqual([report.totals.passed, report.totals.failed, report.counts_match, report.by_parameter_set.length], [cases, 0, true, names.length]);
+  }
+});
+
+// One case of a scheme directory with a change.
+function oneCase(set, pick, change) {
+  const all = ["prompt", "expectedResults"].map((name) => JSON.parse(readFileSync(join(root, "vectors/cache", set, `${name}.json`), "utf8")));
+  const group = all[0].testGroups.find(pick);
+  const answers = all[1].testGroups.find((g) => g.tgId === group.tgId);
+  change({ group, test: group.tests[0], answer: answers.tests[0] });
+  const dir = join(mkdtempSync(join(scratch, "case-")), set);
+  mkdirSync(dir);
+  for (const [i, name] of ["prompt", "expectedResults"].entries()) writeFileSync(join(dir, `${name}.json`), JSON.stringify(all[i]));
+  const { status, report } = run("kat", dir, "--module", wasm, "--case", `${group.tgId}/${group.tests[0].tcId}`);
+  return [status, ...report.failures.map(({ reason, member, draws }) => [reason, member, draws])];
+}
+
+test("kat: a scheme case fails with its reason", () => {
+  const flip = (o, member) => (o[member] = `${o[member][0] === "0" ? "1" : "0"}${o[member].slice(1)}`);
+  const draw = (purpose, len, offset) => ({ purpose, len, offset });
+  const kem = "ML-KEM-encapDecap-FIPS203";
+  const encapsulation = (g) => g.function === "encapsulation";
+  assert.deepEqual(oneCase(kem, encapsulation, () => {}), [0]);
+  assert.deepEqual(oneCase(kem, encapsulation, ({ answer }) => flip(answer, "k")), [1, ["mismatch", "k", undefined]]);
+  assert.deepEqual(oneCase(kem, encapsulation, ({ test: t }) => (t.ek = t.ek.slice(2))), [1, ["rejected", undefined, undefined]]);
+  assert.deepEqual(oneCase(kem, encapsulation, ({ test: t }) => (t.m = t.m.slice(2))), [1, ["marrow", undefined, []]]);
+  assert.deepEqual(oneCase(kem, encapsulation, ({ test: t }) => delete t.m), [1, ["missing_field", "m", undefined]]);
+  assert.deepEqual(oneCase(kem, encapsulation, ({ group }) => (group.parameterSet = "ML-KEM-1")), [1, ["missing_field", "parameterSet", undefined]]);
+  for (const name of ["encapsulationKeyCheck", "decapsulationKeyCheck"])
+    assert.deepEqual(oneCase(kem, (g) => g.function === name, ({ answer }) => (answer.testPassed = !answer.testPassed)), [1, ["mismatch", "testPassed", undefined]]);
+  assert.deepEqual(oneCase("ML-KEM-keyGen-FIPS203", () => true, ({ test: t }) => (t.z = "00".repeat(31))), [1, ["marrow", undefined, [draw("MlKemD", 32, 0)]]]);
+  // No operation that takes no entropy can use up a segment.
+  assert.deepEqual(oneCase("SLH-DSA-keyGen-FIPS205", (g) => g.parameterSet.endsWith("128f"), ({ test: t }) => (t.pkSeed += "00")), [1, ["marrow", undefined, [draw("SlhSkSeed", 16, 0), draw("SlhSkPrf", 16, 16)]]]);
+  for (const signatureInterface of ["external", "internal"]) {
+    const inScope = (g) => g.signatureInterface === signatureInterface && g.preHash !== "preHash" && g.externalMu !== true;
+    assert.deepEqual(oneCase("ML-DSA-sigGen-FIPS204", inScope, ({ answer }) => flip(answer, "signature")), [1, ["mismatch", "signature", undefined]]);
+    assert.deepEqual(oneCase("ML-DSA-sigVer-FIPS204", inScope, ({ answer }) => (answer.testPassed = !answer.testPassed)), [1, ["mismatch", "testPassed", undefined]]);
+    // A signature of a wrong length is a signature that is not valid.
+    assert.deepEqual(oneCase("ML-DSA-sigVer-FIPS204", inScope, ({ test: t, answer }) => ((t.signature = t.signature.slice(2)), (answer.testPassed = false))), [0]);
+  }
+});
+
 test("wasm.parity.traces: the golden hash and transform records replay without a mismatch", () => {
   const { status, stdout, stderr, report } = run("check", wasm, ...GOLDEN, "--coverage", "suite");
   assert.equal(status, 0, stderr);
@@ -245,7 +301,7 @@ test("wasm.parity.traces: the golden hash and transform records replay without a
     counts[point] = (counts[point] ?? 0) + 1;
   }
   assert.deepEqual(Object.fromEntries(report.points.filter((p) => p.records > 0).map((p) => [p.point, p.records])), counts);
-  assert.deepEqual(report.points.filter((p) => p.bound).map((p) => p.point), Object.keys(counts).sort((a, b) => CATALOGUE.findIndex(([p]) => p === a) - CATALOGUE.findIndex(([p]) => p === b)));
+  assert.deepEqual(report.points.filter((p) => p.bound).map((p) => p.point), CATALOGUE.map(([p]) => p).filter((p) => !p.startsWith("shrincs.") && p !== "marrow.draws"));
   assert.equal(Object.keys(counts).length, 9);
   assert.deepEqual([report.target, report.points.length, report.constants.checked], ["wasm32", 49, false]);
   assert.equal(run("check", wasm, ...GOLDEN).stdout, stdout);
@@ -303,7 +359,7 @@ test("check: malformed input ends the run with its line", () => {
 });
 
 test("check: an unbound point, an expected refusal and a missing point fail the run", () => {
-  const unbound = run("check", wasm, "vectors/golden/mlkem.ndjson");
+  const unbound = run("check", wasm, "vectors/golden/mlkem.ndjson", "--point", "marrow.draws");
   assert.equal(unbound.status, 1);
   assert.equal(unbound.report.mismatches[0].kind, "unbound");
   const negative = run("check", wasm, changed(forward, (_, r) => JSON.stringify({ ...r, out: {}, expect: "false" })));
@@ -329,6 +385,43 @@ test("runners: a trap is a failure, and the run goes on with a new instance", ()
   const reasons = run("kat", dir, "--module", once).report.failures.map((f) => f.reason);
   assert.ok(reasons.includes("fault"));
   assert.deepEqual([reasons.length, reasons.at(-1)], [87, "mismatch"]);
+});
+
+test("check: the records of ML-KEM without a refusal replay, and a changed input does not", () => {
+  const host = new Sanguine(module);
+  const withHost = (f) => f(host);
+  const records = lines("vectors/golden/mlkem.ndjson").map((l) => parseRecord(Buffer.from(l))).filter((r) => r.point.startsWith("mlkem.") && r.expect === undefined);
+  assert.equal(new Set(records.map((r) => r.point)).size, 8);
+  for (const r of records) {
+    assert.equal(replay(withHost, r), undefined, r.point);
+    const [name] = Object.keys(r.output);
+    const difference = replay(withHost, { ...r, output: { ...r.output, [name]: Buffer.from(r.output[name].map((b, i) => (i === 3 ? b ^ 1 : b))) } });
+    assert.deepEqual([difference.kind, difference.member, difference.offset], ["bytes", name, 3]);
+  }
+});
+
+test("check: a verdict, an absent member and a test-only record reach their function", () => {
+  const host = new Sanguine(module);
+  const withHost = (f) => f(host);
+  const record = (point, profile, input, output, expect) => replay(withHost, { point, profile, input, output, expect });
+  const seeds = { sk_seed: Buffer.alloc(16, 1), sk_prf: Buffer.alloc(16, 2), pk_seed: Buffer.alloc(16, 3) };
+  const [sk, pk, sig, m] = [Buffer.alloc(64), Buffer.alloc(32), Buffer.alloc(16 * (1 + 4 * 5 + 2 * (35 + 3))), Buffer.from("m")];
+  const profile = "TOY-SLH-SHAKE-16";
+  const keys = Buffer.alloc(4 + 32 + 4 + 64);
+  host.tracePoint(509, 0x10004, frame(seeds), keys);
+  keys.copy(pk, 0, 4);
+  keys.copy(sk, 0, 40);
+  assert.equal(record("slh.keygen", profile, seeds, { sk, pk }), undefined);
+  const signed = Buffer.alloc(4 + sig.length);
+  host.tracePoint(510, 0x10004, frame({ sk, m, addrnd: undefined }), signed);
+  signed.copy(sig, 0, 4);
+  assert.equal(record("slh.sign", profile, { sk, m }, { sig }), undefined);
+  assert.equal(record("slh.sign", profile, { sk, m, addrnd: seeds.sk_prf }, { sig }).kind, "bytes");
+  assert.equal(record("slh.verify", profile, { pk, m, sig }, { valid: 1 }), undefined);
+  assert.equal(record("slh.verify", profile, { pk, m: pk, sig }, {}, "false"), undefined);
+  assert.deepEqual(record("slh.verify", profile, { pk, m, sig }, {}, "false"), { kind: "outcome", outcome: "completed" });
+  assert.equal(record("slh.verify", profile, { pk, m: pk, sig }, { valid: 1 }).member, "valid");
+  assert.throws(() => record("slh.verify", "TOY-SLH-NEW", { pk, m, sig }, { valid: 1 }), /no known profile/);
 });
 
 test("check: a transform is compared through sg_ntt as well", () => {

@@ -1,0 +1,7 @@
+// expect: invalid_copy
+namespace neg.secret_derive_copy
+
+@derive(Copy)
+linear struct Seed { cell: sanguine.dialysis.WholeBlood }
+
+pub fn main() {}

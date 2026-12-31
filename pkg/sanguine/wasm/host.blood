@@ -5,20 +5,10 @@ extern service Host {
     fn entropy(mut out: [u8]) -> i32 = "sg_host_entropy"
 }
 
-@derive(Copy)
-struct Unavailable { code: i32 }
-
-// Stands in for `sanguine.marrow.Marrow` until that service exists.
-service Marrow {
-    fn draw(mut out: [u8]) fails { Unavailable };
-}
-
-layer HostMarrow: Marrow needs { Host } {
-    fn draw(mut out: [u8]) fails { Unavailable } {
+/// The only source of random bytes in Live mode. It passes the bytes of the import on unchanged (WA-6).
+layer HostMarrow: sanguine.marrow.Marrow needs { Host } {
+    fn draw(_purpose: sanguine.marrow.Purpose, mut out: [u8]) fails { sanguine.marrow.Error } {
         let rc = Host.entropy(mut out)
-        if rc != 0i32 {
-            for i in 0..out.len() { out[i] = 0u8 }
-            fail Unavailable { code: rc }
-        }
+        sanguine.wasm.abi.check_entropy(rc, mut out)?
     }
 }

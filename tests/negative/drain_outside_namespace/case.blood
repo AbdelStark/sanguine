@@ -1,0 +1,7 @@
+// expect: unbound_name
+namespace neg.drain_outside_namespace
+
+pub fn main() {
+    let secret = sanguine.dialysis.WholeBlood.zeroed(32)
+    let bytes = sanguine.dialysis.drain(move secret)
+}

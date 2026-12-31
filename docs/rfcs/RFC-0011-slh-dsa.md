@@ -358,12 +358,12 @@ of the occupant's vectors and the fallback between them; if a byte-level referen
 convention is published, the occupant gets its own digit function through an amendment of that
 RFC and SLH-3 is unchanged.
 
-RISK (R-7): equality of this engine under the SHRINCS record with the stateless path of the
-pinned reference is established by inspection only. Resolution: test
-`shrincs.stateless_engine_crosscheck` of
+Risk R-7 was that this engine under the SHRINCS record differs from the stateless path of the
+pinned reference. Test `shrincs.stateless_engine_crosscheck` of
 [RFC-0012](RFC-0012-shrincs-baseline.md#stateless-component) calls this engine with that record
-on `M'` for each stateless reference vector and compares the output with the vector's signature
-after its indicator byte; if it fails, SHRINCS gets its own hash instantiation in this engine.
+on `M'` for one stateless reference vector and compares the output with the vector's signature
+after its indicator byte. They are equal. If a later change makes the test fail, SHRINCS gets its
+own hash instantiation in this engine.
 
 ### Verification
 
@@ -642,8 +642,9 @@ internal path. The Lean model runs the same in-scope cases.
 | `slhdsa.tamper` | Per `TOY-` record and per 128f set: a valid signature with one bit flipped in `R`, in a FORS secret value, in a FORS path node, and in the WOTS+ part and path of each hypertree layer; changed message; changed context | `false` |
 | `slhdsa.lengths` | Signature and public key one byte short and long | `SignatureLength`, `PublicKeyLength` from the constructors; `false` from `derand.verify` |
 | `slhdsa.modes` | `seal_deterministic` twice; `seal` with scripted `addrnd` equal to `PK.seed`; `seal` with another `addrnd` | Identical; identical to the deterministic signature; different `R`; all verify; draw log is `(SlhAddRnd, n)` or empty |
-| `slhdsa.sk.arbitrary` | `blood test --fuzz`: random bytes of length `4n` as secret key for two `TOY-` records | A signature of `sig_len` bytes; no trap |
-| `slhdsa.no_trap` | `blood test --fuzz`: arbitrary bytes to the constructors and to `derand.verify` | No trap (NT-1, SLH-6) |
+| `slhdsa.sk.arbitrary` | Zeros, ones and ten arbitrary keys of length `4n` for two `TOY-` records | A signature of `sig_len` bytes; no trap |
+| `slhdsa.sk.arbitrary.search` | `blood test --fuzz`: the same with arbitrary bytes for a SHA-2 record with two trees of height 1. The interpreter that runs the search has a step limit, which a signature of a `TOY-` record can exceed | As above |
+| `slhdsa.no_trap` | `blood test --fuzz`: arbitrary bytes to the constructors of four profiles, and to `derand.verify` with the `TOY-` records | No trap (NT-1, SLH-6) |
 | `slhdsa.workspace.wiped` | As `mlkem.workspace.wiped`, for the cores of `keygen`, `sign`, `verify` on `TOY-SLH-SHA2-16` | Every element of every field is zero |
 | `slhdsa.sizes` | `Encoding.sizes<P>()` for the twelve profiles | Equal to the parameter table |
 | `slhdsa.nonapproved.roundtrip` (slow) | `shrincs_stateless()` and the contract reference record: key generation, signing, verification | `true`; signature lengths 5,776 and 5,024 |

@@ -77,7 +77,43 @@ export function emits(suite, point) {
   }
 }
 
-const needsProfile = (point) => !/^(hash|ntt)\.|^mlkem\.sample_(ntt|cbd)$/.test(point);
+/** The transforms, the hash functions and the samplers of ML-KEM take no profile. */
+export const needsProfile = (point) => !/^(hash|ntt)\.|^mlkem\.sample_(ntt|cbd)$/.test(point);
+function u32(n) {
+  const b = Buffer.alloc(4);
+  b.writeUInt32LE(n);
+  return b;
+}
+
+/** An integer as `sg_trace_point` reads and writes it. */
+export function u64(n) {
+  const b = Buffer.alloc(8);
+  b.writeBigUInt64LE(BigInt(n));
+  return b;
+}
+
+/** The members in ascending order of their names, each with its length before it. The value of an absent member is `undefined`. */
+export const frame = (members) =>
+  Buffer.concat(Object.keys(members).sort().flatMap((name) => {
+    if (members[name] === undefined) return [u32(0xffffffff)];
+    const value = typeof members[name] === "number" ? u64(members[name]) : members[name];
+    return [u32(value.length), value];
+  }));
+
+/** The members with these names in the framed output of a point. */
+export function unframe(names, bytes) {
+  const members = {};
+  let at = 0;
+  for (const name of [...names].sort()) {
+    const length = at + 4 <= bytes.length ? bytes.readUInt32LE(at) : Infinity;
+    if (at + 4 + length > bytes.length) throw new CannotRun("the module wrote a malformed record");
+    members[name] = bytes.subarray(at + 4, at + 4 + length);
+    at += 4 + length;
+  }
+  if (at !== bytes.length) throw new CannotRun("the module wrote a malformed record");
+  return members;
+}
+
 const isHex = (text) => /^([0-9a-f]{2})*$/.test(text);
 const isObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 

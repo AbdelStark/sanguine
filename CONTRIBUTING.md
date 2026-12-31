@@ -14,7 +14,7 @@ Pinned tools: Blood 0.0.27 (`workspace.blood`), Lean 4.37.0 (`spec/lean-toolchai
 blood pkg fetch     # locked packages; needed once
 blood check
 blood lint
-blood test
+blood test --skip-tag slow   # the slow tests take minutes and want --release
 node --test '.github/scripts/*.test.mjs' 'tools/pins/*.test.mjs' 'tests/gates/*.test.mjs'
 (cd spec && lake build --wfail)     # every warning is an error
 spec/.lake/build/bin/sanguine-spec golden --out vectors/golden   # after a change of the models
@@ -33,7 +33,9 @@ Gates are scripts under `tools/gate/`. Each prints one violation per line as `pa
 | Gate | What it checks |
 |---|---|
 | `tools/gate/negative` | Every program under `tests/negative/` is rejected with its expected diagnostic |
-| `tools/gate/layering` | The folders of the library depend on each other only as `tools/gate/layering.rules` permits, tests included; tiers 0 and 1 use no service. A new folder needs a line in that file |
+| `tools/gate/layering` | The folders of the library depend on each other only as `tools/gate/layering.rules` permits, tests included; tiers 0 and 1 use no service. A refused input goes through `fail Assay.reject(why)`, in `pulse` and `clot` only. A new folder needs a line in that file |
+| `tools/gate/signatures` | The type bounds, `needs` and `fails` of every public function of `marrow`, `pulse`, `clot`, `assay` and `dialysis` equal its row in `tools/gate/signatures.expected`, a copy of the capability rows of section 02. A new function needs a row in both |
+| `tools/gate/visibility` | The signing kernels in `tools/gate/visibility.private` exist and are `priv`, a namespace is opened in its own folder only, and `VeinState.enroll` is called by key generation only. The exceptions are in `visibility.bridges` and `visibility.allow`, each with a reason |
 | `tools/gate/division` | No `/` or `%` in the non-test files of `ntt`, `mlkem` and `mldsa`, except on public operands listed with a reason in `tools/gate/division.allow` |
 | `tools/gate/zero-unsafe` | No unsafe code, foreign bindings or undeclared capabilities; `std.crypto` only in tests; the wipe primitive only in `dialysis`; a volatile store in the generated code of every sink. The capability table is `tools/gate/zero-unsafe.caps` |
 | `tools/gate/spec-lock` | The two labels of the [specification lock](#specification-lock) match the changed paths |

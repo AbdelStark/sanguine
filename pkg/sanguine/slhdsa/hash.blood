@@ -1,0 +1,141 @@
+namespace sanguine.slhdsa.derand
+
+// The functions of FIPS 205 sections 4.4 and 11. The family and `n` choose the instantiation: section 11.1 for Shake,
+// section 11.2.1 for Sha2 with `n = 16` and section 11.2.2 for Sha2 with a larger `n`.
+
+// What every hash of one call begins with. In the Sha2 family the seed and its padding fill exactly one block, so a hash
+// starts from a copy of the state after that block.
+priv struct Seeded { pk_seed: Vec<u8>, sha256: sanguine.hash.Sha256, sha512: sanguine.hash.Sha512 }
+
+priv fn seeded(pk_seed: [u8]) -> Seeded {
+    let (sha256, sha512) = (sanguine.hash.Sha256.new(), sanguine.hash.Sha512.new())
+    let zeros = [0u8; 112]
+    sanguine.hash.Sha256.update(mut sha256, pk_seed)
+    sanguine.hash.Sha256.update(mut sha256, zeros[..64 - pk_seed.len()])
+    sanguine.hash.Sha512.update(mut sha512, pk_seed)
+    sanguine.hash.Sha512.update(mut sha512, zeros[..128 - pk_seed.len()])
+    Seeded { pk_seed: pk_seed.to_vec(), sha256, sha512 }
+}
+
+// `F`, for a message of `n` bytes.
+priv fn hash_f(params: sanguine.slhdsa.Params, s: Seeded, adrs: sanguine.slhdsa.Adrs, m1: [u8], mut out: [u8]) requires m1.len() == params.n && out.len() == params.n { tweaked(params, s, adrs, m1, false, mut out) }
+
+// `PRF`. It gives secret values at any address, so it stays private (OT-1).
+priv fn prf(params: sanguine.slhdsa.Params, s: Seeded, sk_seed: [u8], adrs: sanguine.slhdsa.Adrs, mut out: [u8]) requires sk_seed.len() == params.n && out.len() == params.n { tweaked(params, s, adrs, sk_seed, false, mut out) }
+
+// `H`, for two nodes.
+priv fn hash_h(params: sanguine.slhdsa.Params, s: Seeded, adrs: sanguine.slhdsa.Adrs, m2: [u8], mut out: [u8]) requires m2.len() == 2 * params.n && out.len() == params.n { tweaked(params, s, adrs, m2, true, mut out) }
+
+// `T_l`, for any number of nodes.
+priv fn hash_t(params: sanguine.slhdsa.Params, s: Seeded, adrs: sanguine.slhdsa.Adrs, m: [u8], mut out: [u8]) requires out.len() == params.n { tweaked(params, s, adrs, m, true, mut out) }
+
+// `wide` is set for `H` and `T_l`, which use SHA-512 if `n` is above 16.
+priv fn tweaked(params: sanguine.slhdsa.Params, s: Seeded, adrs: sanguine.slhdsa.Adrs, m: [u8], wide: bool, mut out: [u8]) {
+    if params.family == .Shake {
+        let full = [0u8; 32]
+        sanguine.slhdsa.Adrs.write_full(adrs, mut full)
+        let xof = sanguine.hash.Shake256.new()
+        sanguine.hash.Shake256.absorb(mut xof, s.pk_seed)
+        sanguine.hash.Shake256.absorb(mut xof, full)
+        sanguine.hash.Shake256.absorb(mut xof, m)
+        sanguine.hash.Shake256.squeeze(mut xof, mut out)
+        sanguine.hash.Shake256.wipe(mut xof)
+        return
+    }
+    let compressed = [0u8; 22]
+    sanguine.slhdsa.Adrs.write_compressed(adrs, mut compressed)
+    if wide && params.n > 16 {
+        let h = sanguine.hash.Sha512.fork(s.sha512)
+        sanguine.hash.Sha512.update(mut h, compressed)
+        sanguine.hash.Sha512.update(mut h, m)
+        sanguine.hash.Sha512.finish_into(mut h, mut out)
+    } else {
+        let h = sanguine.hash.Sha256.fork(s.sha256)
+        sanguine.hash.Sha256.update(mut h, compressed)
+        sanguine.hash.Sha256.update(mut h, m)
+        sanguine.hash.Sha256.finish_into(mut h, mut out)
+    }
+}
+
+// `H_msg`. `mgf_seed` is the cell of the workspace, for the single input of MGF1.
+priv fn h_msg(params: sanguine.slhdsa.Params, r: [u8], pk_seed: [u8], pk_root: [u8], m: [u8], mut mgf_seed: [u8], mut digest: [u8])
+    requires r.len() == params.n && pk_seed.len() == params.n && pk_root.len() == params.n && mgf_seed.len() == 2 * params.n + 64 && digest.len() == params.m
+{
+    let n = params.n
+    if params.family == .Shake {
+        let xof = sanguine.hash.Shake256.new()
+        for part in [r, pk_seed, pk_root, m] { sanguine.hash.Shake256.absorb(mut xof, part) }
+        sanguine.hash.Shake256.squeeze(mut xof, mut digest)
+        sanguine.hash.Shake256.wipe(mut xof)
+        return
+    }
+    for i in 0..n {
+        mgf_seed[i] = r[i]
+        mgf_seed[n + i] = pk_seed[i]
+    }
+    if n == 16 {
+        let h = sanguine.hash.Sha256.new()
+        for part in [r, pk_seed, pk_root, m] { sanguine.hash.Sha256.update(mut h, part) }
+        sanguine.hash.Sha256.finish_into(mut h, mut mgf_seed[2 * n..2 * n + 32])
+        sanguine.hash.mgf1_sha256(mgf_seed[..2 * n + 32], mut digest)
+    } else {
+        let h = sanguine.hash.Sha512.new()
+        for part in [r, pk_seed, pk_root, m] { sanguine.hash.Sha512.update(mut h, part) }
+        sanguine.hash.Sha512.finish_into(mut h, mut mgf_seed[2 * n..])
+        sanguine.hash.mgf1_sha512(mgf_seed, mut digest)
+    }
+}
+
+// `PRF_msg`. It is keyed with a part of the secret key, so it stays private (OT-1).
+priv fn prf_msg(params: sanguine.slhdsa.Params, sk_prf: [u8], opt_rand: [u8], m: [u8], mut out: [u8])
+    requires sk_prf.len() == params.n && opt_rand.len() == params.n && out.len() == params.n
+{
+    if params.family == .Shake {
+        let xof = sanguine.hash.Shake256.new()
+        for part in [sk_prf, opt_rand, m] { sanguine.hash.Shake256.absorb(mut xof, part) }
+        sanguine.hash.Shake256.squeeze(mut xof, mut out)
+        sanguine.hash.Shake256.wipe(mut xof)
+    } else if params.n == 16 {
+        let mac = sanguine.hash.HmacSha256.new(sk_prf)
+        sanguine.hash.HmacSha256.update(mut mac, opt_rand)
+        sanguine.hash.HmacSha256.update(mut mac, m)
+        sanguine.hash.HmacSha256.finish_into(mut mac, mut out)
+    } else {
+        let mac = sanguine.hash.HmacSha512.new(sk_prf)
+        sanguine.hash.HmacSha512.update(mut mac, opt_rand)
+        sanguine.hash.HmacSha512.update(mut mac, m)
+        sanguine.hash.HmacSha512.finish_into(mut mac, mut out)
+    }
+}
+
+// FIPS 205 Algorithm 2, toInt, for at most 8 bytes.
+priv fn to_int(x: [u8]) -> u64 requires x.len() <= 8 {
+    let total = 0u64
+    for b in x { total = (total << 8) | b.to_u64() }
+    total
+}
+
+// FIPS 205 Algorithm 3, toByte: `x` in `out.len()` bytes, the high byte first.
+priv fn to_byte(x: u64, mut out: [u8]) {
+    let rest = x
+    for i in 0..out.len() {
+        out[out.len() - 1 - i] = rest.to_u8()
+        rest = rest >> 8
+    }
+}
+
+// FIPS 205 Algorithm 4, base_2b: the digits of `b` bits of `x`. Bytes that `x` does not have count as zero (SLH-3).
+priv fn base_2b(x: [u8], b: u64, mut digits: [u32]) requires b >= 1 && b <= 16 {
+    // `total` holds the bits that are read and not yet used.
+    let (at, bits, total) = (0u64, 0u64, 0u64)
+    for i in 0..digits.len() {
+        while bits < b {
+            total = (total << 8) | (if at < x.len() { x[at].to_u64() } else { 0 })
+            at = at + 1
+            bits = bits + 8
+        }
+        bits = bits - b
+        digits[i] = (total >> bits).to_u32()
+        total = total & ((1u64 << bits) - 1)
+    }
+}

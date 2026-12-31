@@ -1,0 +1,164 @@
+namespace sanguine.mldsa.derand
+
+struct SignRecord { set: u64, zero_rnd: bool, iterations: u64, sig: str }
+
+// Outputs of `Sanguine.MlDsa.signInternal` with the key of the seed 00 01 .. 1f, the message 00 01 .. 64 and `rnd` of 32
+// zero bytes or 00 01 .. 1f. `iterations` is the least bound with which the loop of the model ends. The signature is given
+// by its SHA-256.
+fn sign_records() -> Vec<SignRecord> {
+    [
+        SignRecord { set: 0, zero_rnd: true, iterations: 6, sig: "da125532d3a99b4199dc8114dc15636d91f2e11145d02d3f7343b00d2e58eca2" },
+        SignRecord { set: 0, zero_rnd: false, iterations: 2, sig: "d620f04bac9d7a122d674e2bc6db51331a0bbf7045a2d6ff9b45aab5aa5cb36a" },
+        SignRecord { set: 1, zero_rnd: true, iterations: 19, sig: "27a04ae8cc524fbdbd15f91de9bcdc86b293cc98bb1977f02825905d41e7b6ef" },
+        SignRecord { set: 1, zero_rnd: false, iterations: 3, sig: "5f9ed21943a288eb43f99cac60223df6248e9a74b0f4007bc6cb07adc818dfc1" },
+        SignRecord { set: 2, zero_rnd: true, iterations: 6, sig: "1b40d82ab14f7201a382d715f3cc4c58134548f7699d4e0a5b140ac554d272cd" },
+        SignRecord { set: 2, zero_rnd: false, iterations: 10, sig: "7b96327985f4bf995021606177a89fa921bf81204db63cf201e9546d4cae0f9c" },
+    ]
+}
+
+fn rnd_of(v: SignRecord) -> Vec<u8> { if v.zero_rnd { Vec.filled<u8>(32, 0u8) } else { counting(32) } }
+
+fn secret_key(p: sanguine.mldsa.Params) -> Vec<u8> fails { sanguine.Fault } {
+    let (pk, sk) = key_buffers(p)
+    keygen(p, counting(32), mut pk, mut sk)?
+    sk
+}
+
+fn sig_buffer(p: sanguine.mldsa.Params) -> Vec<u8> { junk(sanguine.mldsa.Params.sig_len(p)) }
+
+test "mldsa.sign.records: the signatures equal those of the model for each parameter set" {
+    let lengths: [u64; 3] = [2420, 3309, 4627]
+    for v in sign_records() {
+        let p = sets()[v.set]
+        let sig = sig_buffer(p)
+        sign(p, secret_key(p)?, counting(101), rnd_of(v), mut sig)?
+        assert sig.len() == lengths[v.set] && hash_of(sig) == v.sig
+    }
+}
+
+test "mldsa.fault.boundary.sign: signing takes as many iterations as the model, and fails with one less" {
+    for v in sign_records() {
+        let p = sets()[v.set]
+        let sk = secret_key(p)?
+        let (good, bad) = (sig_buffer(p), sig_buffer(p))
+        let limits = standard_limits()
+        limits.sign_iterations = v.iterations
+        sign_core(p, sk, counting(101), rnd_of(v), mut good, limits)?
+        assert hash_of(good) == v.sig
+        limits.sign_iterations = v.iterations - 1
+        assert (try sign_core(p, sk, counting(101), rnd_of(v), mut bad, limits)) == .Err(.LoopBound { site: .MlDsaSignLoop })
+        assert all_zero(bad)
+    }
+}
+
+// Signatures of the model for ML-DSA-44. The inputs were searched, so that the loop meets the candidate that the second
+// column names. A bound that is wrong by one gives another signature.
+test "mldsa.sign.borders: a candidate exactly at a bound is treated as in the model" {
+    let rows: [(u64, str, str); 4] = [
+        (84, "norm of z equal to gamma1 - beta", "24bc29f74c117a7ece0a9f22c35c8b379a28652d13404cb338ae0a821555e112"),
+        (35, "norm of z equal to gamma1 - beta - 1", "97bbead83e6dc670b5a3e44d18438f51c14e59b369159a53d5c31fd9780270cd"),
+        (348, "norm of r0 equal to gamma2 - beta - 1", "a0cba0ac94255138f320a2f9a1474fe670c6a1358f0da40a2989a5e17deedb65"),
+        (277, "omega ones in the hint", "6079366fa1a935a32409436350e6e88bf8f9ff407ef3251e2fbf9f357cf491d4"),
+    ]
+    let p = sanguine.mldsa.ml_dsa_44()
+    let sk = secret_key(p)?
+    for (n, _, want) in rows {
+        let rnd = Vec.filled<u8>(32, 0u8)
+        rnd[0] = n.to_u8()
+        rnd[1] = (n >> 8).to_u8()
+        let sig = sig_buffer(p)
+        sign(p, sk, counting(101), rnd, mut sig)?
+        assert hash_of(sig) == want
+    }
+}
+
+// No random key and message reach the check of the norm of `c t0`. The challenge `c` does not depend on `t0`, so this key
+// has a `t0` made for the first candidate that passes line 23: the coefficient 0 of `c t0` is 39 * 4095, and the hint is
+// small. The model rejects the candidate. It gives another signature if that check is taken out of it.
+test "mldsa.sign.t0_norm: a candidate whose only fault is the norm of c t0 is rejected" {
+    let p = sanguine.mldsa.ml_dsa_44()
+    let c = fresh(1)
+    sample_in_ball(p, std.enc.hex_decode_vec("222065242244ebe9365e50f505e7ea55245161bd046e50f3c9efd34c12c74aa6") ?? [], mut c)?
+    let t0 = Vec.filled<i32>(1024, 0i32)
+    t0[0] = sanguine.ntt.residue_8380417(4095 * sanguine.ntt.center_8380417(c[0]))
+    for i in 1u64..256 { t0[i] = sanguine.ntt.residue_8380417(-4095 * sanguine.ntt.center_8380417(c[256 - i])) }
+    let sk = secret_key(p)?
+    let n = sk.len() - 4 * 416
+    let _ = pack_vector(t0, T0_A, T0_B, mut sk, n)
+    assert hash_of(sk) == "641d7197eb051bc9705ebfdf3f8360979708940dcc4152e1d7940f0032fa2a10"
+    let sig = sig_buffer(p)
+    sign(p, sk, counting(101), counting(32), mut sig)?
+    assert hash_of(sig) == "583b54186f28972db04ead2def05aebae06d88fa5a467e63ca348f5fae34799f"
+}
+
+test "mldsa.fault.sites.sign: each bound that signing can reach is named, and the signature is zero" {
+    for p in sets() {
+        let sk = secret_key(p)?
+        for n in 0u64..3 {
+            let limits = standard_limits()
+            let site = match n {
+                0 => { limits.sign_iterations = 0; sanguine.Site.MlDsaSignLoop },
+                1 => { limits.rej_ntt_poly = 765; sanguine.Site.MlDsaRejNttPoly },
+                _ => { limits.sample_in_ball = 7 + p.tau; sanguine.Site.MlDsaSampleInBall },
+            }
+            let sig = sig_buffer(p)
+            assert (try sign_core(p, sk, counting(101), counting(32), mut sig, limits)) == .Err(.LoopBound { site })
+            assert all_zero(sig)
+        }
+    }
+}
+
+test "mldsa.norm: the mask is set from the bound on, for both signs and in every place" {
+    for bound in [95232u64 - 78, 131072 - 78, 524288 - 196, 261888] {
+        let b = bound.to_i32()
+        for at in [0u64, 100, 255] {
+            for (x, want) in [(b - 1, 0i32), (b, -1), (b + 1, -1), (1 - b, 0), (-b, -1), (4190208, -1), (-4190208, -1), (0, 0)] {
+                let w = Vec.filled<i32>(256, 0i32)
+                w[at] = sanguine.ntt.residue_8380417(x)
+                assert norm_mask(w, bound) == want
+            }
+        }
+    }
+}
+
+test "mldsa.sign.any_key: any bytes of the right length as a key give a signature or the fault of the loop" {
+    for p in sets() {
+        let n = sanguine.mldsa.Params.sk_len(p)
+        for sk in [any_bytes(150, n), Vec.filled<u8>(n, 0u8), Vec.filled<u8>(n, 0xffu8)] {
+            let sig = sig_buffer(p)
+            let outcome = try sign(p, sk, counting(10), counting(32), mut sig)
+            assert outcome is .Ok(_) || (outcome == .Err(.LoopBound { site: .MlDsaSignLoop }) && all_zero(sig))
+        }
+    }
+}
+
+// One round of the loop and the smallest set, so that the search does many keys. The other sets are in the test above.
+test "mldsa.sk.malformed.search: an arbitrary secret key gives a signature or the fault of the loop" (seed: u64, mut t: std.Tape) {
+    let p = sanguine.mldsa.ml_dsa_44()
+    let len = sanguine.mldsa.Params.sk_len(p)
+    let sk = match t.pick(3) { 0 => Vec.filled<u8>(len, 0u8), 1 => Vec.filled<u8>(len, 0xffu8), _ => std.rand.stream_bytes(t.pick_any(), len) }
+    for _ in 0..t.pick(8) { sk[t.pick(len)] = t.pick(256).to_u8() }
+    let (sig, limits) = (sig_buffer(p), standard_limits())
+    limits.sign_iterations = 1
+    let outcome = try sign_core(p, sk, counting(10), counting(32), mut sig, limits)
+    assert outcome is .Ok(_) || (outcome == .Err(.LoopBound { site: .MlDsaSignLoop }) && all_zero(sig))
+}
+
+test "mldsa.workspace.wiped.sign: signing leaves nothing in the workspace after the wipe" {
+    for p in sets() {
+        let sk = secret_key(p)?
+        let sig = sig_buffer(p)
+        let w = new_workspace(p)
+        let made = try sign_body(p, sk, counting(101), counting(32), mut w, mut sig, standard_limits())
+        let before = zero_fields(w)
+        wipe(mut w)
+        let after = zero_fields(w)
+        destroy(move w)
+        assert made is .Ok(_)
+        // Signing uses every field but `t1` and the last one.
+        let want = Vec.filled<bool>(21, false)
+        want[4] = true
+        want[20] = true
+        assert before == want && after == Vec.filled<bool>(21, true)
+    }
+}

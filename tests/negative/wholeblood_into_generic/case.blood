@@ -1,0 +1,7 @@
+// expect: type_argument
+namespace neg.wholeblood_into_generic
+
+// Without a bound, `T` may be dropped here.
+fn swallow<T>(move value: T) {}
+
+pub fn main() { swallow(sanguine.dialysis.WholeBlood.zeroed(32)) }

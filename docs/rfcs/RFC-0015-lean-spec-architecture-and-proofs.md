@@ -488,7 +488,7 @@ theorem shrincs_leaf_select_injective (p : LeafParams) (s : Structure) (hs : s.V
 | `leafSelect p s c` | BIP-363 `shrincs_sf_leaf_select`: the `(index, height)` of the leaf for counter `c`, as tabulated in [03 — Data model](../spec/03-data-model.md#shrincs-encodings). It selects none for a structure that is not valid, as `leaf_select` of [RFC-0012](RFC-0012-shrincs-baseline.md) does |
 | `capacity s` | Number of leaves: `depth + 1` for the unbalanced shape, `2^depth` for the balanced shape. It is the capacity `marrow.keygen_vein` enrols with |
 | `s.Valid p` | Depth 1 to `treeHeight` for the unbalanced shape and 1 to `balancedMaxDepth` for the balanced shape: 255 and 32 in the BIP. The narrower policy constant `BXMSS_ACCEPTED_DEPTH` is a facade rule and does not appear in the model |
-| `LeafParams` | The two fields the statements need, `treeHeight` and `balancedMaxDepth`. They are a record of their own, which `Shrincs.Params` extends when the full parameter record arrives in `v0.1-M5` |
+| `LeafParams` | The two fields the statements need, `treeHeight` and `balancedMaxDepth`. They are a record of their own, which `Shrincs.Params` extends |
 
 Where the order of tests matters, the model fixes it as the table of RFC-0013 does: `enroll`
 tests an existing record first, then capacity 0, then the armed write failure, so a refused

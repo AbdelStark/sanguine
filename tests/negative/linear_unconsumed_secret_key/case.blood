@@ -1,0 +1,6 @@
+// expect: linear_not_consumed
+namespace neg.linear_unconsumed_secret_key
+
+fn forget(move key: sanguine.pulse.SecretKey<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlKem>>) {}
+
+pub fn main() {}

@@ -1,0 +1,200 @@
+namespace sanguine.assay.harness
+
+// What the trace points ask of the facade: the reason of a refusal, and the draws of an operation.
+
+priv enum Question {
+    // Whether the constructors accept these inputs. The name of a refusal is that of its variant.
+    Signature { pk: Vec<u8>, sig: Vec<u8> }
+    EncapsulationKey { ek: Vec<u8> }
+    Decapsulation { dk: Vec<u8>, c: Vec<u8> }
+    // One operation under a script.
+    Draws { op: str, script: Vec<(sanguine.marrow.Purpose, u64)> }
+}
+
+// The draws, or the name of another result. `.None` for a name that is no profile.
+priv fn ask_facade(profile: str, question: Question) -> Option<Result<Vec<(sanguine.marrow.Purpose, u64)>, str>> {
+    match profile {
+        "ML-KEM-512" => .Some(kem_facade<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.MlKem>>(question)),
+        "ML-KEM-768" => .Some(kem_facade<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlKem>>(question)),
+        "ML-KEM-1024" => .Some(kem_facade<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.MlKem>>(question)),
+        "ML-DSA-44" => .Some(signature_facade<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(question)),
+        "ML-DSA-65" => .Some(signature_facade<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(question)),
+        "ML-DSA-87" => .Some(signature_facade<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(question)),
+        "SLH-DSA-SHA2-128s" => .Some(signature_facade<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S>>(question)),
+        "SLH-DSA-SHA2-128f" => .Some(signature_facade<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F>>(question)),
+        "SLH-DSA-SHA2-192s" => .Some(signature_facade<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S>>(question)),
+        "SLH-DSA-SHA2-192f" => .Some(signature_facade<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F>>(question)),
+        "SLH-DSA-SHA2-256s" => .Some(signature_facade<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S>>(question)),
+        "SLH-DSA-SHA2-256f" => .Some(signature_facade<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F>>(question)),
+        "SLH-DSA-SHAKE-128s" => .Some(signature_facade<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeS>>(question)),
+        "SLH-DSA-SHAKE-128f" => .Some(signature_facade<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF>>(question)),
+        "SLH-DSA-SHAKE-192s" => .Some(signature_facade<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeS>>(question)),
+        "SLH-DSA-SHAKE-192f" => .Some(signature_facade<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF>>(question)),
+        "SLH-DSA-SHAKE-256s" => .Some(signature_facade<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeS>>(question)),
+        "SLH-DSA-SHAKE-256f" => .Some(signature_facade<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF>>(question)),
+        _ => .None,
+    }
+}
+
+// A question for the other family has no answer, and no record expects this name.
+priv const OTHER_FAMILY: str = "not an operation of this family"
+
+priv fn signature_facade<P: sanguine.pulse.Encoding + sanguine.pulse.Scheme + sanguine.clot.SigProfile + sanguine.clot.VerifyProfile>(question: Question) -> Result<Vec<(sanguine.marrow.Purpose, u64)>, str> {
+    match question {
+        .Signature { pk, sig } => signature_refusal<P>(pk, sig),
+        .Draws { op, script } => signature_draws<P>(op, script),
+        .EncapsulationKey { .. } => .Err(OTHER_FAMILY),
+        .Decapsulation { .. } => .Err(OTHER_FAMILY),
+    }
+}
+
+priv fn kem_facade<P: sanguine.pulse.Encoding + sanguine.pulse.Scheme + sanguine.pulse.KemProfile>(question: Question) -> Result<Vec<(sanguine.marrow.Purpose, u64)>, str> {
+    provide { sanguine.assay.Assay.Audit } {
+        try { match question {
+            .EncapsulationKey { ek } => { let _ = sanguine.pulse.PublicKey.from_bytes<P>(ek)? },
+            .Decapsulation { dk, c } => {
+                sanguine.pulse.SecretKey.retire(sanguine.pulse.SecretKey.from_bytes<P>(dk)?)
+                let _ = sanguine.pulse.Ciphertext.from_bytes<P>(c)?
+            },
+            .Draws { op, script } => return kem_draws<P>(op, script),
+            .Signature { .. } => return .Err(OTHER_FAMILY),
+        } } catch { sanguine.assay.Rejected { .. } => return .Err(drained()) }
+        .Ok([])
+    }
+}
+
+priv fn profile_of(r: Record) -> str { if r.profile is .Some(name) { name.clone() } else { "" } }
+
+priv fn expects_refusal(r: Record) -> bool { if r.expect is .Some(name) { name != "false" } else { false } }
+
+priv fn signature_refusal<P: sanguine.pulse.Encoding + sanguine.clot.VerifyProfile>(pk: [u8], sig: [u8]) -> Result<Vec<(sanguine.marrow.Purpose, u64)>, str> {
+    provide { sanguine.assay.Assay.Audit } {
+        try {
+            let _ = sanguine.pulse.PublicKey.from_bytes<P>(pk)?
+            let _ = sanguine.clot.Signature.from_bytes<P>(sig)?
+            .Ok([])
+        } catch { sanguine.assay.Rejected { .. } => .Err(drained()) }
+    }
+}
+
+// The name of the variant in the log. A log without exactly one entry gives a name that no record expects.
+priv fn drained() -> str needs { sanguine.assay.Assay.AuditControl } {
+    let log = sanguine.assay.Assay.AuditControl.drain()
+    if log.len() == 1 { "${log[0]}".split(" ")[0].replace("Rejection.", "") } else { "refusals: ${log.len()}" }
+}
+
+// The secret key comes from the derivation, which draws nothing. The public key and the signature are fillers.
+priv fn signature_draws<P: sanguine.pulse.Encoding + sanguine.pulse.Scheme + sanguine.clot.SigProfile + sanguine.clot.VerifyProfile>(op: str, script: Vec<(sanguine.marrow.Purpose, u64)>) -> Result<Vec<(sanguine.marrow.Purpose, u64)>, str> {
+    let s = sanguine.pulse.Encoding.sizes<P>()
+    provide { sanguine.marrow.Marrow.KatReplay, sanguine.assay.Assay.Strict } {
+        feed(script)
+        try { match op {
+            "keygen" => {
+                let (sk, _) = sanguine.marrow.keygen<P>()?
+                sanguine.pulse.SecretKey.retire(move sk)
+            },
+            "verify" => {
+                let (pk, sig) = (sanguine.pulse.PublicKey.from_bytes<P>(Vec.filled<u8>(s.public_key, 0x5au8))?, sanguine.clot.Signature.from_bytes<P>(Vec.filled<u8>(s.signature_max, 0x5au8))?)
+                let _ = sanguine.clot.verify(pk, [1, 2, 3], sanguine.clot.Context.empty(), sig)
+            },
+            _ => {
+                let (sk_bytes, pk_bytes) = (Vec.filled<u8>(s.secret_key, 0u8), Vec.filled<u8>(s.public_key, 0u8))
+                sanguine.pulse.Scheme.derive<P>(Vec.filled<u8>(s.seed, 0x5au8), mut sk_bytes, mut pk_bytes)?
+                let sk = sanguine.pulse.SecretKey.from_bytes<P>(sk_bytes)?
+                defer { sanguine.pulse.SecretKey.retire(move sk) }
+                let _ = if op == "seal" { sanguine.clot.seal(sk, [1, 2, 3], sanguine.clot.Context.empty())? } else { sanguine.clot.seal_deterministic(sk, [1, 2, 3], sanguine.clot.Context.empty())? }
+            },
+        } } catch {
+            sanguine.marrow.Error.Exhausted { wanted, left } => return .Err("draws: $wanted bytes wanted, $left left"),
+            sanguine.marrow.Error.Mismatch { wanted, scripted } => return .Err("draws: $wanted wanted, $scripted scripted"),
+            sanguine.marrow.Error.Unavailable { .. } => return .Err("draws: no entropy"),
+            sanguine.Fault.LoopBound { .. } => return .Err("fault"),
+            sanguine.Fault.GrindExhausted => return .Err("fault"),
+            sanguine.assay.Rejected { .. } => return .Err("refused"),
+        }
+        logged()
+    }
+}
+
+priv fn feed(script: Vec<(sanguine.marrow.Purpose, u64)>) needs { sanguine.marrow.Marrow.ReplayControl } {
+    for (purpose, len) in script { sanguine.marrow.Marrow.ReplayControl.feed(purpose, Vec.filled<u8>(len, 0x5au8)) }
+}
+
+priv fn logged() -> Result<Vec<(sanguine.marrow.Purpose, u64)>, str> needs { sanguine.marrow.Marrow.ReplayControl } {
+    let (out, offset) = (Vec.new<(sanguine.marrow.Purpose, u64)>(), 0u64)
+    for d in sanguine.marrow.Marrow.ReplayControl.log() {
+        if d.offset != offset { return .Err("draws: an offset is not the sum of the lengths before it") }
+        offset = offset + d.len
+        out.push((d.purpose, d.len))
+    }
+    let left = sanguine.marrow.Marrow.ReplayControl.remaining()
+    if left != 0 { return .Err("draws: $left bytes are left") }
+    .Ok(out)
+}
+
+// ML-KEM checks its keys, so the pair comes from the derivation, which draws nothing.
+priv fn kem_draws<P: sanguine.pulse.Encoding + sanguine.pulse.Scheme + sanguine.pulse.KemProfile>(op: str, script: Vec<(sanguine.marrow.Purpose, u64)>) -> Result<Vec<(sanguine.marrow.Purpose, u64)>, str> {
+    let s = sanguine.pulse.Encoding.sizes<P>()
+    provide { sanguine.marrow.Marrow.KatReplay, sanguine.assay.Assay.Strict } {
+        feed(script)
+        try {
+            if op == "keygen" {
+                let (dk, _) = sanguine.marrow.keygen<P>()?
+                sanguine.pulse.SecretKey.retire(move dk)
+            } else {
+                let (dk_bytes, ek_bytes) = (Vec.filled<u8>(s.secret_key, 0u8), Vec.filled<u8>(s.public_key, 0u8))
+                sanguine.pulse.Scheme.derive<P>(Vec.filled<u8>(s.seed, 0x5au8), mut dk_bytes, mut ek_bytes)?
+                if op == "transfuse" {
+                    let (_, secret) = sanguine.pulse.transfuse(sanguine.pulse.PublicKey.from_bytes<P>(ek_bytes)?)?
+                    sanguine.pulse.SharedSecret.retire(move secret)
+                } else {
+                    let dk = sanguine.pulse.SecretKey.from_bytes<P>(dk_bytes)?
+                    defer { sanguine.pulse.SecretKey.retire(move dk) }
+                    sanguine.pulse.SharedSecret.retire(sanguine.pulse.absorb(dk, sanguine.pulse.Ciphertext.from_bytes<P>(Vec.filled<u8>(s.ciphertext, 0x5au8))?)?)
+                }
+            }
+        } catch {
+            sanguine.marrow.Error.Exhausted { wanted, left } => return .Err("draws: $wanted bytes wanted, $left left"),
+            sanguine.marrow.Error.Mismatch { wanted, scripted } => return .Err("draws: $wanted wanted, $scripted scripted"),
+            sanguine.marrow.Error.Unavailable { .. } => return .Err("draws: no entropy"),
+            sanguine.Fault.LoopBound { .. } => return .Err("fault"),
+            sanguine.Fault.GrindExhausted => return .Err("fault"),
+            sanguine.assay.Rejected { .. } => return .Err("refused"),
+        }
+        logged()
+    }
+}
+
+pub fn draws_binding() -> Binding { Binding { point: "marrow.draws", run: .Record({ r => try { draws_point(r)? } }) } }
+
+// The codes of RFC-0005, from 1.
+priv const PURPOSES: [sanguine.marrow.Purpose; 11] = [.MlKemD, .MlKemZ, .MlKemM, .MlDsaXi, .MlDsaRnd, .SlhSkSeed, .SlhSkPrf, .SlhPkSeed, .SlhAddRnd, .ShrincsSeed, .ShrincsOptRand]
+
+// The script comes from the draws that the record expects.
+priv fn draws_point(r: Record) -> Found fails { BadRecord } {
+    let (name, op) = (profile_of(r), token_at(r, "op")?)
+    let operations: Vec<str> = if name.starts_with("ML-KEM-") { ["keygen", "transfuse", "absorb"] } else { ["keygen", "seal", "seal_deterministic", "verify"] }
+    if !operations.any({ known => known == op }) { fail BadRecord { message: "$name has no operation $op" } }
+    let script: Vec<(sanguine.marrow.Purpose, u64)> = []
+    for m in r.output { if m.1 is .Bytes(bytes) {
+        if bytes.len() % 8 != 0 { fail BadRecord { message: "out.draws has ${bytes.len()} bytes, not 8 for each draw" } }
+        let words = std.bytes.Reader.new(bytes)
+        for _ in 0..bytes.len() / 8 {
+            let (code, len) = ((words.u32_be() ?? 0).to_u64(), (words.u32_be() ?? 0).to_u64())
+            if code == 0 || code > PURPOSES.len() || len > 64 { fail BadRecord { message: "out.draws has the draw $code of $len bytes" } }
+            script.push((PURPOSES[code - 1], len))
+        }
+    } }
+    let .Some(answered) = ask_facade(name, .Draws { op, script }) else { fail BadRecord { message: "marrow.draws does not know the profile $name" } }
+    match answered {
+        .Err(outcome) => Found.Outcome(outcome.clone()),
+        .Ok(draws) => {
+            let out: Vec<u8> = []
+            for (purpose, len) in draws {
+                out.push_u32_be(((PURPOSES.find_index { p => p == purpose } ?? 0) + 1).to_u32())
+                out.push_u32_be(len.to_u32())
+            }
+            one_member("draws", out)
+        }
+    }
+}

@@ -1,0 +1,7 @@
+Package {
+    name: "neg.kem_on_signature_profile"
+    version: "0.0.0"
+    entry: "neg.kem_on_signature_profile.main"
+    caps: []
+    deps: [Dep { name: "sanguine" }]
+}

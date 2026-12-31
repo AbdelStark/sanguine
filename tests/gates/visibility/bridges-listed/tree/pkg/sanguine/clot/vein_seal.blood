@@ -1,0 +1,7 @@
+namespace sanguine.clot
+
+pub fn seal_vein() -> u64 { sanguine.shrincs.sign_stateful() }
+
+namespace sanguine.shrincs
+
+priv fn sign_stateful() -> u64 { sign_leaf() }

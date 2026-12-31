@@ -54,7 +54,7 @@ You need [Blood](https://github.com/anomalyco/blood) and a C compiler (Clang 16 
 ```sh
 git clone https://github.com/AbdelStark/sanguine && cd sanguine
 blood toolchain install 0.0.27 && blood pkg fetch
-blood test
+blood test --skip-tag slow
 ```
 
 Do not take a README's word for the hash functions. With Node.js 24, run them against the official NIST vectors (a download of about 91 MB, checked against a lock file):
@@ -88,16 +88,16 @@ std.sys.Stdio.write_out("${std.enc.hex_str(digest)}\n")?
 
 ## Status
 
-The foundations are in place. **No key exchange or signature scheme works in Blood yet.**
+ML-KEM, ML-DSA and SLH-DSA work in Blood. All official NIST cases that 0.1 covers pass: 240 of ML-KEM, 345 of ML-DSA and 792 of SLH-DSA. Every pull request runs them, except 168 slow signature cases of SLH-DSA, which so far run only by hand. The pre-hash mode and the external `mu` are not in 0.1, so their 726 cases are left out. **SHRINCS does not work in Blood yet.**
 
 | Part | Lean model | Blood |
 |---|---|---|
 | SHA-256, SHA-512, SHA3-256, SHA3-512, SHAKE, HMAC, MGF1 | Yes | Yes |
 | Ring arithmetic and NTT for ML-KEM and ML-DSA | Yes | Yes |
 | Linear secrets and wiping | | Yes |
-| ML-KEM-512, -768, -1024 (FIPS 203) | Yes | Not yet |
-| ML-DSA-44, -65, -87 (FIPS 204) | Not yet | Not yet |
-| SLH-DSA, 12 parameter sets (FIPS 205) | Not yet | Not yet |
+| ML-KEM-512, -768, -1024 (FIPS 203) | Yes | Yes |
+| ML-DSA-44, -65, -87 (FIPS 204) | Yes | Yes |
+| SLH-DSA, 12 parameter sets (FIPS 205) | Yes | Yes |
 | SHRINCS (draft BIP-363, version 0.2.0) | Signer state | Not yet |
 
 There are no benchmarks and no audit. The [issues](https://github.com/AbdelStark/sanguine/issues) and the [implementation tracker](docs/roadmap/IMPLEMENTATION.md) show what comes next.
@@ -114,7 +114,7 @@ flowchart LR
 ```
 
 - **Two sources of truth, neither of them the code.** The library has to match the traces of the Lean model and the official NIST vectors. A gate keeps changes to the model and to the library in separate pull requests, so nobody can move the target and the arrow at once.
-- **Entropy comes from the caller.** The WebAssembly module already asks its host for it. For the schemes it will be a service that a function names in its signature, so a test can provide fixed bytes to the same code.
+- **Entropy comes from the caller.** The WebAssembly module already asks its host for it. For the schemes it is a service that a function names in its signature, so a test can provide fixed bytes to the same code.
 - **Programs that must not compile are tests.** [tests/negative](tests/negative) holds code that reaches for randomness, the host or foreign functions without permission, each with the diagnostic it has to produce.
 
 Eight theorems are proved, about the **models**: both NTTs invert, ML-KEM decapsulation is deterministic and rejects implicitly, and the SHRINCS signer never uses a leaf twice, among others. They do not cover the Blood code, which only testing connects to the model.
@@ -123,7 +123,7 @@ Eight theorems are proved, about the **models**: both NTTs invert, ML-KEM decaps
 
 | Directory | Contents |
 |---|---|
-| `pkg/sanguine/` | The library: `hash`, `ntt`, `dialysis` (secrets), `pulse` (profiles), `mlkem`, `mldsa`, `slhdsa` and `shrincs` (parameter sets), `assay` (rejections, and the test harness in `assay/harness`), `wasm` |
+| `pkg/sanguine/` | The library: `hash`, `ntt`, `dialysis` (secrets), `marrow` (entropy), `pulse` (profiles), `clot` (signatures), `mlkem` (key exchange), `mldsa`, `slhdsa` and `shrincs` (parameter sets), `assay` (rejections, and the test harness in `assay/harness`), `wasm` |
 | `spec/` | Lean 4 models and proofs |
 | `vectors/` | Golden traces, and the lock file of the NIST vectors |
 | `tests/` | Programs that must not compile, and tests of the gates |
@@ -135,7 +135,7 @@ Eight theorems are proved, about the **models**: both NTTs invert, ML-KEM decaps
 ## Development
 
 ```sh
-blood check && blood lint && blood test
+blood check && blood lint && blood test --skip-tag slow
 (cd spec && lake build --wfail)
 ```
 

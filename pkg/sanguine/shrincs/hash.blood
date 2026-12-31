@@ -1,0 +1,113 @@
+namespace sanguine.shrincs
+
+// The stateful functions of BIP-363, section "Hash and Pseudorandom Functions", over SHA-256. Each output has 16 bytes,
+// except the one of `h_msg_sf`.
+
+// The types of the stateful addresses. The stateless ones are 0 to 6, so no input of one path is an input of the other
+// (SH-6).
+priv const WOTS_C_HASH: u32 = 16
+priv const WOTS_C_PK: u32 = 17
+priv const FXMSS_TREE: u32 = 18
+priv const WOTS_C_PRF: u32 = 21
+priv const WOTS_C_GRIND: u32 = 22
+
+// The layout is that of the compressed address of FIPS 205, with the height in the place of the layer.
+priv fn node_address(node: Leaf, kind: u32) -> sanguine.slhdsa.Adrs {
+    let at = sanguine.slhdsa.Adrs.set_tree_address(sanguine.slhdsa.Adrs.set_layer_address(sanguine.slhdsa.Adrs.zero(), node.height.to_u32()), node.index.to_u64())
+    sanguine.slhdsa.Adrs.set_type_and_clear(at, kind)
+}
+
+// `SF_WOTS_C_HASH`, at the hash index 0.
+priv fn chain_address(leaf: Leaf, chain: u32) -> sanguine.slhdsa.Adrs { sanguine.slhdsa.Adrs.set_chain_address(node_address(leaf, WOTS_C_HASH), chain) }
+
+// `SF_WOTS_C_PRF`. With the structure in the address, one seed gives unrelated one-time keys in two structures (SH-8).
+priv fn prf_address(leaf: Leaf, shape: u8, depth: u8, chain: u32) -> sanguine.slhdsa.Adrs {
+    let structure = (shape.to_u32() << 24) | (depth.to_u32() << 16)
+    sanguine.slhdsa.Adrs.set_chain_address(sanguine.slhdsa.Adrs.set_key_pair_address(node_address(leaf, WOTS_C_PRF), structure), chain)
+}
+
+// The state after the block `pk_seed || zeros(48)`, from which the tweakable hashes start.
+priv fn seeded(pk_seed: [u8]) -> sanguine.hash.Sha256 requires pk_seed.len() == HASH_BYTES {
+    let (state, zeros) = (sanguine.hash.Sha256.new(), [0u8; 48])
+    sanguine.hash.Sha256.update(mut state, pk_seed)
+    sanguine.hash.Sha256.update(mut state, zeros)
+    state
+}
+
+// `T_sf`, for the ends of all chains.
+priv fn t_sf(seed: sanguine.hash.Sha256, adrs: sanguine.slhdsa.Adrs, m: [u8], mut out: [u8]) requires out.len() == HASH_BYTES { tweaked(seed, adrs, m, mut out) }
+
+// `F`, for one value of a chain.
+priv fn f(seed: sanguine.hash.Sha256, adrs: sanguine.slhdsa.Adrs, m1: [u8], mut out: [u8]) requires m1.len() == HASH_BYTES && out.len() == HASH_BYTES { tweaked(seed, adrs, m1, mut out) }
+
+// `H`, for two nodes.
+priv fn h(seed: sanguine.hash.Sha256, adrs: sanguine.slhdsa.Adrs, m2: [u8], mut out: [u8]) requires m2.len() == 2 * HASH_BYTES && out.len() == HASH_BYTES { tweaked(seed, adrs, m2, mut out) }
+
+// `PRF`. It gives one-time material at any address, so it stays private (OT-1).
+priv fn prf(seed: sanguine.hash.Sha256, sk_seed: [u8], adrs: sanguine.slhdsa.Adrs, mut out: [u8]) requires sk_seed.len() == HASH_BYTES && out.len() == HASH_BYTES { tweaked(seed, adrs, sk_seed, mut out) }
+
+priv fn tweaked(seed: sanguine.hash.Sha256, adrs: sanguine.slhdsa.Adrs, m: [u8], mut out: [u8]) {
+    let (state, compressed) = (sanguine.hash.Sha256.fork(seed), [0u8; 22])
+    sanguine.slhdsa.Adrs.write_compressed(adrs, mut compressed)
+    sanguine.hash.Sha256.update(mut state, compressed)
+    sanguine.hash.Sha256.update(mut state, m)
+    sanguine.hash.Sha256.finish_into(mut state, mut out)
+}
+
+// `H_grind`. Only 10 bytes of the address enter, so one attempt is one compression.
+priv fn h_grind(seed: sanguine.hash.Sha256, leaf: Leaf, digest: [u8], counter: u32, mut out: [u8]) requires digest.len() == 32 && counter < 65536 && out.len() == HASH_BYTES {
+    let (state, compressed, tail) = (sanguine.hash.Sha256.fork(seed), [0u8; 22], [0u8; 10])
+    sanguine.slhdsa.Adrs.write_compressed(node_address(leaf, WOTS_C_GRIND), mut compressed)
+    tail[8] = (counter >> 8).to_u8()
+    tail[9] = counter.to_u8()
+    sanguine.hash.Sha256.update(mut state, compressed[..10])
+    sanguine.hash.Sha256.update(mut state, digest)
+    sanguine.hash.Sha256.update(mut state, tail)
+    sanguine.hash.Sha256.finish_into(mut state, mut out)
+}
+
+// `PRF_msg_sf`. The key is `sk_prf || 0xFF x 48`, so it is never the key of the stateless path. `block` is a cell of the
+// workspace, which wipes it. A part of the secret key is the HMAC key, so this stays private (OT-1).
+priv fn prf_msg_sf(sk_prf: [u8], pk_seed: [u8], leaf: Leaf, bound_message: [u8], mut block: [u8], mut out: [u8])
+    requires sk_prf.len() == HASH_BYTES && pk_seed.len() == HASH_BYTES && block.len() == 64 && out.len() == HASH_BYTES
+{
+    for i in 0..64 { block[i] = if i < HASH_BYTES { sk_prf[i] } else { 0xff } }
+    let (mac, position) = (sanguine.hash.HmacSha256.new(block), [0u8; 9])
+    leaf_bytes(leaf, mut position)
+    sanguine.hash.HmacSha256.update(mut mac, pk_seed)
+    sanguine.hash.HmacSha256.update(mut mac, position)
+    sanguine.hash.HmacSha256.update(mut mac, bound_message)
+    sanguine.hash.HmacSha256.finish_into(mut mac, mut out)
+}
+
+// `H_msg_sf`, 32 bytes. The leaf enters both hashes (SH-7).
+priv fn h_msg_sf(r: [u8], pk_seed: [u8], sf_root: [u8], leaf: Leaf, bound_message: [u8], mut digest: [u8])
+    requires r.len() == HASH_BYTES && pk_seed.len() == HASH_BYTES && sf_root.len() == HASH_BYTES && digest.len() == 32
+{
+    let (inner, outer, position) = (sanguine.hash.Sha256.new(), sanguine.hash.Sha256.new(), [0u8; 9])
+    leaf_bytes(leaf, mut position)
+    for part in [r, pk_seed, sf_root, position, bound_message] { sanguine.hash.Sha256.update(mut inner, part) }
+    sanguine.hash.Sha256.finish_into(mut inner, mut digest)
+    for part in [r, pk_seed, digest, position] { sanguine.hash.Sha256.update(mut outer, part) }
+    sanguine.hash.Sha256.finish_into(mut outer, mut digest)
+}
+
+// One byte of height and eight bytes of index: the first 9 bytes of an address.
+priv fn leaf_bytes(leaf: Leaf, mut out: [u8]) requires out.len() == 9 {
+    let compressed = [0u8; 22]
+    sanguine.slhdsa.Adrs.write_compressed(node_address(leaf, 0), mut compressed)
+    for i in 0..9 { out[i] = compressed[i] }
+}
+
+// `0x00 || len(ctx) || ctx || root || message`. The stateful path binds the stateless root, and the stateless path the
+// stateful one. All of it is public.
+priv fn bind_root(ctx: [u8], root: [u8], message: [u8]) -> Vec<u8> requires ctx.len() <= 255 && root.len() == HASH_BYTES {
+    let out = Vec.filled<u8>(2 + ctx.len() + HASH_BYTES + message.len(), 0u8)
+    out[1] = ctx.len().to_u8()
+    let at = 2u64
+    for part in [ctx, root, message] {
+        for i in 0..part.len() { out[at + i] = part[i] }
+        at = at + part.len()
+    }
+    out
+}

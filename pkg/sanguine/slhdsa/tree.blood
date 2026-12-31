@@ -1,0 +1,43 @@
+namespace sanguine.slhdsa.derand
+
+// Merkle trees without recursion, for XMSS and for FORS. The leaves come from left to right. The stack holds the roots of
+// the full subtrees that wait for their right neighbour, the highest first: at most `z + 1` nodes for a tree of height `z`
+// (SLH-8).
+
+// Ends the step of a leaf. `leaf` is its index in the whole tree and `t` its place in the subtree. The leaf is on top of
+// the stack, and `depth` counts the nodes with it. The address has the type of the tree. The result is the new depth.
+priv fn merge(params: sanguine.slhdsa.Params, seed: Seeded, adrs: sanguine.slhdsa.Adrs, leaf: u64, t: u64, depth: u64, mut stack: [u8], mut pair: [u8]) -> u64 {
+    let (n, top, height) = (params.n, depth, 0u64)
+    // The node on top is a right child as long as the bits of `t` are ones.
+    while (t >> height) & 1 == 1 {
+        height = height + 1
+        top = top - 1
+        for j in 0..2 * n { pair[j] = stack[n * (top - 1) + j] }
+        hash_h(params, seed, node_address(adrs, height, leaf >> height), pair, mut stack[n * (top - 1)..n * top])
+    }
+    top
+}
+
+// Replaces the leaf `node` with the root that follows from the authentication path.
+priv fn climb(params: sanguine.slhdsa.Params, seed: Seeded, adrs: sanguine.slhdsa.Adrs, leaf: u64, auth: [u8], height: u64, mut pair: [u8], mut node: [u8]) {
+    let n = params.n
+    for h in 0..height {
+        // An even node is the left child.
+        let left = (leaf >> h) & 1 == 0
+        for j in 0..n {
+            let (a, b) = (node[j], auth[n * h + j])
+            pair[j] = if left { a } else { b }
+            pair[n + j] = if left { b } else { a }
+        }
+        hash_h(params, seed, node_address(adrs, h + 1, leaf >> (h + 1)), pair, mut node)
+    }
+}
+
+priv fn node_address(adrs: sanguine.slhdsa.Adrs, height: u64, index: u64) -> sanguine.slhdsa.Adrs {
+    sanguine.slhdsa.Adrs.set_tree_index(sanguine.slhdsa.Adrs.set_tree_height(adrs, height.to_u32()), index.to_u32())
+}
+
+priv fn copy(from: [u8], mut to: [u8]) {
+    assert from.len() == to.len()
+    for i in 0..from.len() { to[i] = from[i] }
+}

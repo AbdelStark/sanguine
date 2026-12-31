@@ -28,6 +28,30 @@
       "cases": {"pr": 48, "nightly": 768}
     },
     {
+      "suite": "mldsa",
+      "seeds": [
+        "43c8d928e43072238bb888935d2904f8906456b40ea9b6ae91815628be4489b6",
+        "def9475ebec558712857ec9a02ddcf9d20785cb85841097e698cd270e81fe562"
+      ],
+      "cases": {"pr": 24, "nightly": 384}
+    },
+    {
+      "suite": "slhdsa",
+      "seeds": [
+        "969489513db4a033b9434cb1ca139136daeb9586cc4d2758517501de4c02f329",
+        "66be2d2fbf08f9b6df4f21c7dca8e20ae754c7d4873983ddf9ad411ed5cbc527"
+      ],
+      "cases": {"pr": 48, "nightly": 768}
+    },
+    {
+      "suite": "shrincs",
+      "seeds": [
+        "c988d4b0b52eb895c19428934dc2feb9447899c055041ee2f16b5032c7a0aa2c",
+        "2aaa0561c1aa64596fd72c8dee922679cd36127e6f8f36bda2289abce4be4b3a"
+      ],
+      "cases": {"pr": 4, "nightly": 32}
+    },
+    {
       "suite": "signer",
       "seeds": [
         "5193180fb5ab0d96d7a053269f319f2ce887f71ed1169d9bb6ad10192d33e988",

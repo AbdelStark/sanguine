@@ -1,0 +1,41 @@
+namespace sanguine.mldsa.derand
+
+/// FIPS 204 Algorithm 8, ML-DSA.Verify_internal, for the formatted message `m_prime`. It is total: for any bytes, of any
+/// length, the result is `true` or `false` (MD-5). A signature whose check reaches the bound of a sampler is not valid.
+pub fn verify(params: sanguine.mldsa.Params, pk: [u8], m_prime: [u8], sig: [u8]) -> bool { verify_core(params, pk, m_prime, sig, standard_limits()) }
+
+priv fn verify_core(params: sanguine.mldsa.Params, pk: [u8], m_prime: [u8], sig: [u8], limits: Limits) -> bool {
+    // FIPS 204 section 3.6.2.
+    if pk.len() != sanguine.mldsa.Params.pk_len(params) || sig.len() != sanguine.mldsa.Params.sig_len(params) { return false }
+    let w = new_workspace(params)
+    defer { destroy(move w) }
+    (try verify_body(params, pk, m_prime, sig, mut w, limits)) == .Ok(true)
+}
+
+// Every operand is public, so the branches are free.
+priv fn verify_body(params: sanguine.mldsa.Params, pk: [u8], m_prime: [u8], sig: [u8], mut w: Workspace, limits: Limits) -> bool fails { sanguine.Fault } {
+    pk_decode(params, pk, mut w.seeds[..32], mut w.t1)
+    if !sig_decode(params, sig, mut w.c_tilde, mut w.z, mut w.h) { return false }
+    if norm_mask(w.z, params.gamma1 - params.beta) != 0 { return false }
+    expand_a_core(params, w.seeds[..32], mut w.matrix, limits)?
+    sample_in_ball_core(params, w.c_tilde, mut w.c, limits)?
+    sanguine.ntt.forward_8380417(mut w.c)
+    sanguine.hash.shake256(pk, mut w.tr)
+    hash_parts(w.tr, m_prime, [], mut w.mu)
+    for n in 0..256 * params.l { w.operand[n] = w.z[n] }
+    forward_vector(mut w.operand)
+    // Lines 9 and 10: `A z - c t1 2^13`, one row at a time.
+    for i in 0..params.k {
+        let (at, to) = (256 * i, 256 * (i + 1))
+        for n in at..to { w.t1[n] = sanguine.ntt.reduce_8380417(w.t1[n].to_u64() << 13) }
+        sanguine.ntt.forward_8380417(mut w.t1[at..to])
+        matrix_row(params, w.matrix, i, w.operand, mut w.product, mut w.sum)
+        sanguine.ntt.multiply_ntt_8380417(mut w.product, w.c, w.t1[at..to])
+        sanguine.ntt.sub_assign_8380417(mut w.sum, w.product)
+        sanguine.ntt.inverse_8380417(mut w.sum)
+        use_hint(params, w.h[at..to], w.sum, mut w.w1[at..to])
+    }
+    w1_encode(params, w.w1, mut w.w1_bytes)
+    hash_parts(w.mu, w.w1_bytes, [], mut w.c_tilde_check)
+    sanguine.dialysis.ct_eq(w.c_tilde, w.c_tilde_check) == 1
+}

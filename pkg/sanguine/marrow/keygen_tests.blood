@@ -1,0 +1,131 @@
+namespace sanguine.marrow
+
+fn profile(code: u32) -> sanguine.pulse.ProfileId { sanguine.pulse.ProfileId { code } }
+
+test "marrow.seed.partial_failure: a failed second draw leaves no byte of the first" {
+    let cell: [u8; 64] = [0xff; 64]
+    provide { Marrow.KatReplay } {
+        Marrow.ReplayControl.feed(.MlKemD, std.rand.stream_bytes(68, 32))
+        assert (try fill_keygen_seed(profile(0x0102), mut cell)) == .Err(.Exhausted { wanted: 32, left: 0 })
+        assert Marrow.ReplayControl.log().len() == 1
+    }
+    assert cell == [0u8; 64]
+}
+
+// Runs the seed routine on a script of the row, then on the same script without its last segment.
+fn check_row(code: u32, row: [(Purpose, u64)]) needs { std.test.Asserts } {
+    let len = 0u64
+    for (_, n) in row { len += n }
+    let bytes = std.rand.stream_bytes(code.to_u64(), len)
+    for fed in [row.len(), row.len() - 1] {
+        provide { Marrow.KatReplay } {
+            let want: Vec<Draw> = []
+            let at = 0u64
+            for i in 0..fed {
+                let (purpose, n) = row[i]
+                Marrow.ReplayControl.feed(purpose, bytes[at..at + n])
+                want.push(Draw { purpose, len: n, offset: at })
+                at += n
+            }
+            match move (try draw_keygen_seed(profile(code), len)) {
+                .Ok(seed) => {
+                    assert fed == row.len() && seed.expose() == bytes
+                    sanguine.dialysis.scrub(move seed)
+                },
+                .Err(e) => { assert fed < row.len() && e == .Exhausted { wanted: row[fed].1, left: 0 } },
+            }
+            assert Marrow.ReplayControl.log() == want
+            assert Marrow.ReplayControl.remaining() == 0
+        }
+    }
+}
+
+test "marrow.schedule: key generation makes the draws of its row, and fails without the last" {
+    for code in [0x0101u32, 0x0102, 0x0103] { check_row(code, [(.MlKemD, 32), (.MlKemZ, 32)]) }
+    for code in [0x0201u32, 0x0202, 0x0203] { check_row(code, [(.MlDsaXi, 32)]) }
+    for (first, n) in [(0x0301u32, 16u64), (0x0305, 24), (0x0309, 32)] {
+        for code in first..first + 4 { check_row(code, [(.SlhSkSeed, n), (.SlhSkPrf, n), (.SlhPkSeed, n)]) }
+    }
+}
+
+// A profile whose engine exists: the secret key is the seed twice, the public key its complement. It fails if the seed
+// starts with 0.
+@derive(Copy)
+priv struct Echo {}
+
+impl sanguine.pulse.Encoding for Echo {
+    fn id() -> sanguine.pulse.ProfileId { profile(0x0201) }
+    fn sizes() -> sanguine.pulse.Sizes { sanguine.pulse.Sizes { public_key: 32, secret_key: 64, ciphertext: 0, signature_min: 0, signature_max: 0, seed: 32 } }
+}
+
+impl sanguine.pulse.Scheme for Echo {
+    fn derive(seed: [u8], mut secret: [u8], mut public: [u8]) fails { sanguine.Fault } {
+        if seed[0] == 0 { fail sanguine.Fault.LoopBound { site: .MlDsaSignLoop } }
+        for i in 0..secret.len() { secret[i] = seed[i % 32] }
+        for i in 0..public.len() { public[i] = seed[i] ^ 0xffu8 }
+    }
+}
+
+test "marrow.keygen: the seed reaches the engine, and both keys and a fault come back" {
+    let seed = std.rand.stream_bytes(69, 32)
+    seed[0] = 1
+    provide { Marrow.KatReplay } {
+        Marrow.ReplayControl.feed(.MlDsaXi, seed)
+        let (sk, pk) = keygen<Echo>()?
+        assert sanguine.pulse.SecretKey.expose(sk)[0..32] == seed && sanguine.pulse.SecretKey.expose(sk)[32..64] == seed
+        for i in 0u64..32 { assert sanguine.pulse.PublicKey.as_bytes(pk)[i] == seed[i] ^ 0xffu8 }
+        sanguine.pulse.SecretKey.retire(move sk)
+
+        Marrow.ReplayControl.feed(.MlDsaXi, [0u8; 32])
+        try {
+            let (lost, _) = keygen<Echo>()?
+            sanguine.pulse.SecretKey.retire(move lost)
+            assert false
+        } catch {
+            sanguine.Fault.LoopBound { site } => assert site == .MlDsaSignLoop,
+            _ => assert false,
+        }
+        assert Marrow.ReplayControl.remaining() == 0
+    }
+}
+
+test "marrow.schedule.shrincs: key generation draws one seed, and the stateful path and verification draw nothing" {
+    provide { Marrow.KatReplay, sanguine.clot.VeinState.Volatile, sanguine.assay.Assay.Strict } {
+        let structure = sanguine.clot.Structure.unbalanced(1)?
+        Marrow.ReplayControl.feed(.ShrincsSeed, std.rand.stream_bytes(92, 48))
+        let (sk, vk) = keygen_vein<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>>(structure)?
+        defer { sanguine.pulse.SecretKey.retire(move sk) }
+        let want = [Draw { purpose: .ShrincsSeed, len: 48, offset: 0 }]
+        assert Marrow.ReplayControl.log() == want
+        let sealed = sanguine.clot.seal_vein(sk, [1u8, 2], sanguine.clot.Context.empty())?
+        assert sealed.path == .Stateful { counter: 0 }
+        assert sanguine.clot.verify(vk, [1u8, 2], sanguine.clot.Context.empty(), sealed.signature)
+        assert Marrow.ReplayControl.log() == want && Marrow.ReplayControl.remaining() == 0
+
+        // Without the segment there is no key.
+        try {
+            let (lost, _) = keygen_vein<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>>(structure)?
+            sanguine.pulse.SecretKey.retire(move lost)
+            assert false
+        } catch { Error.Exhausted { wanted, left } => assert wanted == 48 && left == 0, _ => assert false }
+    }
+}
+
+@tag("slow")
+@timeout(ms: 600000)
+test "marrow.schedule.shrincs_stateless: the stateless path makes its one draw, and fails without it" {
+    provide { Marrow.KatReplay, sanguine.clot.VeinState.Absent, sanguine.assay.Assay.Strict } {
+        Marrow.ReplayControl.feed(.ShrincsSeed, std.rand.stream_bytes(93, 48))
+        Marrow.ReplayControl.feed(.ShrincsOptRand, std.rand.stream_bytes(94, 16))
+        let (sk, _) = keygen_vein<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>>(sanguine.clot.Structure.unbalanced(1)?)?
+        defer { sanguine.pulse.SecretKey.retire(move sk) }
+        let sealed = sanguine.clot.seal_vein(sk, [3u8], sanguine.clot.Context.empty())?
+        assert sealed.path == .Stateless { reason: .Missing }
+        assert Marrow.ReplayControl.log() == [Draw { purpose: .ShrincsSeed, len: 48, offset: 0 }, Draw { purpose: .ShrincsOptRand, len: 16, offset: 48 }]
+        assert Marrow.ReplayControl.remaining() == 0
+        try {
+            sanguine.clot.seal_vein(sk, [3u8], sanguine.clot.Context.empty())?
+            assert false
+        } catch { Error.Exhausted { wanted, left } => assert wanted == 16 && left == 0, _ => assert false }
+    }
+}

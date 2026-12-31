@@ -1,0 +1,85 @@
+namespace sanguine.assay.harness
+
+// The field mapping of the two ML-KEM directories (RFC-0017). It calls what an application calls: the seeds of a
+// vector enter as scripted draws.
+pub fn mlkem_case(c: Case) -> Result<CaseResult, MissingField> {
+    try {
+        match c.parameter_set {
+            "ML-KEM-512" => mlkem_run<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.MlKem>>(c)?,
+            "ML-KEM-768" => mlkem_run<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlKem>>(c)?,
+            "ML-KEM-1024" => mlkem_run<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.MlKem>>(c)?,
+            _ => fail MissingField { member: "parameterSet" },
+        }
+    }
+}
+
+// One script and one log for each case (KAT-1).
+priv fn mlkem_run<P: sanguine.pulse.Encoding + sanguine.pulse.Scheme + sanguine.pulse.KemProfile>(c: Case) -> CaseResult fails { MissingField } {
+    provide { sanguine.marrow.Marrow.KatReplay, sanguine.assay.Assay.Audit } {
+        let result = try { mlkem_call<P>(c)? } catch {
+            MissingField { member } => fail MissingField { member: member.clone() },
+            sanguine.assay.Rejected { .. } => CaseResult { outcome: .Rejected, members: [] },
+            sanguine.Fault.LoopBound { .. } => CaseResult { outcome: .Fault, members: [] },
+            sanguine.Fault.GrindExhausted => CaseResult { outcome: .Fault, members: [] },
+            sanguine.marrow.Error.Exhausted { wanted, left } => CaseResult { outcome: .Marrow, members: [], refused_draw: .Some("$wanted bytes wanted, $left left") },
+            sanguine.marrow.Error.Mismatch { wanted, scripted } => CaseResult { outcome: .Marrow, members: [], refused_draw: .Some("$wanted wanted, $scripted scripted".replace("Purpose.", "")) },
+            sanguine.marrow.Error.Unavailable { .. } => CaseResult { outcome: .Marrow, members: [] },
+        }
+        for d in sanguine.marrow.Marrow.ReplayControl.log() { result.draws.push(Drawn { purpose: "${d.purpose}".replace("Purpose.", ""), len: d.len, offset: d.offset }) }
+        result.leftover = sanguine.marrow.Marrow.ReplayControl.remaining()
+        result
+    }
+}
+
+// A key generation group has no `function`.
+priv fn mlkem_call<P: sanguine.pulse.Encoding + sanguine.pulse.Scheme + sanguine.pulse.KemProfile>(c: Case) -> CaseResult
+    needs { sanguine.marrow.Marrow, sanguine.marrow.Marrow.ReplayControl, sanguine.assay.Assay, sanguine.assay.Assay.AuditControl }
+    fails { MissingField, sanguine.assay.Rejected, sanguine.Fault, sanguine.marrow.Error }
+{
+    if c.group.get_view("function").is_none() {
+        feed_draws(c, [(sanguine.marrow.Purpose.MlKemD, bytes_of(c.prompt, "d")?), (sanguine.marrow.Purpose.MlKemZ, bytes_of(c.prompt, "z")?)])
+        let (dk, ek) = sanguine.marrow.keygen<P>()?
+        let members: Vec<(str, Computed)> = [("ek", Computed.Bytes(sanguine.pulse.PublicKey.to_bytes(ek))), ("dk", Computed.Bytes(sanguine.pulse.SecretKey.expose(dk).to_vec()))]
+        sanguine.pulse.SecretKey.retire(move dk)
+        return CaseResult { outcome: .Completed, members }
+    }
+    match text_of(c.group, "function")? {
+        "encapsulation" => {
+            let ek = sanguine.pulse.PublicKey.from_bytes<P>(bytes_of(c.prompt, "ek")?)?
+            feed_draws(c, [(sanguine.marrow.Purpose.MlKemM, bytes_of(c.prompt, "m")?)])
+            let (ct, ss) = sanguine.pulse.transfuse(ek)?
+            let members: Vec<(str, Computed)> = [("c", Computed.Bytes(sanguine.pulse.Ciphertext.to_bytes(ct))), ("k", Computed.Bytes(sanguine.pulse.SharedSecret.expose(ss).to_vec()))]
+            sanguine.pulse.SharedSecret.retire(move ss)
+            CaseResult { outcome: .Completed, members }
+        }
+        "decapsulation" => {
+            let ct = sanguine.pulse.Ciphertext.from_bytes<P>(bytes_of(c.prompt, "c")?)?
+            let dk = sanguine.pulse.SecretKey.from_bytes<P>(bytes_of(c.prompt, "dk")?)?
+            defer { sanguine.pulse.SecretKey.retire(move dk) }
+            let ss = sanguine.pulse.absorb(dk, ct)?
+            let members: Vec<(str, Computed)> = [("k", Computed.Bytes(sanguine.pulse.SharedSecret.expose(ss).to_vec()))]
+            sanguine.pulse.SharedSecret.retire(move ss)
+            CaseResult { outcome: .Completed, members }
+        }
+        "encapsulationKeyCheck" => {
+            let bytes = bytes_of(c.prompt, "ek")?
+            let accepted = try { let _ = sanguine.pulse.PublicKey.from_bytes<P>(bytes)?; true } catch { sanguine.assay.Rejected { .. } => false }
+            key_check(accepted) { why => why is .EncapsKeyModulus { .. } }
+        }
+        "decapsulationKeyCheck" => {
+            let bytes = bytes_of(c.prompt, "dk")?
+            let accepted = try { sanguine.pulse.SecretKey.retire(sanguine.pulse.SecretKey.from_bytes<P>(bytes)?); true } catch { sanguine.assay.Rejected { .. } => false }
+            key_check(accepted) { why => why is .DecapsKeyHash }
+        }
+        _ => fail MissingField { member: "function" },
+    }
+}
+
+// The answer to a key check (KAT-4). A refusal counts only if the log holds one entry, with the reason that the group
+// tests: a key of a wrong length is not an answer.
+priv fn key_check(accepted: bool, tested: (sanguine.assay.Rejection) -> bool from { tested }) -> CaseResult needs { sanguine.assay.Assay.AuditControl } {
+    let log = sanguine.assay.Assay.AuditControl.drain()
+    let sound = if accepted { log.is_empty() } else { log.len() == 1 && tested(log[0]) }
+    if !sound { return CaseResult { outcome: .Rejected, members: [] } }
+    CaseResult { outcome: .Completed, members: [("testPassed", Computed.Verdict(accepted))] }
+}

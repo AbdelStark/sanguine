@@ -1,0 +1,309 @@
+namespace sanguine.pulse
+
+/// The identity, the sizes and the input checks of a profile. All 20 profiles implement it.
+pub trait Encoding {
+    fn id() -> ProfileId;
+    fn sizes() -> Sizes;
+    /// `.None` if and only if `bytes` is a well-formed public key: the length first, then the checks of the scheme. It
+    /// reports the first check that fails.
+    fn check_public(bytes: [u8]) -> Option<sanguine.assay.Rejection> {
+        let want = Encoding.sizes<Self>().public_key
+        if bytes.len() == want { .None } else { .Some(.PublicKeyLength { got: bytes.len(), want }) }
+    }
+    /// The same for a secret key. The answer has no value that depends on a secret (AS-4).
+    fn check_secret(bytes: [u8]) -> Option<sanguine.assay.Rejection> {
+        let want = Encoding.sizes<Self>().secret_key
+        if bytes.len() == want { .None } else { .Some(.SecretKeyLength { got: bytes.len(), want }) }
+    }
+}
+
+/// Key generation without state. The 18 profiles of FIPS 203, 204 and 205 implement it. A SHRINCS key must enrol its
+/// state, so the SHRINCS profiles do not.
+pub trait Scheme {
+    /// Writes the key pair that `seed` determines. The lengths are those of `Encoding.sizes`. After a failure both
+    /// outputs are zero (LN-4).
+    fn derive(seed: [u8], mut secret: [u8], mut public: [u8]) fails { sanguine.Fault };
+}
+
+/// The parameter record of an ML-KEM profile.
+pub trait KemProfile {
+    fn kem() -> sanguine.mlkem.Params;
+}
+
+priv fn kem_sizes(public_key: u64, secret_key: u64, ciphertext: u64) -> Sizes {
+    Sizes { public_key, secret_key, ciphertext, signature_min: 0, signature_max: 0, seed: 64 }
+}
+
+priv fn signature_sizes(public_key: u64, secret_key: u64, signature: u64, seed: u64) -> Sizes {
+    Sizes { public_key, secret_key, ciphertext: 0, signature_min: signature, signature_max: signature, seed }
+}
+
+// The two input checks of FIPS 203 sections 7.2 and 7.3 on keys.
+priv fn check_mlkem_public(params: sanguine.mlkem.Params, bytes: [u8]) -> Option<sanguine.assay.Rejection> {
+    let want = sanguine.mlkem.Params.ek_len(params)
+    if bytes.len() != want { return .Some(.PublicKeyLength { got: bytes.len(), want }) }
+    // The last 32 bytes are `rho`, which any bytes can be.
+    if sanguine.mlkem.derand.first_unreduced_coefficient(bytes[..want - 32]) is .Some(coefficient) { return .Some(.EncapsKeyModulus { coefficient }) }
+    .None
+}
+
+priv fn check_mlkem_secret(params: sanguine.mlkem.Params, bytes: [u8]) -> Option<sanguine.assay.Rejection> {
+    let want = sanguine.mlkem.Params.dk_len(params)
+    if bytes.len() != want { return .Some(.SecretKeyLength { got: bytes.len(), want }) }
+    if sanguine.mlkem.derand.embedded_hash_matches(params, bytes) { .None } else { .Some(.DecapsKeyHash) }
+}
+
+// The import rule of BIP-363: the key must be the output of key generation for its seed and structure (SH-10). The steps
+// before the last one do no hashing, so a refused depth costs nothing. The comparison reads the two roots, which are
+// public.
+priv fn check_shrincs_secret(params: sanguine.shrincs.Params, bytes: [u8]) -> Option<sanguine.assay.Rejection> {
+    if bytes.len() != 82 { return .Some(.SecretKeyLength { got: bytes.len(), want: 82 }) }
+    let (shape, depth) = (bytes[64], bytes[65])
+    if shape != sanguine.shrincs.SHAPE_UNBALANCED && shape != sanguine.shrincs.SHAPE_BALANCED { return .Some(.StructureShape { shape }) }
+    let too_deep = shape == sanguine.shrincs.SHAPE_BALANCED && depth > sanguine.shrincs.BXMSS_ACCEPTED_DEPTH
+    if too_deep || sanguine.shrincs.leaf_count(params, shape, depth) == 0 { return .Some(.StructureDepth { shape, depth }) }
+    let made = sanguine.dialysis.WholeBlood.zeroed(82)
+    defer { sanguine.dialysis.scrub(move made) }
+    let public = Vec.filled<u8>(48, 0u8)
+    assert sanguine.shrincs.derand.keygen(params, bytes[..48], shape, depth, mut made.expose_mut(), mut public)
+    let same = sanguine.dialysis.ct_eq(public[16..32], bytes[48..64]) & sanguine.dialysis.ct_eq(public[32..], bytes[66..])
+    if same == 1 { .None } else { .Some(.SecretKeyInconsistent) }
+}
+
+// The seed is `d || z`. The engine takes the public key first.
+priv fn derive_mlkem(params: sanguine.mlkem.Params, seed: [u8], mut secret: [u8], mut public: [u8]) fails { sanguine.Fault } {
+    sanguine.mlkem.derand.keygen(params, seed[..32], seed[32..64], mut public, mut secret)?
+}
+
+// The engine takes the public key first.
+priv fn derive_mldsa(params: sanguine.mldsa.Params, seed: [u8], mut secret: [u8], mut public: [u8]) fails { sanguine.Fault } {
+    sanguine.mldsa.derand.keygen(params, seed, mut public, mut secret)?
+}
+
+// The seed is `SK.seed || SK.prf || PK.seed`. This engine takes the secret key first.
+priv fn derive_slhdsa(params: sanguine.slhdsa.Params, seed: [u8], mut secret: [u8], mut public: [u8]) {
+    let n = sanguine.slhdsa.Params.n(params)
+    sanguine.slhdsa.derand.keygen(params, seed[..n], seed[n..2 * n], seed[2 * n..], mut secret, mut public)
+}
+
+// ML-KEM-512
+impl Encoding for Profile<TypeO, RhNeg, MlKem> {
+    fn id() -> ProfileId { ProfileId { code: 0x0101 } }
+    fn sizes() -> Sizes { kem_sizes(800, 1632, 768) }
+    fn check_public(bytes: [u8]) -> Option<sanguine.assay.Rejection> { check_mlkem_public(sanguine.mlkem.ml_kem_512(), bytes) }
+    fn check_secret(bytes: [u8]) -> Option<sanguine.assay.Rejection> { check_mlkem_secret(sanguine.mlkem.ml_kem_512(), bytes) }
+}
+impl KemProfile for Profile<TypeO, RhNeg, MlKem> {
+    fn kem() -> sanguine.mlkem.Params { sanguine.mlkem.ml_kem_512() }
+}
+impl Scheme for Profile<TypeO, RhNeg, MlKem> {
+    fn derive(seed: [u8], mut secret: [u8], mut public: [u8]) fails { sanguine.Fault } { derive_mlkem(sanguine.mlkem.ml_kem_512(), seed, mut secret, mut public)? }
+}
+
+// ML-KEM-768
+impl Encoding for Profile<TypeA, RhNeg, MlKem> {
+    fn id() -> ProfileId { ProfileId { code: 0x0102 } }
+    fn sizes() -> Sizes { kem_sizes(1184, 2400, 1088) }
+    fn check_public(bytes: [u8]) -> Option<sanguine.assay.Rejection> { check_mlkem_public(sanguine.mlkem.ml_kem_768(), bytes) }
+    fn check_secret(bytes: [u8]) -> Option<sanguine.assay.Rejection> { check_mlkem_secret(sanguine.mlkem.ml_kem_768(), bytes) }
+}
+impl KemProfile for Profile<TypeA, RhNeg, MlKem> {
+    fn kem() -> sanguine.mlkem.Params { sanguine.mlkem.ml_kem_768() }
+}
+impl Scheme for Profile<TypeA, RhNeg, MlKem> {
+    fn derive(seed: [u8], mut secret: [u8], mut public: [u8]) fails { sanguine.Fault } { derive_mlkem(sanguine.mlkem.ml_kem_768(), seed, mut secret, mut public)? }
+}
+
+// ML-KEM-1024
+impl Encoding for Profile<TypeAB, RhNeg, MlKem> {
+    fn id() -> ProfileId { ProfileId { code: 0x0103 } }
+    fn sizes() -> Sizes { kem_sizes(1568, 3168, 1568) }
+    fn check_public(bytes: [u8]) -> Option<sanguine.assay.Rejection> { check_mlkem_public(sanguine.mlkem.ml_kem_1024(), bytes) }
+    fn check_secret(bytes: [u8]) -> Option<sanguine.assay.Rejection> { check_mlkem_secret(sanguine.mlkem.ml_kem_1024(), bytes) }
+}
+impl KemProfile for Profile<TypeAB, RhNeg, MlKem> {
+    fn kem() -> sanguine.mlkem.Params { sanguine.mlkem.ml_kem_1024() }
+}
+impl Scheme for Profile<TypeAB, RhNeg, MlKem> {
+    fn derive(seed: [u8], mut secret: [u8], mut public: [u8]) fails { sanguine.Fault } { derive_mlkem(sanguine.mlkem.ml_kem_1024(), seed, mut secret, mut public)? }
+}
+
+// ML-DSA-44
+impl Encoding for Profile<TypeO, RhNeg, MlDsa> {
+    fn id() -> ProfileId { ProfileId { code: 0x0201 } }
+    fn sizes() -> Sizes { signature_sizes(1312, 2560, 2420, 32) }
+}
+impl Scheme for Profile<TypeO, RhNeg, MlDsa> {
+    fn derive(seed: [u8], mut secret: [u8], mut public: [u8]) fails { sanguine.Fault } { derive_mldsa(sanguine.mldsa.ml_dsa_44(), seed, mut secret, mut public)? }
+}
+
+// ML-DSA-65
+impl Encoding for Profile<TypeA, RhNeg, MlDsa> {
+    fn id() -> ProfileId { ProfileId { code: 0x0202 } }
+    fn sizes() -> Sizes { signature_sizes(1952, 4032, 3309, 32) }
+}
+impl Scheme for Profile<TypeA, RhNeg, MlDsa> {
+    fn derive(seed: [u8], mut secret: [u8], mut public: [u8]) fails { sanguine.Fault } { derive_mldsa(sanguine.mldsa.ml_dsa_65(), seed, mut secret, mut public)? }
+}
+
+// ML-DSA-87
+impl Encoding for Profile<TypeAB, RhNeg, MlDsa> {
+    fn id() -> ProfileId { ProfileId { code: 0x0203 } }
+    fn sizes() -> Sizes { signature_sizes(2592, 4896, 4627, 32) }
+}
+impl Scheme for Profile<TypeAB, RhNeg, MlDsa> {
+    fn derive(seed: [u8], mut secret: [u8], mut public: [u8]) fails { sanguine.Fault } { derive_mldsa(sanguine.mldsa.ml_dsa_87(), seed, mut secret, mut public)? }
+}
+
+// SLH-DSA-SHA2-128s
+impl Encoding for Profile<TypeO, RhNeg, SlhSha2S> {
+    fn id() -> ProfileId { ProfileId { code: 0x0301 } }
+    fn sizes() -> Sizes { signature_sizes(32, 64, 7856, 48) }
+}
+impl Scheme for Profile<TypeO, RhNeg, SlhSha2S> {
+    fn derive(seed: [u8], mut secret: [u8], mut public: [u8]) fails { sanguine.Fault } { derive_slhdsa(sanguine.slhdsa.slh_dsa_sha2_128s(), seed, mut secret, mut public) }
+}
+
+// SLH-DSA-SHAKE-128s
+impl Encoding for Profile<TypeO, RhNeg, SlhShakeS> {
+    fn id() -> ProfileId { ProfileId { code: 0x0302 } }
+    fn sizes() -> Sizes { signature_sizes(32, 64, 7856, 48) }
+}
+impl Scheme for Profile<TypeO, RhNeg, SlhShakeS> {
+    fn derive(seed: [u8], mut secret: [u8], mut public: [u8]) fails { sanguine.Fault } { derive_slhdsa(sanguine.slhdsa.slh_dsa_shake_128s(), seed, mut secret, mut public) }
+}
+
+// SLH-DSA-SHA2-128f
+impl Encoding for Profile<TypeO, RhNeg, SlhSha2F> {
+    fn id() -> ProfileId { ProfileId { code: 0x0303 } }
+    fn sizes() -> Sizes { signature_sizes(32, 64, 17088, 48) }
+}
+impl Scheme for Profile<TypeO, RhNeg, SlhSha2F> {
+    fn derive(seed: [u8], mut secret: [u8], mut public: [u8]) fails { sanguine.Fault } { derive_slhdsa(sanguine.slhdsa.slh_dsa_sha2_128f(), seed, mut secret, mut public) }
+}
+
+// SLH-DSA-SHAKE-128f
+impl Encoding for Profile<TypeO, RhNeg, SlhShakeF> {
+    fn id() -> ProfileId { ProfileId { code: 0x0304 } }
+    fn sizes() -> Sizes { signature_sizes(32, 64, 17088, 48) }
+}
+impl Scheme for Profile<TypeO, RhNeg, SlhShakeF> {
+    fn derive(seed: [u8], mut secret: [u8], mut public: [u8]) fails { sanguine.Fault } { derive_slhdsa(sanguine.slhdsa.slh_dsa_shake_128f(), seed, mut secret, mut public) }
+}
+
+// SLH-DSA-SHA2-192s
+impl Encoding for Profile<TypeA, RhNeg, SlhSha2S> {
+    fn id() -> ProfileId { ProfileId { code: 0x0305 } }
+    fn sizes() -> Sizes { signature_sizes(48, 96, 16224, 72) }
+}
+impl Scheme for Profile<TypeA, RhNeg, SlhSha2S> {
+    fn derive(seed: [u8], mut secret: [u8], mut public: [u8]) fails { sanguine.Fault } { derive_slhdsa(sanguine.slhdsa.slh_dsa_sha2_192s(), seed, mut secret, mut public) }
+}
+
+// SLH-DSA-SHAKE-192s
+impl Encoding for Profile<TypeA, RhNeg, SlhShakeS> {
+    fn id() -> ProfileId { ProfileId { code: 0x0306 } }
+    fn sizes() -> Sizes { signature_sizes(48, 96, 16224, 72) }
+}
+impl Scheme for Profile<TypeA, RhNeg, SlhShakeS> {
+    fn derive(seed: [u8], mut secret: [u8], mut public: [u8]) fails { sanguine.Fault } { derive_slhdsa(sanguine.slhdsa.slh_dsa_shake_192s(), seed, mut secret, mut public) }
+}
+
+// SLH-DSA-SHA2-192f
+impl Encoding for Profile<TypeA, RhNeg, SlhSha2F> {
+    fn id() -> ProfileId { ProfileId { code: 0x0307 } }
+    fn sizes() -> Sizes { signature_sizes(48, 96, 35664, 72) }
+}
+impl Scheme for Profile<TypeA, RhNeg, SlhSha2F> {
+    fn derive(seed: [u8], mut secret: [u8], mut public: [u8]) fails { sanguine.Fault } { derive_slhdsa(sanguine.slhdsa.slh_dsa_sha2_192f(), seed, mut secret, mut public) }
+}
+
+// SLH-DSA-SHAKE-192f
+impl Encoding for Profile<TypeA, RhNeg, SlhShakeF> {
+    fn id() -> ProfileId { ProfileId { code: 0x0308 } }
+    fn sizes() -> Sizes { signature_sizes(48, 96, 35664, 72) }
+}
+impl Scheme for Profile<TypeA, RhNeg, SlhShakeF> {
+    fn derive(seed: [u8], mut secret: [u8], mut public: [u8]) fails { sanguine.Fault } { derive_slhdsa(sanguine.slhdsa.slh_dsa_shake_192f(), seed, mut secret, mut public) }
+}
+
+// SLH-DSA-SHA2-256s
+impl Encoding for Profile<TypeAB, RhNeg, SlhSha2S> {
+    fn id() -> ProfileId { ProfileId { code: 0x0309 } }
+    fn sizes() -> Sizes { signature_sizes(64, 128, 29792, 96) }
+}
+impl Scheme for Profile<TypeAB, RhNeg, SlhSha2S> {
+    fn derive(seed: [u8], mut secret: [u8], mut public: [u8]) fails { sanguine.Fault } { derive_slhdsa(sanguine.slhdsa.slh_dsa_sha2_256s(), seed, mut secret, mut public) }
+}
+
+// SLH-DSA-SHAKE-256s
+impl Encoding for Profile<TypeAB, RhNeg, SlhShakeS> {
+    fn id() -> ProfileId { ProfileId { code: 0x030a } }
+    fn sizes() -> Sizes { signature_sizes(64, 128, 29792, 96) }
+}
+impl Scheme for Profile<TypeAB, RhNeg, SlhShakeS> {
+    fn derive(seed: [u8], mut secret: [u8], mut public: [u8]) fails { sanguine.Fault } { derive_slhdsa(sanguine.slhdsa.slh_dsa_shake_256s(), seed, mut secret, mut public) }
+}
+
+// SLH-DSA-SHA2-256f
+impl Encoding for Profile<TypeAB, RhNeg, SlhSha2F> {
+    fn id() -> ProfileId { ProfileId { code: 0x030b } }
+    fn sizes() -> Sizes { signature_sizes(64, 128, 49856, 96) }
+}
+impl Scheme for Profile<TypeAB, RhNeg, SlhSha2F> {
+    fn derive(seed: [u8], mut secret: [u8], mut public: [u8]) fails { sanguine.Fault } { derive_slhdsa(sanguine.slhdsa.slh_dsa_sha2_256f(), seed, mut secret, mut public) }
+}
+
+// SLH-DSA-SHAKE-256f
+impl Encoding for Profile<TypeAB, RhNeg, SlhShakeF> {
+    fn id() -> ProfileId { ProfileId { code: 0x030c } }
+    fn sizes() -> Sizes { signature_sizes(64, 128, 49856, 96) }
+}
+impl Scheme for Profile<TypeAB, RhNeg, SlhShakeF> {
+    fn derive(seed: [u8], mut secret: [u8], mut public: [u8]) fails { sanguine.Fault } { derive_slhdsa(sanguine.slhdsa.slh_dsa_shake_256f(), seed, mut secret, mut public) }
+}
+
+// SHRINCS (BIP-363 draft 0.2.0)
+impl Encoding for Profile<TypeO, RhNeg, Shrincs> {
+    fn id() -> ProfileId { ProfileId { code: 0x0401 } }
+    fn sizes() -> Sizes { Sizes { public_key: 48, secret_key: 82, ciphertext: 0, signature_min: 548, signature_max: 5777, seed: 48 } }
+    fn check_secret(bytes: [u8]) -> Option<sanguine.assay.Rejection> { check_shrincs_secret(sanguine.shrincs.baseline(), bytes) }
+}
+
+// ShrincsPlusRef, experimental
+impl Encoding for Profile<TypeO, RhNeg, ShrincsPlusRef> {
+    fn id() -> ProfileId { ProfileId { code: 0x04f1 } }
+    fn sizes() -> Sizes { Sizes { public_key: 48, secret_key: 82, ciphertext: 0, signature_min: 548, signature_max: 5025, seed: 48 } }
+}
+
+priv fn entry<P: Encoding>() -> (ProfileId, Sizes) { (Encoding.id<P>(), Encoding.sizes<P>()) }
+
+// Returns the identifier too, so that a test can notice an arm with the wrong profile.
+priv fn select(id: ProfileId) -> Option<(ProfileId, Sizes)> {
+    match id.code {
+        0x0101 => .Some(entry<Profile<TypeO, RhNeg, MlKem>>()),
+        0x0102 => .Some(entry<Profile<TypeA, RhNeg, MlKem>>()),
+        0x0103 => .Some(entry<Profile<TypeAB, RhNeg, MlKem>>()),
+        0x0201 => .Some(entry<Profile<TypeO, RhNeg, MlDsa>>()),
+        0x0202 => .Some(entry<Profile<TypeA, RhNeg, MlDsa>>()),
+        0x0203 => .Some(entry<Profile<TypeAB, RhNeg, MlDsa>>()),
+        0x0301 => .Some(entry<Profile<TypeO, RhNeg, SlhSha2S>>()),
+        0x0302 => .Some(entry<Profile<TypeO, RhNeg, SlhShakeS>>()),
+        0x0303 => .Some(entry<Profile<TypeO, RhNeg, SlhSha2F>>()),
+        0x0304 => .Some(entry<Profile<TypeO, RhNeg, SlhShakeF>>()),
+        0x0305 => .Some(entry<Profile<TypeA, RhNeg, SlhSha2S>>()),
+        0x0306 => .Some(entry<Profile<TypeA, RhNeg, SlhShakeS>>()),
+        0x0307 => .Some(entry<Profile<TypeA, RhNeg, SlhSha2F>>()),
+        0x0308 => .Some(entry<Profile<TypeA, RhNeg, SlhShakeF>>()),
+        0x0309 => .Some(entry<Profile<TypeAB, RhNeg, SlhSha2S>>()),
+        0x030a => .Some(entry<Profile<TypeAB, RhNeg, SlhShakeS>>()),
+        0x030b => .Some(entry<Profile<TypeAB, RhNeg, SlhSha2F>>()),
+        0x030c => .Some(entry<Profile<TypeAB, RhNeg, SlhShakeF>>()),
+        0x0401 => .Some(entry<Profile<TypeO, RhNeg, Shrincs>>()),
+        0x04f1 => .Some(entry<Profile<TypeO, RhNeg, ShrincsPlusRef>>()),
+        _ => .None,
+    }
+}
+
+/// The sizes of a profile that is known at run time only. `.None` for a code that names no profile.
+pub fn sizes_of(id: ProfileId) -> Option<Sizes> { if select(id) is .Some((_, sizes)) { .Some(sizes) } else { .None } }

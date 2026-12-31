@@ -1,0 +1,115 @@
+namespace sanguine.shrincs
+
+test "shrincs.adrs.types: the stateful types are those of the draft, and none is a stateless one" {
+    let types = [WOTS_C_HASH, WOTS_C_PK, FXMSS_TREE, WOTS_C_PRF, WOTS_C_GRIND]
+    assert types == [16u32, 17, 18, 21, 22]
+    let stateless = [sanguine.slhdsa.WOTS_HASH, sanguine.slhdsa.WOTS_PK, sanguine.slhdsa.TREE, sanguine.slhdsa.FORS_TREE, sanguine.slhdsa.FORS_ROOTS, sanguine.slhdsa.WOTS_PRF, sanguine.slhdsa.FORS_PRF]
+    assert stateless == [0u32, 1, 2, 3, 4, 5, 6]
+    for t in types { assert t > 6 }
+}
+
+fn random(seed: u64, n: u64) -> Vec<u8> { std.rand.stream_bytes(seed, n) }
+
+fn joined(parts: [[u8]]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for p in parts { for b in p { out.push(b) } }
+    out
+}
+
+fn same_bytes(n: u64, b: u8) -> Vec<u8> { Vec.filled<u8>(n, b) }
+
+fn sha256_of(parts: [[u8]], n: u64) -> Vec<u8> {
+    let out = same_bytes(n, 0)
+    sanguine.hash.sha256_into(joined(parts), mut out)
+    out
+}
+
+// `x` in `n` bytes, the high byte first.
+fn big_endian(x: u64, n: u64) -> Vec<u8> {
+    let out = same_bytes(n, 0)
+    for i in 0..n { out[n - 1 - i] = (x >> (8 * i)).to_u8() }
+    out
+}
+
+// The 22 bytes of an address, written from the table of RFC-0012 without `sanguine.slhdsa.Adrs`.
+fn address_of(node: Leaf, kind: u8, w1: u64, w2: u64, w3: u64) -> Vec<u8> {
+    joined([[node.height], big_endian(node.index.to_u64(), 8), [kind], big_endian(w1, 4), big_endian(w2, 4), big_endian(w3, 4)])
+}
+
+fn position_of(leaf: Leaf) -> Vec<u8> { joined([[leaf.height], big_endian(leaf.index.to_u64(), 8)]) }
+
+fn leaves() -> Vec<Leaf> { [Leaf { index: 0, height: 0 }, Leaf { index: 1, height: 254 }, Leaf { index: 0x01020304, height: 223 }, Leaf { index: 0xffffffff, height: 7 }] }
+
+test "shrincs.hash.tweakable: each function equals its row of the table on the whole input" {
+    let (pk_seed, x, digest, zeros) = (random(1, 16), random(2, 16), random(3, 32), same_bytes(48, 0))
+    let seed = seeded(pk_seed)
+    for leaf in leaves() {
+        // Twice, because a hash must leave the seeded state as it was.
+        for _ in 0..2 {
+            let out = same_bytes(16, 0)
+            for (chain, step) in [(0u32, 0u32), (31, 14), (0x01020304, 0x05060708)] {
+                f(seed, sanguine.slhdsa.Adrs.set_hash_address(chain_address(leaf, chain), step), x, mut out)
+                assert out == sha256_of([pk_seed, zeros, address_of(leaf, 16, 0, chain.to_u64(), step.to_u64()), x], 16)
+            }
+            for (shape, depth) in [(0u8, 1u8), (0, 255), (1, 1), (1, 32)] {
+                prf(seed, x, prf_address(leaf, shape, depth, 9), mut out)
+                assert out == sha256_of([pk_seed, zeros, address_of(leaf, 21, (shape.to_u64() << 24) + (depth.to_u64() << 16), 9, 0), x], 16)
+            }
+            let (ends, nodes) = (random(4, 512), random(5, 32))
+            t_sf(seed, node_address(leaf, WOTS_C_PK), ends, mut out)
+            assert out == sha256_of([pk_seed, zeros, address_of(leaf, 17, 0, 0, 0), ends], 16)
+            h(seed, node_address(leaf, FXMSS_TREE), nodes, mut out)
+            assert out == sha256_of([pk_seed, zeros, address_of(leaf, 18, 0, 0, 0), nodes], 16)
+            for counter in [0u32, 1, 256, 65535] {
+                h_grind(seed, leaf, digest, counter, mut out)
+                assert out == sha256_of([pk_seed, zeros, address_of(leaf, 22, 0, 0, 0)[..10], digest, same_bytes(8, 0), big_endian(counter.to_u64(), 2)], 16)
+            }
+        }
+    }
+}
+
+test "shrincs.hash.message: PRF_msg_sf and H_msg_sf equal their rows of the table on the whole input" {
+    let (key, pk_seed, r, root) = (random(6, 16), random(7, 16), random(8, 16), random(9, 16))
+    for leaf in leaves() {
+        for length in [0u64, 1, 200] {
+            let (bound, block, tag, want) = (random(10, length), same_bytes(64, 0), same_bytes(16, 0), same_bytes(16, 0))
+            prf_msg_sf(key, pk_seed, leaf, bound, mut block, mut tag)
+            sanguine.hash.hmac_sha256(joined([key, same_bytes(48, 0xff)]), joined([pk_seed, position_of(leaf), bound]), mut want)
+            assert tag == want
+            let digest = same_bytes(32, 0)
+            h_msg_sf(r, pk_seed, root, leaf, bound, mut digest)
+            let inner = sha256_of([r, pk_seed, root, position_of(leaf), bound], 32)
+            assert digest == sha256_of([r, pk_seed, inner, position_of(leaf)], 32)
+        }
+    }
+}
+
+// The digest of one message under one `R` and one seed.
+fn digest_of(sf_root: Vec<u8>, leaf: Leaf, sl_root: Vec<u8>, ctx: Vec<u8>) -> Vec<u8> {
+    let out = same_bytes(32, 0)
+    h_msg_sf(random(1, 16), random(2, 16), sf_root, leaf, bind_root(ctx, sl_root, random(6, 32)), mut out)
+    out
+}
+
+test "shrincs.hash.binding: a change of one root, of the leaf or of the context alone gives another digest" {
+    let (sf_root, sl_root, ctx, leaf) = (random(3, 16), random(4, 16), random(5, 3), Leaf { index: 1, height: 254 })
+    let digests = [
+        digest_of(sf_root, leaf, sl_root, ctx),
+        digest_of(random(13, 16), leaf, sl_root, ctx),
+        digest_of(sf_root, Leaf { index: 1, height: 253 }, sl_root, ctx),
+        digest_of(sf_root, Leaf { index: 0, height: 254 }, sl_root, ctx),
+        digest_of(sf_root, leaf, random(14, 16), ctx),
+        digest_of(sf_root, leaf, sl_root, ctx[..2].to_vec()),
+        digest_of(sf_root, leaf, sl_root, []),
+    ]
+    assert digest_of(sf_root, leaf, sl_root, ctx) == digests[0]
+    for i in 0..digests.len() { for j in 0..i { assert digests[i] != digests[j] } }
+}
+
+test "shrincs.hash.bind_root: a zero byte, the length of the context, the context, the root and the message" {
+    let (root, message) = (random(1, 16), random(2, 5))
+    assert bind_root([], root, []) == joined([[0, 0], root])
+    assert bind_root([7, 8], root, message) == joined([[0, 2, 7, 8], root, message])
+    let long = random(3, 255)
+    assert bind_root(long, root, message) == joined([[0, 255], long, root, message])
+}

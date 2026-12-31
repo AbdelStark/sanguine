@@ -1,0 +1,127 @@
+#!/usr/bin/env node
+// Keeps the signing kernels private and the ways to reach them few (BR-1, BR-2, OT-1, EN-1 and CO-1 of RFC-0021).
+// Usage: visibility [--root DIR] [--map FILE]    FILE is the output of `blood --json map --outline`.
+// The rules are in tools/gate/visibility.{private,allow,bridges} under the root.
+// Exit: 0 passed, 1 violation, 2 could not run.
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { CannotRun, GAP, bare, bloodMap, layeringRules, lineAt, sources } from "./source.mjs";
+
+const here = dirname(process.argv[1]);
+const LIBRARY = "pkg/sanguine";
+const VEIN_SEAL = "pkg/sanguine/clot/vein_seal.blood";
+const NAMESPACE = new RegExp(`\\bnamespace${GAP}+((?:r#)?\\w+(?:${GAP}*\\.${GAP}*(?:r#)?\\w+)*)`, "g");
+const ENROLL = new RegExp(`\\bVeinState${GAP}*\\.${GAP}*(?:r#)?enroll\\b`, "g");
+let violations = 0;
+
+function fail(path, line, message) {
+  console.error(`${path}:${line}: visibility: ${message}`);
+  violations++;
+}
+
+// The lines of a rule file as [line, ...columns].
+function rules(root, kind, columns) {
+  const path = `tools/gate/visibility.${kind}`;
+  if (!existsSync(join(root, path))) throw new CannotRun(`no ${path} under ${root}`);
+  return readFileSync(join(root, path), "utf8").split("\n").flatMap((text, i) => {
+    if (!text || text.startsWith("#")) return [];
+    const row = text.split("|").map((c) => c.trim());
+    if (row.length !== columns || row.includes("")) throw new CannotRun(`${path}:${i + 1}: cannot parse ${text}`);
+    return [{ path, line: i + 1, row }];
+  });
+}
+
+// The declarations of a block: [index, kind, name, whether it is `priv fn`].
+function items(text) {
+  let depth = 0;
+  const flat = [...text].map((c) => {
+    if ("{([".includes(c)) depth++;
+    const out = depth && c !== "\n" ? " " : c;
+    if ("})]".includes(c)) depth--;
+    return out;
+  }).join("");
+  const item = new RegExp(`(?:\\b(pub|priv)${GAP}+)?(?:\\b(?:linear|shareable|extern)${GAP}+)*\\b(fn|struct|enum|trait|impl|const|service|layer|test)\\b${GAP}*([\\w.#]*)`, "g");
+  return [...flat.matchAll(item)].map((m) => ({ index: m.index, kind: m[2], name: m[3], allowed: m[1] === "priv" && m[2] === "fn" }));
+}
+
+function run(root, file) {
+  if (!existsSync(join(root, LIBRARY))) throw new CannotRun(`no ${LIBRARY} under ${root}`);
+  const { packages } = layeringRules(here);
+  const kernels = rules(root, "private", 1);
+  const allow = rules(root, "allow", 3);
+  const bridges = rules(root, "bridges", 3);
+  if (allow.some((a) => !["sign", "enroll"].includes(a.row[0]))) throw new CannotRun("visibility.allow: the kinds are sign and enroll");
+
+  const map = bloodMap(root, file, ["--outline"]);
+  if (!Array.isArray(map?.outline) || map.skipped !== 0 || !map.outline.every((s) => [s?.name, s?.file, s?.kind, s?.visibility].every((v) => typeof v === "string")))
+    throw new CannotRun(`the listing has no outline: ${map?.message ?? map?.diagnostics?.[0] ?? "unknown form"}`);
+  const functions = map.outline.filter((s) => s.kind === "fn" && !s.file.endsWith("_tests.blood"));
+  const find = (name) => functions.find((f) => f.name === name);
+
+  const read = (paths) => paths.filter((p) => !p.endsWith("_tests.blood")).map((path) => ({ path, text: bare(readFileSync(join(root, path), "utf8")) }));
+  const library = read(sources(root, [LIBRARY])).filter(({ path }) => !packages.some((p) => path.startsWith(`${LIBRARY}/${p}/`)));
+
+  const opened = new Set();
+  for (const { path, text } of library) {
+    const [, folder] = /^pkg\/sanguine\/(?:([^/]+)\/)?/.exec(path);
+    const blocks = [...text.matchAll(NAMESPACE)];
+    blocks.forEach((m, i) => {
+      const namespace = m[1].replace(new RegExp(`${GAP}|r#`, "g"), "");
+      if (folder ? `${namespace}.`.startsWith(`sanguine.${folder}.`) : namespace === "sanguine" && path === `${LIBRARY}/fault.blood`) return;
+      const bridge = bridges.find(({ row }) => row[0] === path && row[1] === namespace);
+      if (!bridge) return fail(path, lineAt(text, m.index), `BR-1 namespace ${namespace} outside its folder`);
+      opened.add(bridge);
+      const names = bridge.row[2].split(",").map((n) => n.trim());
+      const start = m.index + m[0].length;
+      const found = items(text.slice(start, blocks[i + 1]?.index));
+      for (const item of found) {
+        const at = lineAt(text, start + item.index);
+        if (!item.allowed) fail(path, at, `BR-2 ${item.kind} ${item.name} in a bridge block is not a priv fn`);
+        else if (!names.includes(item.name)) fail(path, at, `BR-2 ${item.name} is not in the entry of the bridge block`);
+      }
+      for (const name of names) if (!found.some((f) => f.name === name)) fail(bridge.path, bridge.line, `BR-2 the bridge block has no ${name}`);
+    });
+  }
+  for (const b of bridges) if (!opened.has(b)) fail(b.path, b.line, `BR-2 ${b.row[0]} has no block of ${b.row[1]}`);
+
+  for (const { path, line, row: [name] } of kernels) {
+    const f = find(name);
+    if (!f) fail(path, line, `OT-1 no function ${name}`);
+    else if (f.visibility !== "priv") fail(f.file, 0, `OT-1 ${name} is not priv`);
+  }
+  const signs = (f) => f.visibility !== "priv" && /^sanguine\.(slhdsa|shrincs)\./.test(f.name) && f.name.split(".").at(-1).split("_").includes("sign");
+  for (const f of functions.filter(signs)) if (!allow.some(({ row }) => row[0] === "sign" && row[1] === f.name)) fail(f.file, 0, `OT-1 ${f.name} signs and is not in visibility.allow`);
+  for (const { path, line, row } of allow) if (row[0] === "sign" && !functions.some((f) => signs(f) && f.name === row[1])) fail(path, line, `OT-1 no public function ${row[1]}`);
+
+  // `enroll` belongs to a public service, so a file of any package could call it.
+  const home = find("sanguine.marrow.keygen_vein")?.file;
+  const enrolling = new Set();
+  for (const { path, text } of read(sources(root, ["pkg", "bench", "site/build"]))) {
+    const calls = [...text.matchAll(ENROLL)];
+    if (calls.length) enrolling.add(path);
+    if (allow.some(({ row }) => row[0] === "enroll" && row[1] === path)) continue;
+    for (const m of calls.slice(path === home ? 1 : 0)) fail(path, lineAt(text, m.index), "EN-1 VeinState.enroll outside key generation");
+  }
+  for (const { path, line, row } of allow) if (row[0] === "enroll" && !enrolling.has(row[1])) fail(path, line, `EN-1 ${row[1]} does not call VeinState.enroll`);
+
+  for (const name of ["sanguine.shrincs.sign_stateful", "sanguine.clot.seal_vein"]) {
+    const f = find(name);
+    if (f && f.file !== VEIN_SEAL) fail(f.file, 0, `CO-1 ${name} is not in ${VEIN_SEAL}`);
+  }
+  for (const { path, text } of library)
+    if (path !== VEIN_SEAL) for (const m of text.matchAll(/\bsign_stateful\b/g)) fail(path, lineAt(text, m.index), `CO-1 sign_stateful outside ${VEIN_SEAL}`);
+}
+
+try {
+  const options = {};
+  const args = process.argv.slice(2);
+  for (let i = 0; i < args.length; i += 2) {
+    if (!["--root", "--map"].includes(args[i]) || args[i + 1] === undefined) throw new CannotRun("usage: visibility [--root DIR] [--map FILE]");
+    options[args[i]] = args[i + 1];
+  }
+  run(options["--root"] ?? join(here, "../.."), options["--map"]);
+} catch (e) {
+  console.error(`visibility: ${e.message}`);
+  process.exit(2);
+}
+process.exit(violations ? 1 : 0);

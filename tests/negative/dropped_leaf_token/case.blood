@@ -1,0 +1,6 @@
+// expect: linear_not_consumed
+namespace neg.dropped_leaf_token
+
+pub fn main() {}
+
+fn forget(move token: sanguine.clot.LeafToken) {}

@@ -1,0 +1,93 @@
+namespace sanguine.mldsa.derand
+
+// What an algorithm computes beside its outputs. FIPS 204 section 3.6.3 lets none of it survive, so the whole record is
+// wiped, with its public parts. It is linear: the compiler refuses a path that does not end in `destroy` (MD-6).
+priv linear struct Workspace {
+    // The matrix, row by row, in the NTT domain.
+    matrix: Vec<i32>
+    s1: Vec<i32>
+    s2: Vec<i32>
+    t0: Vec<i32>
+    t1: Vec<i32>
+    // The vector that the matrix multiplies, in the NTT domain: `s1`, `y` or `z`.
+    operand: Vec<i32>
+    // The mask `y`, and `z` after the addition of `c s1`.
+    z: Vec<i32>
+    // The commitment `w`, from which signing subtracts `c s2`.
+    w: Vec<i32>
+    w1: Vec<i32>
+    // One polynomial each: the challenge, a product, and the sum of a row.
+    c: Vec<i32>
+    product: Vec<i32>
+    sum: Vec<i32>
+    h: Vec<u8>
+    // `rho || rho' || K`.
+    seeds: Vec<u8>
+    // The value `K` of a decoded key.
+    key_seed: Vec<u8>
+    // The hash of the public key.
+    tr: Vec<u8>
+    mu: Vec<u8>
+    rho_pp: Vec<u8>
+    w1_bytes: Vec<u8>
+    c_tilde: Vec<u8>
+    // The commitment hash that verification computes.
+    c_tilde_check: Vec<u8>
+}
+
+priv fn new_workspace(params: sanguine.mldsa.Params) -> Workspace {
+    let (k, l) = (256 * params.k, 256 * params.l)
+    Workspace {
+        matrix: Vec.filled<i32>(k * params.l, 0i32)
+        s1: Vec.filled<i32>(l, 0i32)
+        s2: Vec.filled<i32>(k, 0i32)
+        t0: Vec.filled<i32>(k, 0i32)
+        t1: Vec.filled<i32>(k, 0i32)
+        operand: Vec.filled<i32>(l, 0i32)
+        z: Vec.filled<i32>(l, 0i32)
+        w: Vec.filled<i32>(k, 0i32)
+        w1: Vec.filled<i32>(k, 0i32)
+        c: Vec.filled<i32>(256, 0i32)
+        product: Vec.filled<i32>(256, 0i32)
+        sum: Vec.filled<i32>(256, 0i32)
+        h: Vec.filled<u8>(k, 0u8)
+        seeds: Vec.filled<u8>(128, 0u8)
+        key_seed: Vec.filled<u8>(32, 0u8)
+        tr: Vec.filled<u8>(64, 0u8)
+        mu: Vec.filled<u8>(64, 0u8)
+        rho_pp: Vec.filled<u8>(64, 0u8)
+        w1_bytes: Vec.filled<u8>(params.k * 32 * bitlen(w1_bound(params)), 0u8)
+        c_tilde: Vec.filled<u8>(params.c_tilde_len, 0u8)
+        c_tilde_check: Vec.filled<u8>(params.c_tilde_len, 0u8)
+    }
+}
+
+// Apart from `destroy`, so that a test can read the cells after the wipe.
+priv fn wipe(mut w: Workspace) {
+    sanguine.dialysis.scrub_i32(mut w.matrix)
+    sanguine.dialysis.scrub_i32(mut w.s1)
+    sanguine.dialysis.scrub_i32(mut w.s2)
+    sanguine.dialysis.scrub_i32(mut w.t0)
+    sanguine.dialysis.scrub_i32(mut w.t1)
+    sanguine.dialysis.scrub_i32(mut w.operand)
+    sanguine.dialysis.scrub_i32(mut w.z)
+    sanguine.dialysis.scrub_i32(mut w.w)
+    sanguine.dialysis.scrub_i32(mut w.w1)
+    sanguine.dialysis.scrub_i32(mut w.c)
+    sanguine.dialysis.scrub_i32(mut w.product)
+    sanguine.dialysis.scrub_i32(mut w.sum)
+    sanguine.dialysis.scrub_bytes(mut w.h)
+    sanguine.dialysis.scrub_bytes(mut w.seeds)
+    sanguine.dialysis.scrub_bytes(mut w.key_seed)
+    sanguine.dialysis.scrub_bytes(mut w.tr)
+    sanguine.dialysis.scrub_bytes(mut w.mu)
+    sanguine.dialysis.scrub_bytes(mut w.rho_pp)
+    sanguine.dialysis.scrub_bytes(mut w.w1_bytes)
+    sanguine.dialysis.scrub_bytes(mut w.c_tilde)
+    sanguine.dialysis.scrub_bytes(mut w.c_tilde_check)
+}
+
+priv fn destroy(move w: Workspace) {
+    wipe(mut w)
+    let Workspace { .. } = move w
+}

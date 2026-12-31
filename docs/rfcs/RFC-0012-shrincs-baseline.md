@@ -125,13 +125,8 @@ pub fn leaf_select(params: Params, shape: u8, depth: u8, counter: u64) -> Option
 pub fn signature_len(params: Params, indicator: u8) -> Option<u64>
 ```
 
-RISK: this block was type-checked with Blood 0.0.27 against a stand-in for
-`sanguine.slhdsa.Params`, with public fields and without `Params.checked`; the final form was not
-compiled. Private fields compiled for `LeafToken`
-([RFC-0013](RFC-0013-veinstate-and-safe-fallback.md#signer-algorithm)); the constructor has the
-form of `sanguine.slhdsa.Params.checked` ([RFC-0011](RFC-0011-slh-dsa.md)). Resolution: the M3
-issue that adds the parameter records compiles the block and amends this section if a form is
-refused. SH-4 and the rule that a caller cannot build an invalid record do not change.
+This block compiles with Blood 0.0.27 as it stands, with private fields. A caller cannot build an
+invalid record: a literal outside the namespace is `privacy_violation`.
 
 | Id | Invariant | Why |
 |---|---|---|
@@ -179,8 +174,7 @@ of the PRD figure.
 | Trait implementations of `Profile<TypeO, RhNeg, Shrincs>` | `Encoding` in `pkg/sanguine/pulse/`; `VeinProfile` and `VerifyProfile` in `pkg/sanguine/clot/` | [RFC-0003](RFC-0003-profile-dispatch.md) |
 
 The engine depends on `sanguine.hash`, `sanguine.slhdsa` and `sanguine.dialysis`. No engine
-function has a `needs` clause (LAY-2). The first block below was type-checked; the others were
-not (RISK below).
+function has a `needs` clause (LAY-2). The blocks below compile with Blood 0.0.27.
 
 ```blood
 namespace sanguine.shrincs.derand
@@ -232,11 +226,8 @@ engine, and a public function sees its core because both stand in one file. `sig
 reached from outside the engine's files by `sign_stateful` alone, whose block is the second entry
 of rule BR-3, and `seal_vein` sees `sign_stateful` because both stand in `vein_seal.blood`.
 
-RISK: the second and third blocks and the layout of `derand.blood` were not compiled. They use
-forms that compiled in this corpus: the argument forms of the first block, and one file with two
-namespace blocks (rule CO-1 of
-[RFC-0013](RFC-0013-veinstate-and-safe-fallback.md#signer-algorithm)). Resolution: the issue that
-adds each function compiles it and amends this section if a form is refused. Public names and
+The layout of `derand.blood` compiles with Blood 0.0.27 as described: `derand.keygen` reaches the
+private `keygen_core` of the other namespace because both stand in one file. Public names and
 argument lists are bound by the trace points of
 [RFC-0016](RFC-0016-traces-and-differential-conformance.md#trace-point-catalogue) and stay.
 
@@ -341,11 +332,12 @@ The BIP chose its key layouts so that these slices are an SLH-DSA key pair (sect
 Keys"). A reference vector whose `opt_rand` is absent is replayed by feeding `pk_seed` as the
 `ShrincsOptRand` draw ([RFC-0005](RFC-0005-marrow-entropy-service.md)).
 
-RISK (R-7): bit-compatibility of the engine under this record with the reference is established
-by inspection. The two lines the reference marks as diverging from FIPS 205 in `base_2b` (zero
+Risk R-7 was that the engine under this record is not bit-compatible with the reference. Test
+`shrincs.stateless_engine_crosscheck` compares it with a signature that the reference computed, and
+the bytes are equal. The two lines the reference marks as diverging from FIPS 205 in `base_2b` (zero
 extension of exhausted input) are never reached with this record: no call asks for more bits than its input holds (128 of
-128 for chain digits, 130 of 136 for FORS indexes). Resolution: test `shrincs.stateless_engine_crosscheck`; if it fails, the
-component map names the differing function and the engine gains a SHRINCS-specific hash
+128 for chain digits, 130 of 136 for FORS indexes). If a later change of the engine makes the test
+fail, the component map names the differing function and the engine gains a SHRINCS-specific hash
 instantiation, with no change to this RFC's surface.
 
 ### Key generation and import
@@ -357,7 +349,9 @@ Its steps: draw `(ShrincsSeed, 48)` by pattern DP-1 of
 [RFC-0005](RFC-0005-marrow-entropy-service.md#call-site-patterns); call `derand.keygen` with
 `VeinProfile.vein<P>()`; assert its result, which SH-9 makes always true; call `VeinState.enroll`
 once with `KeyId = pk[32..48]` and `Structure.capacity(structure)`; build the typed keys with
-`mint`. The seed splits as `sk_seed = seed[0..16]`, `sk_prf = seed[16..32]`,
+`mint`. The fields of `Structure` are private, so a bridge block of `namespace sanguine.clot` in the
+same file holds `structure_bytes`, which returns the shape and the depth (BR-2). A public accessor
+would add to the facade what no caller needs. The seed splits as `sk_seed = seed[0..16]`, `sk_prf = seed[16..32]`,
 `pk_seed = seed[32..48]`. No step raises `sanguine.Fault`: `derand.keygen` has no `fails` clause,
 WOTS+C key generation does not grind, and FIPS 205 Algorithm 18 has no bounded loop.
 
@@ -483,8 +477,8 @@ cost in the last column.
 ([RFC-0004](RFC-0004-wholeblood-and-dialysis.md#the-linear-set)), in the form that rules SLH-7
 and SLH-10 of [RFC-0011](RFC-0011-slh-dsa.md) give the SLH-DSA workspace. Its fields are separate
 heap cells whose sizes depend on the parameter record only: the chain buffer of
-`chain_count * 16` bytes, the node stack of at most `tree_height + 1` nodes, and hash input
-scratch. One workspace is created by each core of the `derand` functions, by `sign_leaf` and by a
+`chain_count * 16` bytes, the node stack of at most `tree_height + 1` nodes, hash input scratch,
+and two public parts, the digits of a digest and the hash state after the block of `pk_seed`. One workspace is created by each core of the `derand` functions, by `sign_leaf` and by a
 public kernel that is called directly; the functions below them receive its fields and allocate
 nothing. Its sink is registered with `defer` at creation and overwrites every cell with
 `dialysis.scrub_bytes`. The stateless component runs in the workspace of the SLH-DSA engine.
@@ -526,8 +520,8 @@ cases.
 |---|---|
 | GEN-1 | The generator computes the SHA-256 of the reference file, compares it with the manifest and exits with code 2 on a difference, before loading the file by explicit path. |
 | GEN-2 | It runs only in the `kat` job, in a step that makes no network request, with Python isolated mode (`python3 -I`) and without secrets or write permission to the repository. |
-| GEN-3 | Output is deterministic: every seed, message and `opt_rand` is `SHA-256("sanguine/shrincs/v1/" ‖ file ‖ "/" ‖ case ‖ "/" ‖ field)` truncated or extended by counter; no clock, no system randomness; records in the canonical form of RFC-0016. |
-| GEN-4 | Every expected value is the return value of a reference function, and every hash is computed by calling one. The generator implements no primitive of its own. |
+| GEN-3 | Output is deterministic: every seed, message and `opt_rand` is `SHA-256("sanguine/shrincs/v1/" ‖ file ‖ "/" ‖ case ‖ "/" ‖ field)` truncated, or extended by the hashes of the same text with `/1`, `/2` and so on; no clock, no system randomness; records in the canonical form of RFC-0016. Every record is a case of its own. The files start at the case numbers 0, 1,000, 2,000 and 3,000, in the order of the table above, so that `--case` names one record in the whole directory. |
+| GEN-4 | Every expected value is the return value of a reference function, and every hash is computed by calling one. The generator implements no primitive of its own. It may keep the results of the two tree functions `fxmss_node` and `xmss_node`, so that a tree is computed once for each key. |
 | GEN-5 | Vectors for another profile of the SHRINCS family come from the same vendored file under a constant overlay. After the hash check of GEN-1 the generator replaces named assignments of base constants in the text held in memory, each of which must occur exactly once, executes the result as a separate module, and asserts named derived constants before use. A failed replacement or assertion ends the run with exit code 2. The file on disk is never modified. The RFC that admits the profile lists the replaced and the asserted constants ([RFC-0014](RFC-0014-shrincsplus-profile-slot-and-checker.md#vector-sources)). |
 
 | Family | Cases |
@@ -541,7 +535,10 @@ A sparse-tree case is a public key whose `sf_root` the generator computes, with 
 functions only, from one WOTS+C public key and an arbitrary authentication path. It gives valid
 signatures at leaf depths 17 to 255 with indexes that use every byte of the encoding, at a cost
 independent of `2^D`, and is committed only if the reference `shrincs_verify` returns true. The
-BIP allows such trees (sections "Tree Shapes" and "Custom Shapes").
+BIP allows such trees (sections "Tree Shapes" and "Custom Shapes"). Two more cases place
+the leaf at index 8 of depth 3 and at index `2^31` of depth 31, one past the last leaf of a tree
+of that depth. Their root fits the signature, so only the range check of the index makes the
+answer false.
 
 The Lean model runs the same files (`sanguine-spec kat`), which is how SH-2 is met.
 

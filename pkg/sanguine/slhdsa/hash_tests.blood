@@ -1,0 +1,141 @@
+namespace sanguine.slhdsa.derand
+
+// The test-only records of RFC-0016: 16, 24 and 32 bytes for each family.
+fn toys() -> Vec<sanguine.slhdsa.Params> {
+    let out: Vec<sanguine.slhdsa.Params> = []
+    for family in [sanguine.slhdsa.Family.Sha2, .Shake] { for n in [16u64, 24, 32] { if sanguine.slhdsa.Params.checked(family, n, 2, 3, 4, 4, 4) is .Some(p) { out.push(p) } } }
+    out
+}
+
+fn bytes_of(seed: u64, n: u64) -> Vec<u8> { std.rand.stream_bytes(seed, n) }
+
+fn joined(parts: [[u8]]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for p in parts { for b in p { out.push(b) } }
+    out
+}
+
+fn zeros(n: u64) -> Vec<u8> { Vec.filled<u8>(n, 0u8) }
+
+fn shake_of(parts: [[u8]], n: u64) -> Vec<u8> {
+    let out = zeros(n)
+    sanguine.hash.shake256(joined(parts), mut out)
+    out
+}
+
+fn sha256_of(parts: [[u8]], n: u64) -> Vec<u8> {
+    let out = zeros(n)
+    sanguine.hash.sha256_into(joined(parts), mut out)
+    out
+}
+
+fn sha512_of(parts: [[u8]], n: u64) -> Vec<u8> {
+    let out = zeros(n)
+    sanguine.hash.sha512_into(joined(parts), mut out)
+    out
+}
+
+// `F` and `PRF`, or `H` and `T_l` if `wide` is set, computed on the whole input.
+fn row_of(p: sanguine.slhdsa.Params, pk_seed: Vec<u8>, full: Vec<u8>, compressed: Vec<u8>, m: Vec<u8>, wide: bool) -> Vec<u8> {
+    if p.family == .Shake { return shake_of([pk_seed, full, m], p.n) }
+    if wide && p.n > 16 { return sha512_of([pk_seed, zeros(128 - p.n), compressed, m], p.n) }
+    sha256_of([pk_seed, zeros(64 - p.n), compressed, m], p.n)
+}
+
+test "slhdsa.hash.instantiation: each function equals its row of the table on the whole input" {
+    assert toys().len() == 6
+    for p in toys() {
+        let n = p.n
+        let (pk_seed, x, y) = (bytes_of(1, n), bytes_of(2, n), bytes_of(3, 2 * n))
+        let adrs = sanguine.slhdsa.Adrs.from_full([0, 0, 0, 9, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 0, 0, 0, 3, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3])
+        let (full, compressed) = (zeros(32), zeros(22))
+        sanguine.slhdsa.Adrs.write_full(adrs, mut full)
+        sanguine.slhdsa.Adrs.write_compressed(adrs, mut compressed)
+        let s = seeded(pk_seed)
+        // Twice, because a hash must leave the seeded states as they were.
+        for _ in 0..2 {
+            let (f, secret, h) = (zeros(n), zeros(n), zeros(n))
+            hash_f(p, s, adrs, x, mut f)
+            prf(p, s, x, adrs, mut secret)
+            hash_h(p, s, adrs, y, mut h)
+            assert f == row_of(p, pk_seed, full, compressed, x, false) && secret == row_of(p, pk_seed, full, compressed, x, false) && h == row_of(p, pk_seed, full, compressed, y, true)
+            for blocks in [1u64, 2, 35, 67] {
+                let (m, t) = (bytes_of(4, blocks * n), zeros(n))
+                hash_t(p, s, adrs, m, mut t)
+                assert t == row_of(p, pk_seed, full, compressed, m, true)
+            }
+        }
+    }
+}
+
+test "slhdsa.hash.message: H_msg and PRF_msg equal their rows of the table on the whole input" {
+    for q in toys() {
+        // Digests of 4 bytes, and of more than one block of MGF1.
+        for p in [q, sanguine.slhdsa.Params.checked(q.family, q.n, 5, 16, 16, 64, 4) ?? q] {
+            let (n, m) = (p.n, p.m)
+            let (r, pk_seed, pk_root, key) = (bytes_of(5, n), bytes_of(6, n), bytes_of(7, n), bytes_of(8, n))
+            for length in [0u64, 1, 200] {
+                let message = bytes_of(9, length)
+                let whole = joined([r, pk_seed, pk_root, message])
+                let (digest, mgf_seed, mac, want_digest, want_mac) = (zeros(m), zeros(2 * n + 64), zeros(n), zeros(m), zeros(n))
+                h_msg(p, r, pk_seed, pk_root, message, mut mgf_seed, mut digest)
+                prf_msg(p, key, r, message, mut mac)
+                if p.family == .Shake {
+                    want_digest = shake_of([whole], m)
+                    want_mac = shake_of([key, r, message], n)
+                } else if n == 16 {
+                    sanguine.hash.mgf1_sha256(joined([r, pk_seed, sha256_of([whole], 32)]), mut want_digest)
+                    sanguine.hash.hmac_sha256(key, joined([r, message]), mut want_mac)
+                } else {
+                    sanguine.hash.mgf1_sha512(joined([r, pk_seed, sha512_of([whole], 64)]), mut want_digest)
+                    sanguine.hash.hmac_sha512(key, joined([r, message]), mut want_mac)
+                }
+                assert digest == want_digest && mac == want_mac
+            }
+        }
+    }
+}
+
+// Digit `i` of `x`, bit by bit, the high bit first.
+fn digit_of(x: Vec<u8>, b: u64, i: u64) -> u32 {
+    let out = 0u32
+    for j in 0..b {
+        let at = i * b + j
+        out = 2 * out + ((x[at / 8] >> (7 - at % 8).to_u8()) & 1).to_u32()
+    }
+    out
+}
+
+test "slhdsa.base_2b.permitted: the digits are the groups of bits of the input" {
+    for b in [4u64, 6, 8, 9, 12, 13, 14, 16] {
+        verify.property(seed: 160 + b, trials: 50) { mut t =>
+            let count = t.pick(70) + 1
+            let x = bytes_of(t.pick_any(), (count * b + 7) / 8)
+            let digits = Vec.filled<u32>(count, 0xffffffffu32)
+            base_2b(x, b, mut digits)
+            let good = 0u64
+            for i in 0..count { if digits[i] == digit_of(x, b, i) { good = good + 1 } }
+            good == count
+        }
+    }
+}
+
+test "slhdsa.base_2b.zero_extension: missing bytes count as zero" {
+    let digits = Vec.filled<u32>(22, 0u32)
+    base_2b(Vec.filled<u8>(16, 0xffu8), 6, mut digits)
+    let want = Vec.filled<u32>(22, 63u32)
+    want[21] = 48
+    assert digits == want
+    base_2b([], 6, mut digits)
+    assert digits == Vec.filled<u32>(22, 0u32)
+}
+
+test "slhdsa.bytes: to_int and to_byte are the big-endian conversions" {
+    assert to_int([]) == 0 && to_int([1, 2, 3]) == 0x010203 && to_int(Vec.filled<u8>(8, 0xffu8)) == 0xffffffffffffffff
+    let out = Vec.filled<u8>(3, 0xaau8)
+    to_byte(0x01020304, mut out)
+    assert out == [2, 3, 4]
+    let long = Vec.filled<u8>(9, 0xaau8)
+    to_byte(0xfffefdfcfbfaf9f8, mut long)
+    assert long == [0, 0xff, 0xfe, 0xfd, 0xfc, 0xfb, 0xfa, 0xf9, 0xf8]
+}

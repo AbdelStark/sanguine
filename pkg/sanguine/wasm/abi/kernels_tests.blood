@@ -8,7 +8,7 @@ fn le(x: u64, n: u64) -> Vec<u8> {
 
 fn zeros(n: u64) -> Vec<u8> { Vec.filled<u8>(n, 0u8) }
 
-fn frame(fields: Vec<Vec<u8>>) -> Vec<u8> {
+fn frame(fields: [[u8]]) -> Vec<u8> {
     let out: Vec<u8> = []
     for f in fields {
         out.push_bytes(le(f.len(), 4))
@@ -151,9 +151,8 @@ test "abi.trace_point: each point frames the result of its kernel" {
     for (point, ring, op, a, b) in [(201u32, 1u32, 1u32, f.clone(), Vec.new<u8>()), (202, 1, 2, f.clone(), Vec.new<u8>()), (203, 1, 3, f.clone(), g.clone()), (204, 2, 1, w.clone(), Vec.new<u8>()), (205, 2, 2, w.clone(), Vec.new<u8>())] {
         let want = a.clone()
         assert ntt(ring, op, mut want, b) == 0
-        let fields: Vec<Vec<u8>> = [a.clone()]
-        if op == 3 { fields.push(b.clone()) }
-        assert run_point(point, frame(fields), 4 + a.len()) == frame([want])
+        let input = if op == 3 { frame([a, b]) } else { frame([a]) }
+        assert run_point(point, input, 4 + a.len()) == frame([want])
     }
 }
 

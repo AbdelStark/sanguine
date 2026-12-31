@@ -92,7 +92,7 @@ def golden (args : List String) : IO UInt32 :=
   match parseOptions ["--out"] args >>= (required · "--out") with
   | .error message => refuse message
   | .ok dir => do
-    match Sanguine.Trace.Golden.contents with
+    match Sanguine.Trace.Golden.contents () with
     | .error message =>
       IO.eprintln s!"sanguine-spec: golden: {message}"
       return 1
@@ -122,19 +122,30 @@ def kat (args : List String) : IO UInt32 := do
   | .ok request =>
     let dir : System.FilePath := request.dir
     unless ← dir.isDir do return ← refuse s!"{dir} is not a directory"
-    let lock := request.lock.getD "vectors/acvp.lock.json"
     let some name := (request.dir.splitOn "/").filter (· ≠ "") |>.getLast? | refuse s!"{dir} is not a vector directory"
-    match Sanguine.Trace.Kat.readEntry (← readJson lock) name (counted := !request.classify) with
-    | .error message => refuse s!"{lock}: {message}"
-    | .ok entry =>
-      let prompt ← readJson (dir / "prompt.json")
-      let answers ← if request.classify then pure none else some <$> readJson (dir / "expectedResults.json")
-      match Sanguine.Trace.Kat.evaluate request entry prompt answers with
+    let finish (evaluated : Except String Sanguine.Trace.Kat.Report) : IO UInt32 := do
+      match evaluated with
       | .error message => refuse s!"{dir}: {message}"
       | .ok report =>
         IO.println report.json.compress
         IO.eprintln s!"sanguine-spec: kat: {name}: {if report.pass then "pass" else "fail"}"
         return if report.pass then 0 else 1
+    if name = "shrincs" then
+      let lock := request.lock.getD (dir / "manifest.json").toString
+      match Sanguine.Trace.Kat.readManifest (← readJson lock) request with
+      | .error message => return ← refuse s!"{lock}: {message}"
+      | .ok (entry, files) =>
+        let files ← files.mapM fun file => do
+          let lines := (← IO.FS.lines (dir / file.name))
+          return (file, ← lines.mapM fun line => IO.ofExcept (Lean.Json.parse line))
+        return ← finish (Sanguine.Trace.Kat.evaluateShrincs request entry files)
+    let lock := request.lock.getD "vectors/acvp.lock.json"
+    match Sanguine.Trace.Kat.readEntry (← readJson lock) name (counted := !request.classify) with
+    | .error message => refuse s!"{lock}: {message}"
+    | .ok entry =>
+      let prompt ← readJson (dir / "prompt.json")
+      let answers ← if request.classify then pure none else some <$> readJson (dir / "expectedResults.json")
+      finish (Sanguine.Trace.Kat.evaluate request entry prompt answers)
 
 def zetas (args : List String) : IO UInt32 := do
   unless args.isEmpty do

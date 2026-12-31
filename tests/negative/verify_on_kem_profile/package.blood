@@ -1,0 +1,7 @@
+Package {
+    name: "neg.verify_on_kem_profile"
+    version: "0.0.0"
+    entry: "neg.verify_on_kem_profile.main"
+    caps: []
+    deps: [Dep { name: "sanguine" }]
+}

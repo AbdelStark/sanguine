@@ -1,0 +1,293 @@
+namespace sanguine.wasm.abi
+
+fn some(seed: u64, n: u64) -> Vec<u8> { std.rand.stream_bytes(seed, n) }
+
+fn words(w: [i32]) -> Vec<u8> {
+    let out = zeros(4 * w.len())
+    write_polynomials(w, mut out)
+    out
+}
+
+fn polynomial(seed: u64) -> [i32; 256] {
+    let (r, w) = (std.rand.seeded(seed), [0i32; 256])
+    for i in 0..256 { w[i] = (r.next() % 8380417).to_i32() }
+    w
+}
+
+fn answer(point: u32, profile: u32, input: [u8], room: u64) -> (i32, Vec<u8>, u32) {
+    let (out, written) = (Vec.filled<u8>(room, 0xeeu8), 77u32)
+    let status = trace_point(point, profile, input, mut out, mut written)
+    (status, out, written)
+}
+
+// The point gives `want`, needs exactly the room for it, and refuses each member that is shorter by one byte, except
+// those at the places in `free`, which have any length.
+fn check_point(point: u32, profile: u32, members: [[u8]], want: [[u8]], free: [u64]) needs { std.test.Asserts } {
+    let (input, framed) = (frame(members), frame(want))
+    let (status, out, written) = answer(point, profile, input, framed.len())
+    assert status == OK && written.to_u64() == framed.len() && out == framed
+    let (short, untouched, required) = answer(point, profile, input, framed.len() - 1)
+    assert short == SHORT_BUFFER && required.to_u64() == framed.len() && untouched == Vec.filled<u8>(framed.len() - 1, 0xeeu8)
+    let end = 0u64
+    for i in 0..members.len() {
+        let start = end
+        end += 4 + members[i].len()
+        if std.slice.any(free, { place => place == i }) { continue }
+        let cut = input[..start].to_vec()
+        cut.push_bytes(frame([members[i][1..]]))
+        cut.push_bytes(input[end..])
+        check_refused_input(point, profile, cut)
+    }
+    check_refused_input(point, profile, input[..input.len() - 1])
+    input.push(0)
+    check_refused_input(point, profile, input)
+}
+
+fn check_refused(point: u32, profile: u32, members: [[u8]]) needs { std.test.Asserts } { check_refused_input(point, profile, frame(members)) }
+
+fn check_refused_input(point: u32, profile: u32, input: [u8]) needs { std.test.Asserts } {
+    let (status, out, written) = answer(point, profile, input, 64)
+    assert status == INVALID_ARGUMENT && written == 77 && out == Vec.filled<u8>(64, 0xeeu8)
+}
+
+test "abi.points.mlkem: the ids 301 to 308 give the outputs of the bound functions" {
+    let (f, bytes) = ([0u16; 256], zeros(512))
+    let seed = some(1, 34)
+    sanguine.mlkem.derand.sample_ntt(seed, mut f)?
+    for i in 0u64..256 {
+        bytes[2 * i] = f[i].to_u8()
+        bytes[2 * i + 1] = (f[i] >> 8).to_u8()
+    }
+    check_point(301, 0, [seed], [bytes], [])
+    for eta in [2u64, 3] {
+        let b = some(2, 64 * eta)
+        sanguine.mlkem.derand.sample_cbd(eta, b, mut f)
+        for i in 0u64..256 {
+            bytes[2 * i] = f[i].to_u8()
+            bytes[2 * i + 1] = (f[i] >> 8).to_u8()
+        }
+        check_point(302, 0, [b, le(eta, 8)], [bytes], [])
+    }
+    for eta in [0u64, 1, 4] { check_refused(302, 0, [some(2, 64 * eta), le(eta, 8)]) }
+
+    let records: [(u32, sanguine.mlkem.Params); 3] = [(0x0101, sanguine.mlkem.ml_kem_512()), (0x0102, sanguine.mlkem.ml_kem_768()), (0x0103, sanguine.mlkem.ml_kem_1024())]
+    for (code, p) in records {
+        let (ek, dk, c) = (zeros(sanguine.mlkem.Params.ek_len(p)), zeros(sanguine.mlkem.Params.dk_len(p)), zeros(sanguine.mlkem.Params.ct_len(p)))
+        let (dk_pke, k) = (zeros(ek.len() - 32), zeros(32))
+        let (d, z, m, r) = (some(3, 32), some(4, 32), some(5, 32), some(6, 32))
+        sanguine.mlkem.derand.kpke_keygen(p, d, mut ek, mut dk_pke)?
+        check_point(303, code, [d], [dk_pke, ek], [])
+        sanguine.mlkem.derand.kpke_encrypt(p, ek, m, r, mut c)?
+        check_point(304, code, [ek, m, r], [c], [])
+        check_point(305, code, [c, dk_pke], [m], [])
+        sanguine.mlkem.derand.keygen(p, d, z, mut ek, mut dk)?
+        check_point(306, code, [d, z], [dk, ek], [])
+        sanguine.mlkem.derand.encaps(p, ek, m, mut c, mut k)?
+        check_point(307, code, [ek, m], [c, k], [])
+        check_point(308, code, [c, dk], [k], [])
+    }
+}
+
+test "abi.points.mldsa: the ids 401 to 411 give the outputs of the bound functions" {
+    let records: [(u32, sanguine.mldsa.Params, u64, u64, u64); 3] = [(0x0201, sanguine.mldsa.ml_dsa_44(), 4, 4, 32), (0x0202, sanguine.mldsa.ml_dsa_65(), 6, 5, 48), (0x0203, sanguine.mldsa.ml_dsa_87(), 8, 7, 64)]
+    for (code, p, k, l, lambda) in records {
+        let (rho, wide, challenge, message) = (some(1, 32), some(2, 64), some(3, lambda), some(4, 50))
+        let a_hat = Vec.filled<i32>(256 * k * l, 0i32)
+        sanguine.mldsa.derand.expand_a(p, rho, mut a_hat)?
+        check_point(401, code, [rho], [words(a_hat)], [])
+        let (s1, s2) = (Vec.filled<i32>(256 * l, 0i32), Vec.filled<i32>(256 * k, 0i32))
+        sanguine.mldsa.derand.expand_s(p, wide, mut s1, mut s2)?
+        check_point(402, code, [wide], [words(s1), words(s2)], [])
+        for kappa in [0u64, 65536 - l] {
+            sanguine.mldsa.derand.expand_mask(p, wide, kappa, mut s1)
+            check_point(403, code, [le(kappa, 8), wide], [words(s1)], [])
+        }
+        check_refused(403, code, [le(65537 - l, 8), wide])
+        let (t, r, high, low, hint) = (polynomial(5), polynomial(6), [0i32; 256], [0i32; 256], [0u8; 256])
+        sanguine.mldsa.derand.sample_in_ball(p, challenge, mut high)?
+        check_point(404, code, [challenge], [words(high)], [])
+        sanguine.mldsa.derand.power2round(t, mut high, mut low)
+        check_point(405, code, [words(t)], [words(low), words(high)], [])
+        sanguine.mldsa.derand.decompose(p, r, mut high, mut low)
+        check_point(406, code, [words(r)], [words(low), words(high)], [])
+        // Large values of `z` make some hints 1.
+        let ones = sanguine.mldsa.derand.make_hint(p, t, r, mut hint)
+        assert ones > 0
+        check_point(407, code, [words(r), words(t)], [hint], [])
+        sanguine.mldsa.derand.use_hint(p, hint, r, mut high)
+        check_point(408, code, [hint, words(r)], [words(high)], [])
+
+        // A coefficient of `q`, and a hint of 2.
+        let outside = polynomial(7)
+        outside[255] = 8380417
+        check_refused(405, code, [words(outside)])
+        check_refused(406, code, [words(outside)])
+        check_refused(407, code, [words(outside), words(t)])
+        check_refused(407, code, [words(r), words(outside)])
+        check_refused(408, code, [hint, words(outside)])
+        hint[255] = 2
+        check_refused(408, code, [hint, words(r)])
+
+        let (pk, sk, sig) = (zeros(sanguine.mldsa.Params.pk_len(p)), zeros(sanguine.mldsa.Params.sk_len(p)), zeros(sanguine.mldsa.Params.sig_len(p)))
+        sanguine.mldsa.derand.keygen(p, rho, mut pk, mut sk)?
+        check_point(409, code, [rho], [pk, sk], [])
+        sanguine.mldsa.derand.sign(p, sk, message, rho, mut sig)?
+        check_point(410, code, [message, rho, sk], [sig], [0])
+        check_point(411, code, [message, pk, sig], [le(1, 8)], [0, 2])
+        // The function is total: a signature of another length is not valid.
+        check_point(411, code, [message, pk, sig[1..]], [le(0, 8)], [0, 2])
+        check_point(411, code, [sig, pk, sig], [le(0, 8)], [0, 2])
+    }
+}
+
+// The record of SHRINCS stands for none, and no test expects its sizes.
+fn record(code: u32) -> sanguine.slhdsa.Params { slhdsa_params(code) ?? sanguine.slhdsa.shrincs_stateless() }
+
+fn address(kind: u8) -> Vec<u8> {
+    let a = zeros(32)
+    a[19] = kind
+    a
+}
+
+fn check_slhdsa_parts(code: u32, p: sanguine.slhdsa.Params) needs { std.test.Asserts } {
+    let (n, len, hp, a, k) = (sanguine.slhdsa.Params.n(p), sanguine.slhdsa.Params.len(p), sanguine.slhdsa.Params.hp(p), sanguine.slhdsa.Params.a(p), sanguine.slhdsa.Params.k(p))
+    let (x, pk_seed, sk_seed, value) = (some(1, n), some(2, n), some(3, n), zeros(n))
+    let (wots, tree, fors) = (address(0), address(2), address(3))
+    let adrs = sanguine.slhdsa.Adrs.from_full(wots)
+    for (i, s) in [(0u64, 15u64), (3, 5), (15, 0)] {
+        sanguine.slhdsa.derand.chain(p, x, i, s, pk_seed, adrs, mut value)
+        check_point(501, code, [wots, le(i, 8), pk_seed, le(s, 8), x], [value], [])
+    }
+    for (i, s) in [(0u64, 16u64), (16, 0), (8, 8), (0xffffffffffffffff, 1), (1, 0xffffffffffffffff)] { check_refused(501, code, [wots, le(i, 8), pk_seed, le(s, 8), x]) }
+    sanguine.slhdsa.derand.wots_pkgen(p, sk_seed, pk_seed, adrs, mut value)
+    check_point(502, code, [wots, pk_seed, sk_seed], [value], [])
+    let sig = some(4, n * len)
+    sanguine.slhdsa.derand.wots_pk_from_sig(p, sig, x, pk_seed, adrs, mut value)
+    check_point(503, code, [wots, x, pk_seed, sig], [value], [])
+
+    sanguine.slhdsa.derand.xmss_node(p, sk_seed, 1, hp - 1, pk_seed, sanguine.slhdsa.Adrs.from_full(tree), mut value)
+    check_point(504, code, [tree, le(1, 8), pk_seed, sk_seed, le(hp - 1, 8)], [value], [])
+    for (i, z) in [(2u64, hp - 1), (1, hp), (0, hp + 1), (0, 0xffffffffffffffff)] { check_refused(504, code, [tree, le(i, 8), pk_seed, sk_seed, le(z, 8)]) }
+    let path = some(5, n * (len + hp))
+    let last = (1u64 << hp) - 1
+    sanguine.slhdsa.derand.xmss_pk_from_sig(p, last, path, x, pk_seed, sanguine.slhdsa.Adrs.from_full(tree), mut value)
+    check_point(505, code, [tree, le(last, 8), x, pk_seed, path], [value], [])
+    check_refused(505, code, [tree, le(last + 1, 8), x, pk_seed, path])
+
+    sanguine.slhdsa.derand.fors_node(p, sk_seed, 2 * k - 1, a - 1, pk_seed, sanguine.slhdsa.Adrs.from_full(fors), mut value)
+    check_point(506, code, [fors, le(2 * k - 1, 8), pk_seed, sk_seed, le(a - 1, 8)], [value], [])
+    for (i, z) in [(2 * k, a - 1), (0, a + 1), (0, 0xffffffffffffffff)] { check_refused(506, code, [fors, le(i, 8), pk_seed, sk_seed, le(z, 8)]) }
+    let (md, trees) = (some(6, (k * a + 7) >> 3), some(7, n * k * (a + 1)))
+    sanguine.slhdsa.derand.fors_pk_from_sig(p, trees, md, pk_seed, sanguine.slhdsa.Adrs.from_full(fors), mut value)
+    check_point(507, code, [fors, md, pk_seed, trees], [value], [])
+
+    // The bytes 4 to 7 of an address are zero.
+    let wrong = address(0)
+    wrong[7] = 1
+    check_refused(502, code, [wrong, pk_seed, sk_seed])
+}
+
+// A signature holds the randomness, the FORS part and the hypertree part. The digest picks the tree and the leaf.
+fn check_slhdsa_whole(code: u32, p: sanguine.slhdsa.Params) needs { std.test.Asserts } {
+    let n = sanguine.slhdsa.Params.n(p)
+    let (pk_seed, sk_prf, sk_seed, message) = (some(1, n), some(2, n), some(3, n), some(4, 40))
+    let (pk, sk, sig) = (zeros(2 * n), zeros(4 * n), zeros(sanguine.slhdsa.Params.sig_len(p)))
+    sanguine.slhdsa.derand.keygen(p, sk_seed, sk_prf, pk_seed, mut sk, mut pk)
+    check_point(509, code, [pk_seed, sk_prf, sk_seed], [pk, sk], [])
+    let addrnd = some(5, n)
+    sanguine.slhdsa.derand.sign(p, message, sk, .Some(addrnd), mut sig)
+    check_point(510, code, [addrnd, message, sk], [sig], [1])
+    check_point(511, code, [message, pk, sig], [le(1, 8)], [0, 2])
+    check_point(511, code, [message, pk, sig[1..]], [le(0, 8)], [0, 2])
+
+    // The hypertree part signs the public key of the FORS part. With SHAKE the digest of the message is one call, and it
+    // holds two bytes for the FORS part and one each for the tree and the leaf.
+    let (value, digest) = (some(6, n), [0u8; 4])
+    let (fors_end, tree, leaf) = (n + n * 4 * 5, 5u64, 6u64)
+    if sanguine.slhdsa.Params.family(p) == .Shake {
+        let signed = sig[..n].to_vec()
+        signed.push_bytes(pk)
+        signed.push_bytes(message)
+        sanguine.hash.shake256(signed, mut digest)
+        tree = (digest[2] & 7).to_u64()
+        leaf = (digest[3] & 7).to_u64()
+        let adrs = address(3)
+        adrs[15] = tree.to_u8()
+        adrs[23] = leaf.to_u8()
+        sanguine.slhdsa.derand.fors_pk_from_sig(p, sig[n..fors_end], digest[..2], pk_seed, sanguine.slhdsa.Adrs.from_full(adrs), mut value)
+    }
+    let idx_tree = zeros(8)
+    idx_tree[7] = tree.to_u8()
+    let valid = if sanguine.slhdsa.Params.family(p) == .Shake { 1u64 } else { 0 }
+    check_point(508, code, [le(leaf, 8), idx_tree, value, pk[n..], pk_seed, sig[fors_end..]], [le(valid, 8)], [])
+    check_point(508, code, [le(leaf ^ 1, 8), idx_tree, value, pk[n..], pk_seed, sig[fors_end..]], [le(0, 8)], [])
+    check_refused(508, code, [le(8, 8), idx_tree, value, pk[n..], pk_seed, sig[fors_end..]])
+
+    // Without `addrnd`: the length `0xFFFFFFFF` and no bytes.
+    sanguine.slhdsa.derand.sign(p, message, sk, .None, mut sig)
+    let input = [255u8; 4].to_vec()
+    input.push_bytes(frame([message, sk]))
+    let (out, written) = (zeros(4 + sig.len()), 0u32)
+    assert trace_point(510, code, input, mut out, mut written) == OK && out == frame([sig])
+}
+
+test "abi.points.slhdsa: the ids 501 to 507 give the outputs of the bound functions" {
+    for code in [0x10001u32, 0x10002, 0x10003, 0x10004, 0x10005, 0x10006] { check_slhdsa_parts(code, record(code)) }
+}
+
+test "abi.points.slhdsa: the ids 508 to 511 give the outputs of the bound functions" {
+    let families = [sanguine.slhdsa.Family.Sha2, .Sha2, .Sha2, .Shake, .Shake, .Shake]
+    let codes: [u32; 6] = [0x10001, 0x10002, 0x10003, 0x10004, 0x10005, 0x10006]
+    for i in 0u64..6 {
+        let p = record(codes[i])
+        assert sanguine.slhdsa.Params.family(p) == families[i] && sanguine.slhdsa.Params.n(p) == [16u64, 24, 32][i % 3]
+        check_slhdsa_whole(codes[i], p)
+    }
+}
+
+@timeout(ms: 120000)
+test "abi.points.slhdsa: a set of FIPS 205 at the ids 507 and 509 to 511" { check_slhdsa_sizes(0x0304, record(0x0304)) }
+
+// The parts of a large set are too slow for each refusal, so this checks the results alone.
+fn check_slhdsa_sizes(code: u32, p: sanguine.slhdsa.Params) needs { std.test.Asserts } {
+    let n = sanguine.slhdsa.Params.n(p)
+    let (pk_seed, sk_prf, sk_seed, message) = (some(1, n), some(2, n), some(3, n), some(4, 40))
+    let (_, keys, _) = answer(509, code, frame([pk_seed, sk_prf, sk_seed]), 8 + 6 * n)
+    let (pk, sk) = (keys[4..4 + 2 * n].to_vec(), keys[8 + 2 * n..].to_vec())
+    assert pk[..n] == pk_seed && sk[..n] == sk_seed && sk[2 * n..] == pk
+    let len = sanguine.slhdsa.Params.sig_len(p)
+    let (status, sig, written) = answer(510, code, frame([some(5, n), message, sk]), 4 + len)
+    assert status == OK && written.to_u64() == 4 + len
+    let (_, valid, _) = answer(511, code, frame([message, pk, sig[4..]]), 12)
+    assert valid == frame([le(1, 8)])
+
+    // The digest of the FORS part has 198 bits here, which are no whole number of bytes. The test-only records have 16.
+    let (trees, md, fors, value) = (some(6, n * 33 * 7), some(7, 25), address(3), zeros(n))
+    sanguine.slhdsa.derand.fors_pk_from_sig(p, trees, md, pk[..n], sanguine.slhdsa.Adrs.from_full(fors), mut value)
+    check_point(507, code, [fors, md, pk[..n], trees], [value], [])
+}
+
+test "abi.points.profiles: a point knows the records of its scheme and no other" {
+    let codes: [u32; 26] = [0x0101, 0x0102, 0x0103, 0x0201, 0x0202, 0x0203, 0x0301, 0x0302, 0x0303, 0x0304, 0x0305, 0x0306, 0x0307, 0x0308, 0x0309, 0x030a, 0x030b, 0x030c, 0x10001, 0x10002, 0x10003, 0x10004, 0x10005, 0x10006, 0x0401, 0x04f1]
+    for point in 300u32..520 {
+        let scheme: (u64, u64) = if point >= 303 && point <= 308 { (0, 3) } else if point >= 401 && point <= 411 { (3, 6) } else if point >= 501 && point <= 511 { (6, 24) } else { (0, 0) }
+        for i in 0u64..26 {
+            let known = i >= scheme.0 && i < scheme.1
+            assert answer(point, codes[i], [], 0).0 == (if known { INVALID_ARGUMENT } else { UNKNOWN_PROFILE })
+        }
+        // A sampler takes no profile, and an id that is not assigned is no argument at all.
+        assert answer(point, 0, [], 0).0 == (if scheme.1 == 0 { INVALID_ARGUMENT } else { UNKNOWN_PROFILE })
+    }
+    assert slhdsa_params(0x10007).is_none() && slhdsa_params(0x10000).is_none()
+}
+
+test "abi.points.sizes: the sizes of a point are those of its profile" {
+    for (code, index) in [(0x0301u32, 0u64), (0x0302, 0), (0x0303, 1), (0x0304, 1), (0x0305, 2), (0x0306, 2), (0x0307, 3), (0x0308, 3), (0x0309, 4), (0x030a, 4), (0x030b, 5), (0x030c, 5)] {
+        let out = [0u8; 24]
+        assert profile_sizes(code, mut out) == OK
+        let p = record(code)
+        let r = std.bytes.Reader.new(out[16..])
+        assert r.u32_le() == .Some(sanguine.slhdsa.Params.sig_len(p).to_u32()) && sanguine.slhdsa.Params.sig_len(p) == [7856u64, 17088, 16224, 35664, 29792, 49856][index]
+        assert (sanguine.slhdsa.Params.family(p) == .Shake) == (code % 2 == 0)
+    }
+}

@@ -133,8 +133,10 @@ fn finish_record(bytes: [u8], mut out: [u8], mut written: u32) -> i32 {
 }
 
 /// Runs the function behind a trace point on the framed `in` members, in ascending order of their names, and writes
-/// the framed `out` members. The points of this version take no profile.
+/// the framed `out` members.
 pub fn trace_point(point: u32, profile: u32, input: [u8], mut out: [u8], mut written: u32) -> i32 {
+    if (point >= 301 && point <= 308) || (point >= 401 && point <= 411) || (point >= 501 && point <= 511) { return scheme_point(point, profile, input, mut out, mut written) }
+    // The other points take no profile.
     if profile != 0 { return UNKNOWN_PROFILE }
     match point {
         101 => sha256_point(input, mut out, mut written),

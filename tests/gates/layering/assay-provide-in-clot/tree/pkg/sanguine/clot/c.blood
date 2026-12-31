@@ -1,0 +1,5 @@
+namespace sanguine.clot
+
+fn c() -> bool {
+    provide { sanguine.assay.Assay.Strict } { true }
+}

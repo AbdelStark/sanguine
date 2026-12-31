@@ -6,11 +6,11 @@
 
 1. A Web Worker fetches the module and computes its SHA-256. If the hash differs from the one of the build, it stops.
 2. It checks the interface version and opens a session.
-3. It selects the live entropy source. The module then asks its host for 16 bytes, to see that the source works.
+3. It makes a key pair of SLH-DSA-SHA2-128f. The module asks its host three times for 16 bytes: two secret seeds and the public seed.
 4. The host function answers with `crypto.getRandomValues`.
-5. The page shows the bytes and uses the first two to place the red point.
+5. The worker wipes the key pair. The page shows the public seed and uses its first two bytes to place the red point.
 
-This is the path that key generation will take. No key is made, because no scheme is implemented.
+Every key generation takes this path.
 
 ## What the drawing means
 

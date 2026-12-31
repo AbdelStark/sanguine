@@ -1,0 +1,74 @@
+namespace sanguine.slhdsa.derand
+
+// The three functions of FIPS 205 section 9. The engine keeps nothing between two calls (SLH-5).
+
+/// FIPS 205 Algorithm 18, slh_keygen_internal.
+pub fn keygen(params: sanguine.slhdsa.Params, sk_seed: [u8], sk_prf: [u8], pk_seed: [u8], mut sk: [u8], mut pk: [u8])
+    requires sk_seed.len() == params.n && sk_prf.len() == params.n && pk_seed.len() == params.n && sk.len() == 4 * params.n && pk.len() == 2 * params.n
+{
+    let w = new_workspace(params, pk_seed)
+    defer { destroy(move w) }
+    keygen_body(params, sk_seed, sk_prf, pk_seed, mut w, mut sk, mut pk)
+}
+
+/// FIPS 205 Algorithm 19, slh_sign_internal, for the formatted message `m_prime`. Without `addrnd` the signature is
+/// deterministic. The digest of the message chooses every position (SLH-4). A key whose root does not belong to its seeds
+/// is not noticed: the signature is not valid then.
+pub fn sign(params: sanguine.slhdsa.Params, m_prime: [u8], sk: [u8], addrnd: Option<[u8]>, mut sig: [u8])
+    requires sk.len() == 4 * params.n && (addrnd ?? sk[..params.n]).len() == params.n && sig.len() == sanguine.slhdsa.Params.sig_len(params)
+{
+    let w = new_workspace(params, sk[2 * params.n..3 * params.n])
+    defer { destroy(move w) }
+    sign_body(params, m_prime, sk, addrnd, mut w, mut sig)
+}
+
+/// FIPS 205 Algorithm 20, slh_verify_internal. It is total: for any bytes, of any length, the result is `true` or `false`
+/// (SLH-6).
+pub fn verify(params: sanguine.slhdsa.Params, m_prime: [u8], sig: [u8], pk: [u8]) -> bool {
+    if sig.len() != sanguine.slhdsa.Params.sig_len(params) || pk.len() != 2 * params.n { return false }
+    let w = new_workspace(params, pk[..params.n])
+    defer { destroy(move w) }
+    verify_body(params, m_prime, sig, pk, mut w)
+}
+
+priv fn keygen_body(params: sanguine.slhdsa.Params, sk_seed: [u8], sk_prf: [u8], pk_seed: [u8], mut w: Workspace, mut sk: [u8], mut pk: [u8]) {
+    let n = params.n
+    copy(pk_seed, mut pk[..n])
+    xmss_node_core(params, sk_seed, 0, params.hp, layer_address(params.d - 1, 0), mut w, mut pk[n..])
+    copy(sk_seed, mut sk[..n])
+    copy(sk_prf, mut sk[n..2 * n])
+    copy(pk, mut sk[2 * n..])
+}
+
+priv fn sign_body(params: sanguine.slhdsa.Params, m_prime: [u8], sk: [u8], addrnd: Option<[u8]>, mut w: Workspace, mut sig: [u8]) {
+    let (n, fors_end) = (params.n, params.n + fors_sig_len(params))
+    prf_msg(params, sk[n..2 * n], addrnd ?? sk[2 * n..3 * n], m_prime, mut sig[..n])
+    h_msg(params, sig[..n], sk[2 * n..3 * n], sk[3 * n..], m_prime, mut w.mgf_seed, mut w.digest)
+    let (tree, leaf) = position(params, w.digest)
+    let adrs = fors_position(tree, leaf)
+    fors_sign(params, sk[..n], adrs, mut w, mut sig[n..fors_end])
+    fors_key(params, sig[n..fors_end], adrs, mut w)
+    ht_sign(params, sk[..n], tree, leaf, mut w, mut sig[fors_end..])
+}
+
+priv fn verify_body(params: sanguine.slhdsa.Params, m_prime: [u8], sig: [u8], pk: [u8], mut w: Workspace) -> bool {
+    let (n, fors_end) = (params.n, params.n + fors_sig_len(params))
+    h_msg(params, sig[..n], pk[..n], pk[n..], m_prime, mut w.mgf_seed, mut w.digest)
+    let (tree, leaf) = position(params, w.digest)
+    fors_key(params, sig[n..fors_end], fors_position(tree, leaf), mut w)
+    ht_verify_core(params, sig[fors_end..], tree, leaf, pk[n..], mut w)
+}
+
+// The tree and the leaf that the digest chooses, from the bytes after those for FORS (SLH-2).
+priv fn position(params: sanguine.slhdsa.Params, digest: [u8]) -> (u64, u64) {
+    let (start, bits) = (fors_digest_len(params), params.h - params.hp)
+    let middle = start + ((bits + 7) >> 3)
+    let tree = to_int(digest[start..middle])
+    // For 64 bits there is nothing to cut, and a shift by 64 would trap.
+    if bits < 64 { tree = tree & ((1u64 << bits) - 1) }
+    (tree, to_int(digest[middle..]) & ((1u64 << params.hp) - 1))
+}
+
+priv fn fors_position(tree: u64, leaf: u64) -> sanguine.slhdsa.Adrs {
+    sanguine.slhdsa.Adrs.set_key_pair_address(sanguine.slhdsa.Adrs.set_type_and_clear(layer_address(0, tree), sanguine.slhdsa.FORS_TREE), leaf.to_u32())
+}

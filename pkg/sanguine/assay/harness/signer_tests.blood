@@ -1,0 +1,116 @@
+namespace sanguine.assay.harness
+
+fn event(case: u64, input: str, output: str) -> str {
+    "{\"v\":1,\"suite\":\"signer\",\"case\":$case,\"point\":\"shrincs.signer.step\",\"profile\":\"SHRINCS\",\"in\":{$input},\"out\":{$output}}\n"
+}
+
+fn enrolment(case: u64, key: u64, output: str) -> str { event(case, "\"capacity\":3,\"depth\":2,\"event\":\"enroll\",\"key\":$key,\"seed\":\"01\",\"shape\":0", output) }
+
+fn on_key(case: u64, name: str, key: u64, output: str) -> str { event(case, "\"event\":\"$name\",\"key\":$key", output) }
+
+fn joined(lines: Vec<str>) -> str {
+    let all = ""
+    for l in lines { all = "$all$l" }
+    all
+}
+
+// The exit code of the program for a trace file `t`, and what it wrote to standard output or, without a report, to standard error.
+fn outcome_of(text: str, options: str) -> (u8, str) needs { std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl } fails { std.sys.IoError, std.Malformed } {
+    std.sys.write_text("t", text)?
+    std.sys.Stdio.Capture.clear_stderr()
+    if std.sys.Fs.exists("r")? { std.sys.Fs.remove("r")? }
+    let code = execute("check t$options --report r".split(" "))
+    (code, if code == 2 { std.sys.Stdio.Capture.stderr_text()? } else { std.sys.Fs.read_text("r")? })
+}
+
+// Every kind of event, every answer and both results of `seek`, on three keys.
+fn full_script(case: u64) -> str {
+    joined([
+        event(case, "\"event\":\"fail_next_write\"", ""),
+        enrolment(case, 258, "\"enrollment\":\"refused\""),
+        on_key(case, "request", 258, "\"path\":\"stateless\",\"reason\":\"missing\",\"reservation\":\"missing\""),
+        enrolment(case, 258, "\"enrollment\":\"enrolled\",\"peek\":0"),
+        enrolment(case, 2, "\"enrollment\":\"enrolled\",\"peek\":0"),
+        on_key(case, "request", 258, "\"counter\":0,\"path\":\"stateful\",\"peek\":1,\"reservation\":\"reserved\""),
+        on_key(case, "request", 2, "\"counter\":0,\"path\":\"stateful\",\"peek\":1,\"reservation\":\"reserved\""),
+        event(case, "\"counter\":0,\"event\":\"seek\",\"key\":258", "\"moved\":0,\"peek\":1"),
+        event(case, "\"counter\":2,\"event\":\"seek\",\"key\":258", "\"moved\":1,\"peek\":2"),
+        on_key(case, "request", 258, "\"counter\":2,\"path\":\"stateful\",\"reservation\":\"reserved\""),
+        on_key(case, "request", 258, "\"path\":\"stateless\",\"reason\":\"exhausted\",\"reservation\":\"exhausted\""),
+        on_key(case, "mark_uncertain", 2, ""),
+        on_key(case, "request", 2, "\"path\":\"stateless\",\"reason\":\"uncertain\",\"reservation\":\"uncertain\""),
+        on_key(case, "lose", 2, ""),
+        enrolment(case, 2, "\"enrollment\":\"known\""),
+        on_key(case, "request", 2, "\"path\":\"stateless\",\"reason\":\"missing\",\"reservation\":\"missing\""),
+        enrolment(case, 3, "\"enrollment\":\"enrolled\",\"peek\":0"),
+        on_key(case, "exhaust", 3, ""),
+        on_key(case, "request", 3, "\"path\":\"stateless\",\"reason\":\"exhausted\",\"reservation\":\"exhausted\""),
+    ])
+}
+
+test "harness.check.signer_scripts: the state layer answers a script as the model does, and each script starts with an empty store" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let two_scripts = joined([full_script(0), full_script(1)])
+        assert outcome_of(two_scripts, " --signer layer")?.0 == 0
+        assert outcome_of(two_scripts, " --signer layer --case 1")?.0 == 0
+        assert outcome_of(two_scripts, " --signer layer --point shrincs.signer.step")?.0 == 0
+        // Each compared member counts.
+        for (from, to) in [
+            ("\"enrollment\":\"refused\"", "\"enrollment\":\"known\""), ("\"reservation\":\"uncertain\"", "\"reservation\":\"missing\""),
+            ("\"counter\":2,\"path\"", "\"counter\":1,\"path\""), ("\"moved\":0", "\"moved\":1"), ("\"peek\":2", "\"peek\":3"), ("\"moved\":0,\"peek\":1", "\"moved\":0"),
+        ] {
+            let changed = full_script(0).replace(from, to)
+            assert changed != full_script(0)
+            let (code, report) = outcome_of(changed, " --signer layer")?
+            assert code == 1 && report.contains("\"mismatch_total\":1,") && report.contains("\"kind\":\"value\"")
+        }
+    }
+}
+
+test "harness.check.signer_known_degraded: a second enrolment of an exhausted key is known, and has no next counter" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let script = joined([enrolment(5, 0, "\"enrollment\":\"enrolled\",\"peek\":0"), on_key(5, "exhaust", 0, ""), enrolment(5, 0, "\"enrollment\":\"known\"")])
+        assert outcome_of(script, " --signer layer")?.0 == 0
+        let (code, report) = outcome_of(script.replace("known", "refused"), " --signer layer")?
+        assert code == 1 && report.contains("\"mismatch_total\":1,")
+        assert report.contains(r#""line":3,"suite":"signer","case":5,"point":"shrincs.signer.step","profile":"SHRINCS","kind":"value","member":"enrollment","reproduce":"sanguine-harness check t --case 5 --point shrincs.signer.step --signer layer""#)
+    }
+}
+
+test "harness.check.signer_unbound: without the option the scripts have no binding" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        for options in ["", " --signer seal"] {
+            let (code, report) = outcome_of(full_script(0), options)?
+            assert code == 1 && report.contains("\"mismatch_total\":19,") && report.contains("\"kind\":\"unbound\"")
+        }
+    }
+}
+
+test "harness.check.signer_malformed: an event without its input ends the run at its line" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let first = enrolment(0, 0, "\"enrollment\":\"enrolled\",\"peek\":0")
+        for (input, message) in [
+            ("\"event\":\"request\"", "t:2: no input key"), ("\"event\":\"enroll\",\"key\":0", "t:2: no input capacity"), ("\"event\":\"seek\",\"key\":0", "t:2: no input counter"),
+        ] {
+            let (code, text) = outcome_of(joined([first.clone(), event(0, input, "")]), " --signer layer")?
+            assert code == 2 && text.contains(message)
+        }
+    }
+}
+
+test "harness.check.signer_repeat: a counter that was given before is a mismatch even if the record expects it" {
+    let enroll = parse_record(std.bytes.of_str(enrolment(0, 0, "").trim_end()))?
+    let request = parse_record(std.bytes.of_str(on_key(0, "request", 0, "").trim_end()))?
+    let given: Vec<(u64, u64)> = [(1, 0), (0, 1)]
+    // The second store has forgotten the first.
+    for repeats in [false, true] {
+        provide { sanguine.clot.VeinState.Volatile } {
+            let _ = layer_step(enroll, mut given)?
+            assert (layer_step(request, mut given)? is .Outcome { name: "repeated_counter" }) == repeats
+        }
+    }
+}
+
+test "harness.check.signer_key: a key number is 16 bytes big-endian" {
+    assert key_id(258).raw == [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2]
+}

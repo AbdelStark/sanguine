@@ -1,0 +1,147 @@
+namespace sanguine.mldsa.derand
+
+fn counting(n: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..n { out.push(i.to_u8()) }
+    out
+}
+
+// SHA-256 of the coefficients in 4 bytes each, the low one first.
+fn digest(w: [i32]) -> str {
+    let bytes: Vec<u8> = []
+    for x in w { for j in 0u32..4 { bytes.push((x.to_u32() >> (8 * j)).to_u8()) } }
+    std.enc.hex_str(sanguine.hash.sha256(bytes))
+}
+
+fn fresh(polys: u64) -> Vec<i32> { Vec.filled<i32>(256 * polys, -1i32) }
+
+fn is_zero(w: Vec<i32>) -> bool { w == Vec.filled<i32>(w.len(), 0i32) }
+
+// Outputs of `Sanguine.MlDsa` for the seeds 00 01 02 .. of the length that each function takes, and `kappa` 0x1fe:
+// `expandA`, the two vectors of `expandS`, `sampleInBall` and `expandMask`.
+const RECORDS: [[str; 5]; 3] = [
+    ["31520d22df54c5d554365445eb0e03f2aefce273522138ee949096d1e22c7241", "9890a3ad2bec95e051c57475ea5e38ac20fa593620a60aa39e9c9692408de820", "04f946e306582c28e53d143a5160e8bde6bc909940ffb7be9d0eee5c9764fa46", "ad76da433d3b4c15ef84a4b8d70806abb7d5b6ae9844e35d6da863dea159e6c1", "97f91edce1e262fad6b949cacce5cf28839ecd87db6d0e6a8ea30713bb22148f"],
+    ["8a946321f44f9d674769c7a55404e8ae60b537554dc18572235559186817a77c", "8618cebe1b55cb2e6e7159371eef63fe1bee92f2fa6b305feafd99d9c44b8cac", "227987cde05cf5223131f37d232bcbf9a26fd2a2eabde47144a088a629d724c0", "4972fad995497f52abb847af96440a3949f779f7cf883587896ec944126aae57", "cc3e6ade57c8224e1492102a1809f14df726f936933060c4189007a52a7c03fa"],
+    ["b1892c7f616daec3fe035a6270180a667a933b0c53967ad8b42ec2b487808b0d", "975703eaf8d8140906aad1282ad786b9244e47b885007cc039ca85c9f530693b", "86835d11ad28aac1035dc0e19be8b25d55d78a192bdafb999062179c33ec210e", "0459cfdccf90b04fa480d653f80c2ca0a9b5f1fdc0a6fe93aa11b07b5d722445", "89cb36b3e8a5e7e99a97a9aff49267bb79402f749f0bc4c82cf75b7bd091fd4f"],
+]
+
+test "mldsa.sample.model: each expander and sampler gives the output of the Lean model" {
+    for n in 0u64..3 {
+        let p = sets()[n]
+        let want = RECORDS[n]
+        let a_hat = fresh(p.k * p.l)
+        expand_a(p, counting(32), mut a_hat)?
+        assert digest(a_hat) == want[0]
+        let (s1, s2) = (fresh(p.l), fresh(p.k))
+        expand_s(p, counting(64), mut s1, mut s2)?
+        assert digest(s1) == want[1] && digest(s2) == want[2]
+        let c = fresh(1)
+        sample_in_ball(p, counting(p.c_tilde_len), mut c)?
+        assert digest(c) == want[3]
+        // The counter crosses from 0x1ff to 0x200.
+        let y = fresh(p.l)
+        expand_mask(p, counting(64), 0x1fe, mut y)
+        assert digest(y) == want[4]
+    }
+    // In these three streams one accepted byte is equal to the index `i` of its step.
+    let edges: [(u8, str); 3] = [(7, "0c5acff254c5cf57ad3c123d11c3cc3a2afec02f7c737ac1258b04161143fe1d"), (2, "60039baab59a88e2d0b8d873dbf586ce7367d89a00dc7ce7afe1760f7e123eca"), (1, "23d86041ab4616453f5893a8681c580170cffe6f2fde8fbf6ff46131dd25de25")]
+    for n in 0u64..3 {
+        let p = sets()[n]
+        let c_tilde = counting(p.c_tilde_len)
+        c_tilde[0] = edges[n].0
+        let c = fresh(1)
+        sample_in_ball(p, c_tilde, mut c)?
+        assert digest(c) == edges[n].1
+    }
+    // The first stream has the candidate `q - 1` at step 117, the second one `q` at step 68.
+    for (s, r, want) in [(21u8, 128u8, "3371842629b9ce1ca9c5951b45d843ebb6339ed2e42d6034221b694cf0db2c87"), (210, 151, "6795eeac873ae8632b29262d29e4a284a56fda064a7a272cf469aa362fa584d2")] {
+        let seed = counting(34)
+        seed[32] = s
+        seed[33] = r
+        let a = fresh(1)
+        rej_ntt_poly(seed, mut a, 894)?
+        assert digest(a) == want
+    }
+}
+
+test "mldsa.bound.constants: the bounds are the least that FIPS 204 permits" {
+    let limits = standard_limits()
+    assert [limits.rej_ntt_poly, limits.rej_bounded_poly, limits.sample_in_ball, limits.sign_iterations] == [894u64, 481, 221, 814]
+}
+
+test "mldsa.kappa.range: the counter of the last iteration has two bytes" { assert sanguine.mldsa.MLDSA_SIGN_MAX_ITERATIONS * 7 - 1 < 65536 }
+
+test "mldsa.half_byte.all: every half byte gives the value of Algorithm 15" {
+    for b in 0u32..16 {
+        let two: Option<i32> = if b < 15 { .Some(sanguine.ntt.residue_8380417(2 - (b % 5).to_i32())) } else { .None }
+        let four: Option<i32> = if b < 9 { .Some(sanguine.ntt.residue_8380417(4 - b.to_i32())) } else { .None }
+        assert coeff_from_half_byte(2, b) == two && coeff_from_half_byte(4, b) == four
+    }
+}
+
+test "mldsa.fault.sites: a sampler that reaches its bound names it, and its output is zero" {
+    for p in sets() {
+        let (a_hat, s1, s2, c) = (fresh(p.k * p.l), fresh(p.l), fresh(p.k), fresh(1))
+        let limits = standard_limits()
+        limits.rej_ntt_poly = 765
+        limits.rej_bounded_poly = 127
+        limits.sample_in_ball = 7 + p.tau
+        assert (try expand_a_core(p, counting(32), mut a_hat, limits)) == .Err(.LoopBound { site: .MlDsaRejNttPoly })
+        assert (try expand_s_core(p, counting(64), mut s1, mut s2, limits)) == .Err(.LoopBound { site: .MlDsaRejBoundedPoly })
+        assert (try sample_in_ball_core(p, counting(p.c_tilde_len), mut c, limits)) == .Err(.LoopBound { site: .MlDsaSampleInBall })
+        assert is_zero(a_hat) && is_zero(s1) && is_zero(s2) && is_zero(c)
+    }
+}
+
+// The bytes that the loops of the model read for the seeds above: for the polynomial of `s1` and `s2` that needs most of
+// them, for the challenge, and for the entry of the matrix of ML-DSA-87 that needs most of them. In each vector and in
+// the matrix the first polynomial needs fewer, so a failure comes after a part was written.
+test "mldsa.fault.boundary: a sampler reads as many bytes as the model, and fails with fewer" {
+    let bytes_of_s: [u64; 3] = [138, 241, 144]
+    let bytes_of_c: [u64; 3] = [48, 64, 75]
+    for n in 0u64..3 {
+        let p = sets()[n]
+        let limits = standard_limits()
+        limits.rej_bounded_poly = bytes_of_s[n]
+        limits.sample_in_ball = bytes_of_c[n]
+        let (s1, s2, c) = (fresh(p.l), fresh(p.k), fresh(1))
+        expand_s_core(p, counting(64), mut s1, mut s2, limits)?
+        sample_in_ball_core(p, counting(p.c_tilde_len), mut c, limits)?
+        assert digest(s1) == RECORDS[n][1] && digest(s2) == RECORDS[n][2] && digest(c) == RECORDS[n][3]
+        limits.rej_bounded_poly = bytes_of_s[n] - 1
+        limits.sample_in_ball = bytes_of_c[n] - 1
+        assert (try expand_s_core(p, counting(64), mut s1, mut s2, limits)) == .Err(.LoopBound { site: .MlDsaRejBoundedPoly })
+        assert (try sample_in_ball_core(p, counting(p.c_tilde_len), mut c, limits)) == .Err(.LoopBound { site: .MlDsaSampleInBall })
+        assert is_zero(s1) && is_zero(s2) && is_zero(c)
+    }
+    let p = sanguine.mldsa.ml_dsa_87()
+    let limits = standard_limits()
+    limits.rej_ntt_poly = 780
+    let a_hat = fresh(56)
+    expand_a_core(p, counting(32), mut a_hat, limits)?
+    assert digest(a_hat) == RECORDS[2][0]
+    limits.rej_ntt_poly = 777
+    assert (try expand_a_core(p, counting(32), mut a_hat, limits)) == .Err(.LoopBound { site: .MlDsaRejNttPoly })
+    assert is_zero(a_hat)
+}
+
+test "mldsa.sample.ranges: a challenge has tau signs, and the secret values are in their interval" {
+    for n in 0u64..3 {
+        let p = sets()[n]
+        let (tau, eta) = (p.tau, p.eta.to_i32())
+        verify.property(seed: 120 + n, trials: 30) { mut t =>
+            let c = fresh(1)
+            sample_in_ball(p, any_bytes(t.pick_any(), p.c_tilde_len), mut c)?
+            let ones = 0u64
+            for x in c {
+                assert x == 0 || x == 1 || x == 8380416
+                if x != 0 { ones = ones + 1 }
+            }
+            let (s1, s2) = (fresh(p.l), fresh(p.k))
+            expand_s(p, any_bytes(t.pick_any(), 64), mut s1, mut s2)?
+            for x in s1 { assert sanguine.ntt.center_8380417(x) <= eta && sanguine.ntt.center_8380417(x) >= -eta }
+            for x in s2 { assert sanguine.ntt.center_8380417(x) <= eta && sanguine.ntt.center_8380417(x) >= -eta }
+            ones == tau
+        }
+    }
+}
