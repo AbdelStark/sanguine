@@ -21,8 +21,8 @@ priv fn mlkem_run<P: sanguine.pulse.Encoding + sanguine.pulse.Scheme + sanguine.
             sanguine.assay.Rejected { .. } => CaseResult { outcome: .Rejected, members: [] },
             sanguine.Fault.LoopBound { .. } => CaseResult { outcome: .Fault, members: [] },
             sanguine.Fault.GrindExhausted => CaseResult { outcome: .Fault, members: [] },
-            sanguine.marrow.Error.Exhausted { .. } => CaseResult { outcome: .Marrow, members: [] },
-            sanguine.marrow.Error.Mismatch { .. } => CaseResult { outcome: .Marrow, members: [] },
+            sanguine.marrow.Error.Exhausted { wanted, left } => CaseResult { outcome: .Marrow, members: [], refused_draw: .Some("$wanted bytes wanted, $left left") },
+            sanguine.marrow.Error.Mismatch { wanted, scripted } => CaseResult { outcome: .Marrow, members: [], refused_draw: .Some("$wanted wanted, $scripted scripted".replace("Purpose.", "")) },
             sanguine.marrow.Error.Unavailable { .. } => CaseResult { outcome: .Marrow, members: [] },
         }
         for d in sanguine.marrow.Marrow.ReplayControl.log() { result.draws.push(Drawn { purpose: "${d.purpose}".replace("Purpose.", ""), len: d.len, offset: d.offset }) }
@@ -37,8 +37,7 @@ priv fn mlkem_call<P: sanguine.pulse.Encoding + sanguine.pulse.Scheme + sanguine
     fails { MissingField, sanguine.assay.Rejected, sanguine.Fault, sanguine.marrow.Error }
 {
     if c.group.get_view("function").is_none() {
-        sanguine.marrow.Marrow.ReplayControl.feed(.MlKemD, bytes_of(c.prompt, "d")?)
-        sanguine.marrow.Marrow.ReplayControl.feed(.MlKemZ, bytes_of(c.prompt, "z")?)
+        feed_draws(c, [(sanguine.marrow.Purpose.MlKemD, bytes_of(c.prompt, "d")?), (sanguine.marrow.Purpose.MlKemZ, bytes_of(c.prompt, "z")?)])
         let (dk, ek) = sanguine.marrow.keygen<P>()?
         let members: Vec<(str, Computed)> = [("ek", Computed.Bytes(sanguine.pulse.PublicKey.to_bytes(ek))), ("dk", Computed.Bytes(sanguine.pulse.SecretKey.expose(dk).to_vec()))]
         sanguine.pulse.SecretKey.retire(move dk)
@@ -47,7 +46,7 @@ priv fn mlkem_call<P: sanguine.pulse.Encoding + sanguine.pulse.Scheme + sanguine
     match text_of(c.group, "function")? {
         "encapsulation" => {
             let ek = sanguine.pulse.PublicKey.from_bytes<P>(bytes_of(c.prompt, "ek")?)?
-            sanguine.marrow.Marrow.ReplayControl.feed(.MlKemM, bytes_of(c.prompt, "m")?)
+            feed_draws(c, [(sanguine.marrow.Purpose.MlKemM, bytes_of(c.prompt, "m")?)])
             let (ct, ss) = sanguine.pulse.transfuse(ek)?
             let members: Vec<(str, Computed)> = [("c", Computed.Bytes(sanguine.pulse.Ciphertext.to_bytes(ct))), ("k", Computed.Bytes(sanguine.pulse.SharedSecret.expose(ss).to_vec()))]
             sanguine.pulse.SharedSecret.retire(move ss)

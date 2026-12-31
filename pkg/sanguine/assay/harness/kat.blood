@@ -6,6 +6,14 @@ pub struct Case {
     group: view std.json.Value
     prompt: view std.json.Value
     answer: view std.json.Value
+    // Changes the script before it is fed. Only the tests of the harness do that.
+    change: Option<fn(mut Vec<(sanguine.marrow.Purpose, Vec<u8>)>) -> ()> = .None
+}
+
+// Feeds the draws of a case (KAT-2).
+priv fn feed_draws(c: Case, move script: Vec<(sanguine.marrow.Purpose, Vec<u8>)>) needs { sanguine.marrow.Marrow.ReplayControl } {
+    if c.change is .Some(change) { change(mut script) }
+    for (purpose, bytes) in script { sanguine.marrow.Marrow.ReplayControl.feed(purpose, bytes) }
 }
 
 // How the calls of a case ended. A rejection that is the verdict of a verification is `Completed` (KAT-4).
@@ -25,6 +33,8 @@ pub struct CaseResult {
     rounds: Vec<Vec<(str, Computed)>> = []
     draws: Vec<Drawn> = []
     leftover: u64 = 0
+    // The draw that the script did not answer. The log has only the draws before it.
+    refused_draw: Option<str> = .None
 }
 
 // The field mapping of a directory: runs one case.
@@ -133,6 +143,7 @@ priv struct Failure {
     member: Option<str> = .None
     offset: Option<u64> = .None
     draws: Vec<Drawn> = []
+    refused_draw: Option<str> = .None
 }
 
 priv struct FailedCase { tg_id: u64, tc_id: u64, parameter_set: str, failure: Failure }
@@ -253,7 +264,7 @@ priv fn judge(move result: CaseResult, answer: std.json.Value) -> CaseEnd fails 
         .Completed => {}
         .Rejected => return .Failed(Failure { reason: "rejected" }),
         .Fault => return .Failed(Failure { reason: "fault" }),
-        .Marrow => return .Failed(Failure { reason: "marrow", draws: result.draws }),
+        .Marrow => return .Failed(Failure { reason: "marrow", draws: result.draws, refused_draw: result.refused_draw }),
     }
     if result.leftover > 0 { return .Failed(Failure { reason: "leftover_draws", draws: result.draws }) }
     if mismatch(result.members, answer, "")? is .Some(failure) { return .Failed(failure) }
@@ -375,6 +386,7 @@ priv fn report(a: Kat, set: LockEntry, run: Run, counts_match: bool, passed: boo
             }
             w.end_array()
         }
+        if f.failure.refused_draw is .Some(draw) { w.field_str("refused_draw", draw) }
         w.field_str("reproduce", a.reproduce(f.tg_id, f.tc_id))
         w.end_object()
     }
