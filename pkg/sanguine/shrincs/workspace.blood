@@ -1,0 +1,36 @@
+namespace sanguine.shrincs
+
+// What one call computes beside its outputs. The sizes depend on the record only, and the functions below the cores
+// allocate nothing. The whole record is wiped, with its public parts. It is linear: the compiler refuses a path that does
+// not end in `destroy`.
+priv linear struct Workspace {
+    seeded: sanguine.hash.Sha256
+    // One value for each chain. Below the signed digit it is secret.
+    chains: Vec<u8>
+    // The nodes of a tree that wait for their right neighbour.
+    stack: Vec<u8>
+    // The input of a hash: a value of a chain, two nodes, or the key block of `PRF_msg_sf`.
+    scratch: Vec<u8>
+}
+
+priv fn new_workspace(params: Params, pk_seed: [u8]) -> Workspace requires pk_seed.len() == HASH_BYTES {
+    Workspace {
+        seeded: seeded(pk_seed)
+        chains: Vec.filled<u8>(params.chain_count.to_u64() * HASH_BYTES, 0u8)
+        stack: Vec.filled<u8>((params.tree_height.to_u64() + 1) * HASH_BYTES, 0u8)
+        scratch: Vec.filled<u8>(64, 0u8)
+    }
+}
+
+// Apart from `destroy`, so that a test can read the cells after the wipe.
+priv fn wipe(mut w: Workspace) {
+    sanguine.hash.Sha256.wipe(mut w.seeded)
+    sanguine.dialysis.scrub_bytes(mut w.chains)
+    sanguine.dialysis.scrub_bytes(mut w.stack)
+    sanguine.dialysis.scrub_bytes(mut w.scratch)
+}
+
+priv fn destroy(move w: Workspace) {
+    wipe(mut w)
+    let Workspace { .. } = move w
+}

@@ -1,5 +1,7 @@
 # Functions that must exist and must be `priv` (OT-1): each makes one-time or few-time signature material at a position
 # that the caller chooses. One full name per line. An engine adds its names together with the functions.
+sanguine.shrincs.prf
+sanguine.shrincs.prf_msg_sf
 sanguine.shrincs.sign_leaf
 sanguine.shrincs.sign_stateful
 sanguine.slhdsa.derand.prf
