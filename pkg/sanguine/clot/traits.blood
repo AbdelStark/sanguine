@@ -18,7 +18,7 @@ pub enum Verifier {
 /// Signing without state: the 15 profiles of ML-DSA and SLH-DSA.
 pub trait SigProfile { fn sig() -> SigEngine; }
 
-/// Signing with a `VeinState`: SHRINCS. `ShrincsPlusRef` gets its instances with its parameter record.
+/// Signing with a `VeinState`: SHRINCS and the experimental `ShrincsPlusRef`.
 pub trait VeinProfile { fn vein() -> sanguine.shrincs.Params; }
 
 /// Verification: every signature profile.
@@ -87,3 +87,7 @@ impl VerifyProfile for sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pu
 // SHRINCS (BIP-363 draft 0.2.0)
 impl VeinProfile for sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs> { fn vein() -> sanguine.shrincs.Params { sanguine.shrincs.baseline() } }
 impl VerifyProfile for sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs> { fn verifier() -> Verifier { .Shrincs { params: sanguine.shrincs.baseline() } } }
+
+// ShrincsPlusRef, experimental
+impl VeinProfile for sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.ShrincsPlusRef> { fn vein() -> sanguine.shrincs.Params { sanguine.shrincs.plus_ref() } }
+impl VerifyProfile for sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.ShrincsPlusRef> { fn verifier() -> Verifier { .Shrincs { params: sanguine.shrincs.plus_ref() } } }

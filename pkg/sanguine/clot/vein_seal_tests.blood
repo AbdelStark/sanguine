@@ -58,12 +58,17 @@ test "signer.key_id: the identifier is bytes 66 to 81 of the key" {
     for i in 0u64..16 { assert id.raw[i] == (66 + i).to_u8() }
 }
 
-fn vein_keys(seed: u64, structure: Structure) -> (sanguine.pulse.SecretKey<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>>, sanguine.pulse.PublicKey<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>>)
+fn vein_keys_of<P: sanguine.pulse.Encoding + VeinProfile>(seed: u64, structure: Structure) -> (sanguine.pulse.SecretKey<P>, sanguine.pulse.PublicKey<P>)
     needs { std.test.Asserts, sanguine.marrow.Marrow, sanguine.marrow.Marrow.ReplayControl, VeinState } fails { sanguine.marrow.Error } {
     sanguine.marrow.Marrow.ReplayControl.feed(.ShrincsSeed, std.rand.stream_bytes(seed, 48))
-    let (sk, pk) = sanguine.marrow.keygen_vein<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>>(structure)?
+    let (sk, pk) = sanguine.marrow.keygen_vein<P>(structure)?
     check_layout(sanguine.pulse.SecretKey.expose(sk), sanguine.pulse.PublicKey.as_bytes(pk))
     (move sk, pk)
+}
+
+fn vein_keys(seed: u64, structure: Structure) -> (sanguine.pulse.SecretKey<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>>, sanguine.pulse.PublicKey<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>>)
+    needs { std.test.Asserts, sanguine.marrow.Marrow, sanguine.marrow.Marrow.ReplayControl, VeinState } fails { sanguine.marrow.Error } {
+    vein_keys_of<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>>(seed, structure)?
 }
 
 // The public key is `pk_seed`, `sl_root` and `sf_root` of the secret key, and the last one names the counter.
@@ -74,13 +79,13 @@ fn check_layout(sk: [u8], pk: [u8]) needs { std.test.Asserts } {
 }
 
 // Seals one message, verifies the signature and gives its path. Only a stateless call takes the random bytes.
-fn sealed_path(sk: sanguine.pulse.SecretKey<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>>, vk: sanguine.pulse.PublicKey<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>>, first: u8) -> Path
+fn sealed_path<P: sanguine.pulse.Encoding + VeinProfile + VerifyProfile>(sk: sanguine.pulse.SecretKey<P>, vk: sanguine.pulse.PublicKey<P>, first: u8) -> Path
     needs { std.test.Asserts, sanguine.marrow.Marrow, sanguine.marrow.Marrow.ReplayControl, VeinState } fails { sanguine.marrow.Error, sanguine.Fault } {
     if first == 255 { sanguine.marrow.Marrow.ReplayControl.feed(.ShrincsOptRand, std.rand.stream_bytes(82, 16)) }
     let (message, ctx) = (std.rand.stream_bytes(81, 40), Context { bytes: [1, 2, 3] })
     let sealed = seal_vein(sk, message, ctx)?
     let bytes = Signature.as_bytes(sealed.signature)
-    assert bytes[0] == first && sanguine.shrincs.signature_len(sanguine.shrincs.baseline(), first) == .Some(bytes.len())
+    assert bytes[0] == first && sanguine.shrincs.signature_len(VeinProfile.vein<P>(), first) == .Some(bytes.len())
     assert verify(vk, message, ctx, sealed.signature)
     assert !verify(vk, message[1..], ctx, sealed.signature) && !verify(vk, message, Context.empty(), sealed.signature)
     assert sanguine.marrow.Marrow.ReplayControl.remaining() == 0
@@ -212,5 +217,54 @@ test "shrincs.key_layout: one seed under two structures shares the stateless key
         assert x[..32] == y[..32] && x[32..] != y[32..]
         assert x[..16] == std.rand.stream_bytes(91, 48)[32..]
         assert sanguine.pulse.SecretKey.expose(a)[64..66] == [0u8, 1] && sanguine.pulse.SecretKey.expose(b)[64..66] == [1u8, 1]
+    }
+}
+
+// Both profiles have the same one-time keys for one seed, and each signs another digest with them (XP-6).
+@tag("slow")
+@timeout(ms: 600000)
+test "signer.shared_counter: two profiles on one seed never get the same counter" {
+    provide { VeinState.Volatile, sanguine.marrow.Marrow.KatReplay, sanguine.assay.Assay.Strict } {
+        let structure = Structure.unbalanced(3)?
+        let (base, base_vk) = vein_keys(95, structure)?
+        defer { sanguine.pulse.SecretKey.retire(move base) }
+        let id = key_id(sanguine.pulse.SecretKey.expose(base))
+        assert VeinState.VolatileControl.peek(id) == .Some(0)
+        let (other, other_vk) = vein_keys_of<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.ShrincsPlusRef>>(95, structure)?
+        defer { sanguine.pulse.SecretKey.retire(move other) }
+        assert key_id(sanguine.pulse.SecretKey.expose(other)) == id && VeinState.VolatileControl.peek(id) == .Some(0)
+        assert sanguine.pulse.PublicKey.as_bytes(other_vk)[16..32] != sanguine.pulse.PublicKey.as_bytes(base_vk)[16..32]
+        assert sealed_path(base, base_vk, 254)? == .Stateful { counter: 0 }
+        assert sealed_path(other, other_vk, 253)? == .Stateful { counter: 1 }
+        assert sealed_path(base, base_vk, 252)? == .Stateful { counter: 2 }
+        assert sealed_path(other, other_vk, 252)? == .Stateful { counter: 3 }
+        assert sealed_path(base, base_vk, 255)? == .Stateless { reason: .Exhausted }
+        assert sealed_path(other, other_vk, 255)? == .Stateless { reason: .Exhausted }
+    }
+}
+
+// The overlap table of RFC-0014. The public key has no mark of its profile, and the stateful computation is the same.
+@tag("slow")
+@timeout(ms: 600000)
+test "plusref.cross_profile, plusref.sizes: what an object of the other profile is worth under the baseline" {
+    provide { VeinState.Volatile, sanguine.marrow.Marrow.KatReplay, sanguine.assay.Assay.Audit } {
+        let (sk, vk) = vein_keys_of<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.ShrincsPlusRef>>(96, Structure.unbalanced(1)?)?
+        defer { sanguine.pulse.SecretKey.retire(move sk) }
+        let (message, ctx) = (std.rand.stream_bytes(97, 32), Context { bytes: [4, 5] })
+        let stateful = seal_vein(sk, message, ctx)?
+        VeinState.VolatileControl.exhaust(key_id(sanguine.pulse.SecretKey.expose(sk)))
+        sanguine.marrow.Marrow.ReplayControl.feed(.ShrincsOptRand, std.rand.stream_bytes(98, 16))
+        let stateless = seal_vein(sk, message, ctx)?
+        assert stateful.signature.bytes.len() == 548 && stateless.signature.bytes.len() == 5025
+        assert verify(vk, message, ctx, stateful.signature) && verify(vk, message, ctx, stateless.signature)
+
+        try {
+            let imported = sanguine.pulse.SecretKey.from_bytes<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>>(sanguine.pulse.SecretKey.expose(sk))?
+            sanguine.pulse.SecretKey.retire(move imported)
+            assert false
+        } catch { e => assert e == sanguine.assay.Rejected { class: .Encoding, detail: .Some(.SecretKeyInconsistent) } }
+        let public = sanguine.pulse.PublicKey.from_bytes<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>>(sanguine.pulse.PublicKey.as_bytes(vk))?
+        assert verify(public, message, ctx, Signature.from_bytes<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>>(stateful.signature.bytes)?)
+        assert !verify(public, message, ctx, Signature.from_bytes<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>>(stateless.signature.bytes)?)
     }
 }

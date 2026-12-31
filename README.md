@@ -82,7 +82,7 @@ std.sys.Stdio.write_out("${std.enc.hex_str(digest)}\n")?
 
 ## Status
 
-ML-KEM, ML-DSA and SLH-DSA work in Blood. All official NIST cases that 0.1 covers pass: 240 of ML-KEM, 345 of ML-DSA and 792 of SLH-DSA. Every pull request runs them, except 168 slow signature cases of SLH-DSA, which so far run only by hand. The pre-hash mode and the external `mu` are not in 0.1, so their 726 cases are left out. **SHRINCS does not work in Blood yet.**
+ML-KEM, ML-DSA and SLH-DSA work in Blood. All official NIST cases that 0.1 covers pass: 240 of ML-KEM, 345 of ML-DSA and 792 of SLH-DSA. Every pull request runs them, except 168 slow signature cases of SLH-DSA, which so far run only by hand. The pre-hash mode and the external `mu` are not in 0.1, so their 726 cases are left out. SHRINCS signs and verifies in Blood, and the replay of its vectors in every pull request comes next.
 
 | Part | Lean model | Blood |
 |---|---|---|
@@ -92,7 +92,7 @@ ML-KEM, ML-DSA and SLH-DSA work in Blood. All official NIST cases that 0.1 cover
 | ML-KEM-512, -768, -1024 (FIPS 203) | Yes | Yes |
 | ML-DSA-44, -65, -87 (FIPS 204) | Yes | Yes |
 | SLH-DSA, 12 parameter sets (FIPS 205) | Yes | Yes |
-| SHRINCS (draft BIP-363, version 0.2.0) | Signer state | Not yet |
+| SHRINCS (draft BIP-363, version 0.2.0) | Yes | Yes |
 
 There are no benchmarks and no audit. The [issues](https://github.com/AbdelStark/sanguine/issues) and the [implementation tracker](docs/roadmap/IMPLEMENTATION.md) show what comes next.
 

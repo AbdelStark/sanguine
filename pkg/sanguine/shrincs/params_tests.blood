@@ -93,3 +93,13 @@ test "shrincs.signature_len.table: the lengths of the size table and of a tree o
     for (indicator, len) in [(0u8, 628u64), (5, 548), (6, 5777)] { assert signature_len(small, indicator) == .Some(len) }
     assert signature_len(small, 7) == .None
 }
+
+test "plusref.params: the experimental record is the baseline with another stateless set" {
+    let (p, base) = (plus_ref(), baseline())
+    assert sanguine.slhdsa.Params.checked(.Sha2, 16, 5, 8, 16, 9, 6) == .Some(p.stateless)
+    assert Params.checked(p.stateless, p.chain_bits, p.chain_count, p.constant_sum, p.tree_height, p.index_bits, p.balanced_max_depth, p.grind_range) is .Some(q) && same(q, p)
+    assert signature_len(p, 255) == .Some(5025)
+    for i in 0u8..255 { assert signature_len(p, i) == signature_len(base, i) }
+    p.stateless = base.stateless
+    assert same(p, base)
+}

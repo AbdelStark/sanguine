@@ -91,12 +91,13 @@ test "dispatch.sizes_from_params: the formulas of the parameter records give the
     assert slhdsa_matches<Profile<TypeAB, RhNeg, SlhShakeS>>(sanguine.slhdsa.slh_dsa_shake_256s())
     assert slhdsa_matches<Profile<TypeAB, RhNeg, SlhSha2F>>(sanguine.slhdsa.slh_dsa_sha2_256f())
     assert slhdsa_matches<Profile<TypeAB, RhNeg, SlhShakeF>>(sanguine.slhdsa.slh_dsa_shake_256f())
-    let s = Encoding.sizes<Profile<TypeO, RhNeg, Shrincs>>()
-    let lengths: Vec<u64> = []
-    for i in 0u32..256 { if sanguine.shrincs.signature_len(sanguine.shrincs.baseline(), i.to_u8()) is .Some(n) { lengths.push(n) } }
-    assert lengths.len() == 256
-    for n in lengths { assert n >= s.signature_min && n <= s.signature_max }
-    assert lengths[254] == s.signature_min && lengths[255] == s.signature_max
+    for (s, params) in [(Encoding.sizes<Profile<TypeO, RhNeg, Shrincs>>(), sanguine.shrincs.baseline()), (Encoding.sizes<Profile<TypeO, RhNeg, ShrincsPlusRef>>(), sanguine.shrincs.plus_ref())] {
+        let lengths: Vec<u64> = []
+        for i in 0u32..256 { if sanguine.shrincs.signature_len(params, i.to_u8()) is .Some(n) { lengths.push(n) } }
+        assert lengths.len() == 256
+        for n in lengths { assert n >= s.signature_min && n <= s.signature_max }
+        assert lengths[254] == s.signature_min && lengths[255] == s.signature_max
+    }
 }
 
 fn key_material<P: Encoding + Scheme>() -> u64 { sanguine.pulse.Encoding.sizes<P>().seed }

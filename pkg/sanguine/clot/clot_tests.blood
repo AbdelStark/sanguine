@@ -42,7 +42,7 @@ fn check_lengths<P: sanguine.pulse.Encoding + VerifyProfile>(min: u64, max: u64)
     assert keeps<P>(bytes[0..max])
 }
 
-test "dispatch.signature_lengths: a signature outside the lengths of the table is refused for each of the 16 profiles" {
+test "dispatch.signature_lengths: a signature outside the lengths of the table is refused for each of the 17 profiles" {
     provide { sanguine.assay.Assay.Audit } {
         check_lengths<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(2420, 2420)
         check_lengths<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(3309, 3309)
@@ -60,7 +60,8 @@ test "dispatch.signature_lengths: a signature outside the lengths of the table i
         check_lengths<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F>>(49856, 49856)
         check_lengths<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF>>(49856, 49856)
         check_lengths<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>>(548, 5777)
-        assert sanguine.assay.Assay.AuditControl.count() == 32
+        check_lengths<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.ShrincsPlusRef>>(548, 5025)
+        assert sanguine.assay.Assay.AuditControl.count() == 34
     }
 }
 
@@ -90,4 +91,6 @@ test "dispatch.engines: each profile signs and verifies with its own parameter r
     assert uses_slhdsa<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF>>(sanguine.slhdsa.slh_dsa_shake_256f())
     assert VerifyProfile.verifier<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>>() is .Shrincs { params } && sanguine.shrincs.signature_len(params, 0) == .Some(4615)
     assert sanguine.shrincs.signature_len(VeinProfile.vein<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>>(), 255) == .Some(5777)
+    assert VerifyProfile.verifier<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.ShrincsPlusRef>>() is .Shrincs { params } && sanguine.shrincs.signature_len(params, 255) == .Some(5025)
+    assert sanguine.shrincs.signature_len(VeinProfile.vein<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.ShrincsPlusRef>>(), 255) == .Some(5025)
 }

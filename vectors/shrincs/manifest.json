@@ -13,7 +13,7 @@
   },
   "generator": {
     "path": "vectors/shrincs/generate.py",
-    "sha256": "41a9bd8ec9de39c7db2e67c02edadfa078ec9288d6c680b2be809790f33cdfe3"
+    "sha256": "baed449b5c27db7e44311ece7619e289e7abcf0a0cb892965aa08062feb8206e"
   },
   "files": [
     {
@@ -29,13 +29,32 @@
       "records": 75,
       "bytes": 350534,
       "sha256": "6b80aa77a871fb771956b82a6d24f3427c85b1d9f124881ae7918d1b8b904216"
+    },
+    {
+      "path": "vectors/shrincs/plusref.ndjson",
+      "tier": "nightly",
+      "records": 56,
+      "bytes": 292031,
+      "sha256": "e920c0a70cbe9a70ffe8aef223e010f73d142907fdde498cf0bebef050ba87c0"
+    },
+    {
+      "path": "vectors/shrincs/checker.ndjson",
+      "tier": "nightly",
+      "records": 51,
+      "bytes": 422918,
+      "sha256": "4c7a50a5155ee34a8437674bcd9bec94cbc508344c2012808b1a79b0450e5c13"
     }
   ],
   "expected": [
     {
       "parameter_set": "SHRINCS",
-      "in_scope": 163,
+      "in_scope": 193,
       "pull_request": 88
+    },
+    {
+      "parameter_set": "ShrincsPlusRef",
+      "in_scope": 77,
+      "pull_request": 0
     }
   ]
 }

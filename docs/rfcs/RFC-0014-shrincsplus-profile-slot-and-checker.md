@@ -134,7 +134,7 @@ A profile enters the slot through an RFC that amends the profile table of
 | AD-6 | Marker, code and markings of XP-1 and XP-4. A documentation section ([RFC-0020](RFC-0020-site-docs-and-playground.md): `site/docs/shrincsplus.md`) that states, in this order: experimental, outside all stability tiers, may change or disappear in any release; what the profile is not; the pin; sizes and costs; the checker cells, with the reason when one is reported and not enforced; byte-level overlap with other profiles; whether AD-4 is met | Review; `plusref.marking` |
 | AD-7 | The shared-counter test passes with the new profile paired with every existing vein profile (XP-6) | `signer.shared_counter` |
 
-`ShrincsPlusRef` is admitted by this RFC. Its AD-4 evidence carries the RISK stated under
+`ShrincsPlusRef` is admitted by this RFC. Its AD-4 evidence is described under
 [Vector sources](#vector-sources).
 
 ### `ShrincsPlusRef`
@@ -247,15 +247,13 @@ Vector files, in the container and manifest of
 The manifest's `expected` member has an entry for `ShrincsPlusRef` with a nonzero count, so a run
 without occupant vectors cannot pass (rule KG-3 of RFC-0017).
 
-RISK: the reference was written and exercised for one parameter set. The overlay was checked by
-reading the code, not by running it, and no implementation outside this project signs with the
-contract tuple in the BIP-363 format. Resolution: the first M5 issue generates one key and one
-stateless signature with the overlay and compares them with the Lean model. A difference is
-localised with the component map of
-[RFC-0016](RFC-0016-traces-and-differential-conformance.md#differential-report) and decided against
-FIPS 205 Algorithms 19 and 20 applied to the record, which define the occupant. If the overlaid
-reference is the side that deviates, the occupant's vectors come from the Lean model alone, and the
-documentation page and release notes state that AD-4 is not met for it.
+The reference was written and exercised for one parameter set, so the overlay was a risk until it
+ran. It is closed: with the overlay the reference and the Lean model give the same bytes for every
+key, signature and verdict of `plusref.ndjson` and `checker.ndjson`, and `sanguine-spec kat` repeats
+the comparison. So AD-4 is met for the bytes. No implementation outside this project signs with the
+contract tuple in the BIP-363 format. If a later change makes the two differ, the component map of
+[RFC-0016](RFC-0016-traces-and-differential-conformance.md#differential-report) names the place, and
+FIPS 205 Algorithms 19 and 20 applied to the record decide, because they define the occupant.
 
 ### Cost convention
 
@@ -408,7 +406,7 @@ malformed input, in which case no report is written.
 | A cell has no record in scope | GF-5 | Exit 1 with `missing_cells` |
 | Committed `golf.ndjson` differs from the output of `sanguine-spec cost` | `golf.input.regenerate` in the nightly workflow | Job fails; the file is regenerated in a pull request, never by the workflow |
 | Overlay replacement or derived-constant assertion fails | Generator, GEN-5 | Exit 2; no vector written |
-| Overlaid reference and Lean model disagree | Known-answer and differential jobs | Jobs fail; resolution path of the RISK under Vector sources |
+| Overlaid reference and Lean model disagree | Known-answer and differential jobs | Jobs fail; the decision rule under Vector sources |
 | One seed used for keys of both profiles | Shared `KeyId` (XP-6) | Second enrolment answers `Known`; counters interleave; no leaf is used twice |
 | Occupant object imported under the baseline profile | Constructors and `verify` | As in the overlap table |
 | Contract pin moves | Pin-change pull request | Constants, cost anchors and the occupant's record updated together; see Migration / Rollout |
@@ -474,7 +472,7 @@ would have to be threaded through pure kernels or supplied by an effect, and eng
    [RFC-0003](RFC-0003-profile-dispatch.md); no engine or vector work depends on it.
 2. `v0.1-M5`, in this order: `Sanguine/Shrincs/Cost.lean` with the `spec.cost.*` tests;
    `plusRef` in the Lean model and its golden records; the overlay in `generate.py`, with the
-   comparison required by the RISK under Vector sources; `plus_ref()` and the trait
+   comparison described under Vector sources; `plus_ref()` and the trait
    implementations; `plusref.ndjson` and `checker.ndjson`; `sanguine-spec cost`, the committed
    `golf.ndjson` and `sanguine-harness golf`; the checker step of the `kat` job and the nightly
    regeneration step ([RFC-0021](RFC-0021-ci-gates-and-change-isolation.md)); the documentation
