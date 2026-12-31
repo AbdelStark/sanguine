@@ -2,11 +2,11 @@
 // (VP-2). The expected values come from the cryptography of Node.
 import assert from "node:assert/strict";
 import { createHash, createHmac } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { run } from "./trace.mjs";
+import { root, run } from "./trace.mjs";
 
 const scratch = mkdtempSync(join(tmpdir(), "kat-"));
 after(() => rmSync(scratch, { recursive: true }));
@@ -208,4 +208,36 @@ test("spec.cli.exit_codes: unusable input exits 2 without a report", () => {
   const { status, stderr } = kat(dir);
   assert.equal(status, 2);
   assert.match(stderr, /prompt\.json: malformed JSON/);
+});
+
+test("the trace files of SHRINCS run by case number, and a full run needs both profiles", () => {
+  const dir = join(scratch, "shrincs");
+  mkdirSync(dir);
+  const all = readFileSync(join(root, "vectors/shrincs/baseline.ndjson"), "utf8").split("\n").slice(0, -1).map((line) => JSON.parse(line));
+  // The first refused structure, valid signature and refused signature.
+  const sample = [(r) => r.expect === "StructureDepth", (r) => r.out.valid === 1, (r) => r.expect === "false"].map((is) => all.find(is));
+  const go = (records, { tier = "pr", count = records.length, expected = records.length } = {}, ...args) => {
+    writeFileSync(join(dir, "a.ndjson"), records.map((r) => `${JSON.stringify(r)}\n`).join(""));
+    writeFileSync(join(dir, "manifest.json"), JSON.stringify({ schema: "sanguine.vectors/v1", kind: "shrincs", source: { commit: "c0" },
+      files: [{ path: "vectors/shrincs/a.ndjson", tier, records: count }],
+      expected: [{ parameter_set: "SHRINCS", in_scope: records.length, pull_request: tier === "pr" ? expected : 0 }] }));
+    const { status, stdout } = run("kat", "--dir", dir, ...args);
+    return { status, report: stdout && JSON.parse(stdout) };
+  };
+  const { status, report } = go(sample);
+  assert.deepEqual([status, report.totals, report.counts_match, report.set], [0, totals(3, 0, 0), true, "shrincs"]);
+  assert.equal(go(sample, {}, "--subset", "full").status, 1);
+  assert.equal(go(sample, {}, "--subset", "full", "--parameter-set", "SHRINCS").status, 0);
+  assert.equal(go(sample, {}, "--parameter-set", "ShrincsPlusRef").status, 2);
+  assert.equal(go(sample, { tier: "nightly" }).status, 2); // no case in the subset
+  for (const wrong of [{ count: 4 }, { expected: 4 }]) assert.deepEqual([go(sample, wrong).status, go(sample, wrong).report.counts_match], [1, false]);
+
+  const [structure, valid, refused] = sample;
+  const swapped = [{ ...structure, expect: "StructureShape" }, { ...valid, out: {}, expect: "false" }, { ...refused, out: { valid: 1 }, expect: undefined }];
+  const failed = go(swapped);
+  assert.equal(failed.status, 1);
+  assert.deepEqual(failed.report.failures.map((f) => [f.case, f.reason, f.member]), sample.map((r) => [r.case, "mismatch", "expect"]));
+  assert.equal(failed.report.failures[1].reproduce, `sanguine-spec kat --dir ${dir} --case ${valid.case}`);
+  assert.equal(go(swapped, {}, "--case", `${valid.case}`).report.totals.failed, 1);
+  assert.equal(go(sample, {}, "--case", "999999").status, 2);
 });

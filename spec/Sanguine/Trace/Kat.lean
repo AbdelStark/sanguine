@@ -3,10 +3,11 @@ import Std.Data.HashMap
 import Sanguine.Hash.Hmac
 import Sanguine.Hash.Sha3
 import Sanguine.Hash.Shake
+import Sanguine.Shrincs.Sign
 import Sanguine.Trace.Points
 
-/-! Known-answer runs over the ACVP files of `vectors/acvp.lock.json`: classification, mappings and report of
-RFC-0017. The classification is written from the rules of that RFC, apart from the one of the Blood harness. -/
+/-! Known-answer runs over the ACVP files of `vectors/acvp.lock.json` and the trace files of
+`vectors/shrincs/manifest.json`: classification, mappings and report of RFC-0017. The classification is written from the rules of that RFC, apart from the one of the Blood harness. -/
 
 namespace Sanguine.Trace.Kat
 open Lean (Json FromJson toJson)
@@ -349,7 +350,7 @@ structure Request where
   lock : Option String := none
   full : Bool := false
   parameterSet : Option String := none
-  /-- `tgId/tcId` -/
+  /-- `tgId/tcId`, or the case number of a SHRINCS record. -/
   case : Option String := none
   classify : Bool := false
 
@@ -362,9 +363,11 @@ inductive Outcome where
 
 structure Result where
   parameterSet : String
-  tgId : Nat
-  tcId : Nat
+  /-- `tg_id` and `tc_id`, or `case`. -/
+  id : List (String × Nat)
   outcome : Outcome
+
+def Result.name (c : Result) : String := "/".intercalate (c.id.map (toString ·.2))
 
 def countIf (results : Array Result) (p : Outcome → Bool) : Nat := results.countP (p ·.outcome)
 def passes (results : Array Result) : Nat := countIf results (· matches .passed)
@@ -423,36 +426,31 @@ def results (r : Request) (e : Entry) (prompt : Json) (answers : Option Json) (r
         let some answer := answerOf[tcId]? | throw (missing "tcId")
         run group test answer
         return .passed
-      out := out.push { parameterSet, tgId, tcId, outcome := match outcome with | .ok o => o | .error f => .failed f }
+      out := out.push { parameterSet, id := [("tg_id", tgId), ("tc_id", tcId)], outcome := match outcome with | .ok o => o | .error f => .failed f }
   return out
 
 /-- The command line that runs one case again (OB-5). -/
 def Request.reproduce (r : Request) (c : Result) : String :=
   s!"sanguine-spec kat --dir {r.dir}" ++ (r.lock.map (" --lock " ++ ·)).getD "" ++
-    (if r.full then " --subset full" else "") ++ s!" --case {c.tgId}/{c.tcId}"
+    (if r.full then " --subset full" else "") ++ s!" --case {c.name}"
 
 structure Report where
   json : Json
   pass : Bool
 
 /-- The gate rules KG-1 to KG-3 and the report. A classification runs no case and compares no count. It fails only
-on a case that has no class. -/
-def evaluate (r : Request) (e : Entry) (prompt : Json) (answers : Option Json) : Except String Report := do
-  let run ← match e.mode.elim (hashMapping? e.algorithm) (schemeMapping? e.algorithm), r.classify with
-    | some run, _ => pure run
-    | none, true => pure fun _ _ _ => return
-    | none, false => throw s!"{e.name} has no mapping in this build"
+on a case that has no class. A full run needs cases of every parameter set in `required`. -/
+def report (r : Request) (e : Entry) (required : List String) (all : Array Result) (filesMatch : Bool := true) :
+    Except String Report := do
   let expected := e.expected.map (·.1)
-  if let some name := r.parameterSet then
-    unless r.classify || expected.contains name do throw s!"--parameter-set {name}: not in the lock entry {e.name}"
-  let all ← results r e prompt answers run
   let listed := if r.case.isSome then [] else expected.filter (chosen r e)
   let sets := (listed ++ (all.map (·.parameterSet)).toList).eraseDups
   if sets.isEmpty then throw s!"no case of {e.name} is selected"
   let of (name : String) := all.filter (·.parameterSet = name)
   let isRun := r.case.isNone && !r.classify
-  let countsMatch := !isRun || sets.all fun s => e.expected.lookup s = some (countsOf (of s))
-  let covered := !(isRun && r.full && r.parameterSet.isNone) || e.expected.all (·.2.inScope > 0)
+  let countsMatch := !isRun || (filesMatch && sets.all fun s => e.expected.lookup s = some (countsOf (of s)))
+  let covered := !(isRun && r.full && r.parameterSet.isNone) ||
+    required.all fun s => (e.expected.lookup s).any (·.inScope > 0)
   let pass := failures all = 0 && countsMatch && covered
   let setJson (name : String) : Json :=
     let counts := countsOf (of name)
@@ -461,8 +459,8 @@ def evaluate (r : Request) (e : Entry) (prompt : Json) (answers : Option Json) :
     .mkObj ([("profile", toJson name), ("passed", toJson (passes (of name))), ("failed", toJson (failures (of name)))] ++
       counts.members.tail ++ compared)
   let failureJson (c : Result) : Option Json := match c.outcome with
-    | .failed f => some (.mkObj ([("tg_id", toJson c.tgId), ("tc_id", toJson c.tcId),
-        ("parameter_set", toJson c.parameterSet), ("reason", toJson f.reason), ("reproduce", toJson (r.reproduce c))] ++
+    | .failed f => some (.mkObj (c.id.map (fun (name, n) => (name, toJson n)) ++
+        [("parameter_set", toJson c.parameterSet), ("reason", toJson f.reason), ("reproduce", toJson (r.reproduce c))] ++
         (f.member.map fun m => ("member", toJson m)).toList ++ (f.offset.map fun o => ("offset", toJson o)).toList))
     | _ => none
   return {
@@ -474,5 +472,101 @@ def evaluate (r : Request) (e : Entry) (prompt : Json) (answers : Option Json) :
         ("skipped_by_scope", toJson (countsOf all).skipped.sum)]),
       ("by_parameter_set", toJson (sets.map setJson)), ("counts_match", toJson countsMatch),
       ("failures", toJson (all.filterMap failureJson)), ("result", if pass then "pass" else "fail")] }
+
+def checkParameterSet (r : Request) (e : Entry) : Except String Unit := do
+  if let some name := r.parameterSet then
+    unless r.classify || (e.expected.lookup name).isSome do
+      throw s!"--parameter-set {name}: not in the lock entry {e.name}"
+
+/-- A run over the two files of an ACVP directory. -/
+def evaluate (r : Request) (e : Entry) (prompt : Json) (answers : Option Json) : Except String Report := do
+  let run ← match e.mode.elim (hashMapping? e.algorithm) (schemeMapping? e.algorithm), r.classify with
+    | some run, _ => pure run
+    | none, true => pure fun _ _ _ => return
+    | none, false => throw s!"{e.name} has no mapping in this build"
+  checkParameterSet r e
+  report r e (e.expected.map (·.1)) (← results r e prompt answers run)
+
+/-! ## SHRINCS trace files -/
+
+def shrincsSets : List (String × Shrincs.Params) := [("SHRINCS", Shrincs.baseline)]
+
+/-- The profiles that a full run needs (KG-3). -/
+def shrincsProfiles : List String := ["SHRINCS", "ShrincsPlusRef"]
+
+/-- A trace file of the manifest and the number of its records. -/
+structure TraceFile where
+  name : String
+  records : Nat
+
+/-- The files of the subset and the counts to expect: the member `pull_request` for the subset `pr`. -/
+def readManifest (manifest : Json) (r : Request) : Except String (Entry × List TraceFile) := do
+  unless (← manifest.getObjValAs? String "schema") = "sanguine.vectors/v1"
+      && (← manifest.getObjValAs? String "kind") = "shrincs" do
+    throw "not a manifest of schema sanguine.vectors/v1, kind shrincs"
+  let mut files := []
+  for file in ← manifest.getObjValAs? (List Json) "files" do
+    if r.full || r.case.isSome || (← file.getObjValAs? String "tier") = "pr" then
+      let path ← file.getObjValAs? String "path"
+      files := files ++ [{ name := (path.splitOn "/").getLastD path, records := ← file.getObjValAs? Nat "records" }]
+  let expected ← (← manifest.getObjValAs? (List Json) "expected").mapM fun e => do
+    let count ← e.getObjValAs? Nat (if r.full then "in_scope" else "pull_request")
+    return (← e.getObjValAs? String "parameter_set", { inScope := count, skipped := Skip.all.map fun _ => 0 : Counts })
+  let expected := expected.filter (·.2.inScope > 0)
+  return ({ name := "shrincs", algorithm := "SHRINCS", mode := none, revision := "", source := ← manifest.getObjVal? "source"
+            expected, pullRequest := expected.map (·.1) }, files)
+
+/-- A member that a record may leave out. -/
+def optional (v : Json) (member : String) (read : Json → String → Check α) : Check (Option α) :=
+  if (v.getObjVal? member).toBool then some <$> read v member else return none
+
+/-- Runs the model on a record and compares its outputs, or the refusal or the verdict in `expect`. -/
+def shrincsRecord (record : Json) : Check Unit := do
+  let some p := shrincsSets.lookup (← get String record "profile") | throw (missing "profile")
+  let (input, output) := (← get Json record "in", ← get Json record "out")
+  let expect ← optional record "expect" (get String)
+  let expected (kind : Option String) : Check Unit := do
+    if expect ≠ kind then throw { reason := "mismatch", member := "expect" }
+  match ← get String record "point" with
+  | "shrincs.keygen" =>
+    match Shrincs.checkStructure p.toLeafParams (← get Nat input "shape") (← get Nat input "depth") with
+    | .error why => expected (some why.variant)
+    | .ok s =>
+      expected none
+      let (sk, pk) := Shrincs.keygen p (← getBytes input "seed") s
+      compare output "sk" sk
+      compare output "pk" pk
+  | "shrincs.sign" =>
+    expected none
+    let (sk, ctx) := (← getBytes input "sk", ← getBytes input "ctx")
+    noRejection (Shrincs.checkContext ctx)
+    let s ← (Shrincs.checkSk p.toLeafParams sk).mapError fun _ => { reason := "rejected" }
+    let sig ← noFault <| Shrincs.sign p (← getBytes input "msg") ctx sk s (← optional input "counter" (get Nat))
+      (← optional input "opt_rand" getBytes)
+    compare output "sig" sig
+    if (← get Nat output "stateful") ≠ (if (sig.get! 0).toNat = p.treeHeight then 0 else 1) then
+      throw { reason := "mismatch", member := "stateful" }
+  | "shrincs.verify" =>
+    let valid := Shrincs.verify p (← getBytes input "msg") (← getBytes input "sig") (← getBytes input "ctx")
+      (← getBytes input "pk")
+    expected (if valid then none else some "false")
+    if valid then
+      if (← get Nat output "valid") ≠ 1 then throw { reason := "mismatch", member := "valid" }
+  | _ => throw (missing "point")
+
+/-- A run over the records of the trace files. Every file must have the number of records that the manifest gives. -/
+def evaluateShrincs (r : Request) (e : Entry) (files : List (TraceFile × Array Json)) : Except String Report := do
+  checkParameterSet r e
+  let mut all := #[]
+  for (_, records) in files do
+    for record in records do
+      let case ← record.getObjValAs? Nat "case"
+      let parameterSet ← record.getObjValAs? String "profile"
+      if !chosen r e parameterSet || r.case.any (· ≠ toString case) then continue
+      let outcome := if r.classify then .counted else match shrincsRecord record with
+        | .ok () => .passed
+        | .error failure => .failed failure
+      all := all.push { parameterSet, id := [("case", case)], outcome }
+  report r e shrincsProfiles all (files.all fun (file, records) => records.size = file.records)
 
 end Sanguine.Trace.Kat
