@@ -158,7 +158,7 @@ priv fn slh_sign_point(r: Record) -> Found fails { BadRecord } {
 priv fn slh_verify_point(r: Record) -> Found fails { BadRecord } {
     let (p, pk, sig) = (slh_record(r)?, bytes_at(r, "pk")?, bytes_at(r, "sig")?)
     if expects_refusal(r) {
-        if ask_signature_facade(profile_of(r), .Accepts { pk: pk.to_vec(), sig: sig.to_vec() }) is .Some(.Err(name)) { return Found.Outcome(name.clone()) }
+        if ask_facade(profile_of(r), .Signature { pk: pk.to_vec(), sig: sig.to_vec() }) is .Some(.Err(name)) { return Found.Outcome(name.clone()) }
     }
     valid_or_false(sanguine.slhdsa.derand.verify(p, bytes_at(r, "m")?, sig, pk))
 }

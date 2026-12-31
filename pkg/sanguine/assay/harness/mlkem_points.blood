@@ -1,0 +1,94 @@
+namespace sanguine.assay.harness
+
+// Adapters of the points `mlkem.*`. Each checks the lengths of its function before the call (TP-2). A record that
+// expects a refusal is a question for the constructors of the facade.
+pub fn mlkem_bindings() -> Vec<Binding> {
+    [
+        Binding { point: "mlkem.sample_ntt", run: .Record({ r => try { sample_ntt_point(r)? } }) },
+        Binding { point: "mlkem.sample_cbd", run: .Record({ r => try { sample_cbd_point(r)? } }) },
+        Binding { point: "mlkem.kpke.keygen", run: .Record({ r => try { kpke_keygen_point(r)? } }) },
+        Binding { point: "mlkem.kpke.encrypt", run: .Record({ r => try { kpke_encrypt_point(r)? } }) },
+        Binding { point: "mlkem.kpke.decrypt", run: .Record({ r => try { kpke_decrypt_point(r)? } }) },
+        Binding { point: "mlkem.keygen", run: .Record({ r => try { mlkem_keygen_point(r)? } }) },
+        Binding { point: "mlkem.encaps", run: .Record({ r => try { encaps_point(r)? } }) },
+        Binding { point: "mlkem.decaps", run: .Record({ r => try { decaps_point(r)? } }) },
+    ]
+}
+
+priv fn mlkem_record(r: Record) -> sanguine.mlkem.Params fails { BadRecord } {
+    let name = profile_of(r)
+    match name {
+        "ML-KEM-512" => sanguine.mlkem.ml_kem_512(),
+        "ML-KEM-768" => sanguine.mlkem.ml_kem_768(),
+        "ML-KEM-1024" => sanguine.mlkem.ml_kem_1024(),
+        _ => fail BadRecord { message: "${r.point} does not know the profile $name" },
+    }
+}
+
+// No record expects a fault, so the name is a mismatch (CK-4).
+priv fn members_unless(fault: bool, members: Vec<(str, Field)>) -> Found { if fault { Found.Outcome("fault") } else { Found.Members(members.clone()) } }
+
+priv fn sample_ntt_point(r: Record) -> Found fails { BadRecord } {
+    let (seed, p) = (exactly(r, "b", 34)?, sanguine.ntt.Poly3329.zero())
+    if (try sanguine.mlkem.derand.sample_ntt(seed, mut p.c)) is .Err(_) { return Found.Outcome("fault") }
+    found_3329("a_hat", p)
+}
+
+priv fn sample_cbd_point(r: Record) -> Found fails { BadRecord } {
+    let (eta, p) = (integer_at(r, "eta")?, sanguine.ntt.Poly3329.zero())
+    if eta != 2 && eta != 3 { fail BadRecord { message: "in.eta is $eta, not 2 or 3" } }
+    sanguine.mlkem.derand.sample_cbd(eta, exactly(r, "b", 64 * eta)?, mut p.c)
+    found_3329("f", p)
+}
+
+// The key of K-PKE is the first part of the decapsulation key.
+priv fn pke_len(p: sanguine.mlkem.Params) -> u64 { sanguine.mlkem.Params.ek_len(p) - 32 }
+
+priv fn kpke_keygen_point(r: Record) -> Found fails { BadRecord } {
+    let p = mlkem_record(r)?
+    let (ek, dk) = (Vec.filled<u8>(sanguine.mlkem.Params.ek_len(p), 0u8), Vec.filled<u8>(pke_len(p), 0u8))
+    let fault = (try sanguine.mlkem.derand.kpke_keygen(p, exactly(r, "d", 32)?, mut ek, mut dk)) is .Err(_)
+    members_unless(fault, [("ek", Field.Bytes(ek)), ("dk_pke", Field.Bytes(dk))])
+}
+
+priv fn kpke_encrypt_point(r: Record) -> Found fails { BadRecord } {
+    let p = mlkem_record(r)?
+    let (ek, m, coins, c) = (exactly(r, "ek", sanguine.mlkem.Params.ek_len(p))?, exactly(r, "m", 32)?, exactly(r, "r", 32)?, Vec.filled<u8>(sanguine.mlkem.Params.ct_len(p), 0u8))
+    let fault = (try sanguine.mlkem.derand.kpke_encrypt(p, ek, m, coins, mut c)) is .Err(_)
+    members_unless(fault, [("c", Field.Bytes(c))])
+}
+
+priv fn kpke_decrypt_point(r: Record) -> Found fails { BadRecord } {
+    let (p, m) = (mlkem_record(r)?, Vec.filled<u8>(32, 0u8))
+    sanguine.mlkem.derand.kpke_decrypt(p, exactly(r, "dk_pke", pke_len(p))?, exactly(r, "c", sanguine.mlkem.Params.ct_len(p))?, mut m)
+    one_member("m", m)
+}
+
+priv fn mlkem_keygen_point(r: Record) -> Found fails { BadRecord } {
+    let p = mlkem_record(r)?
+    let (d, z) = (exactly(r, "d", 32)?, exactly(r, "z", 32)?)
+    let (ek, dk) = (Vec.filled<u8>(sanguine.mlkem.Params.ek_len(p), 0u8), Vec.filled<u8>(sanguine.mlkem.Params.dk_len(p), 0u8))
+    let fault = (try sanguine.mlkem.derand.keygen(p, d, z, mut ek, mut dk)) is .Err(_)
+    members_unless(fault, [("ek", Field.Bytes(ek)), ("dk", Field.Bytes(dk))])
+}
+
+priv fn encaps_point(r: Record) -> Found fails { BadRecord } {
+    let p = mlkem_record(r)?
+    if expects_refusal(r) {
+        if ask_facade(profile_of(r), .EncapsulationKey { ek: bytes_at(r, "ek")?.to_vec() }) is .Some(.Err(name)) { return Found.Outcome(name.clone()) }
+    }
+    let (ek, m) = (exactly(r, "ek", sanguine.mlkem.Params.ek_len(p))?, exactly(r, "m", 32)?)
+    let (c, k) = (Vec.filled<u8>(sanguine.mlkem.Params.ct_len(p), 0u8), Vec.filled<u8>(32, 0u8))
+    let fault = (try sanguine.mlkem.derand.encaps(p, ek, m, mut c, mut k)) is .Err(_)
+    members_unless(fault, [("c", Field.Bytes(c)), ("k", Field.Bytes(k))])
+}
+
+priv fn decaps_point(r: Record) -> Found fails { BadRecord } {
+    let p = mlkem_record(r)?
+    if expects_refusal(r) {
+        if ask_facade(profile_of(r), .Decapsulation { dk: bytes_at(r, "dk")?.to_vec(), c: bytes_at(r, "c")?.to_vec() }) is .Some(.Err(name)) { return Found.Outcome(name.clone()) }
+    }
+    let (dk, c, k) = (exactly(r, "dk", sanguine.mlkem.Params.dk_len(p))?, exactly(r, "c", sanguine.mlkem.Params.ct_len(p))?, Vec.filled<u8>(32, 0u8))
+    let fault = (try sanguine.mlkem.derand.decaps(p, dk, c, mut k)) is .Err(_)
+    members_unless(fault, [("k", Field.Bytes(k))])
+}

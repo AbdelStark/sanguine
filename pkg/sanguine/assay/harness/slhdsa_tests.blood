@@ -2,12 +2,13 @@ namespace sanguine.assay.harness
 
 // Members of `in`, by name. An integer is written with `#` after its name.
 fn point_line(point: str, profile: str, input: [(str, str)], more: str) -> str {
+    let suite = if point.starts_with("mlkem.") { "mlkem" } else { "slhdsa" }
     let members = ""
     for (name, value) in input {
         if members != "" { members.push(",") }
         members.push(if name.ends_with("#") { "\"${name.replace("#", "")}\":$value" } else { "\"$name\":\"$value\"" })
     }
-    "{\"v\":1,\"suite\":\"slhdsa\",\"case\":0,\"point\":\"$point\",\"profile\":\"$profile\",\"in\":{$members},$more}\n"
+    "{\"v\":1,\"suite\":\"$suite\",\"case\":0,\"point\":\"$point\",\"profile\":\"$profile\",\"in\":{$members},$more}\n"
 }
 
 fn hex_of(byte: u8, n: u64) -> str { std.enc.hex_str(Vec.filled<u8>(n, byte)) }
@@ -174,7 +175,7 @@ test "slhdsa.toy.records: the six test-only records have the values of RFC-0016 
             assert sanguine.slhdsa.Params.h(p) == 6 && sanguine.slhdsa.Params.d(p) == 2 && sanguine.slhdsa.Params.hp(p) == 3 && sanguine.slhdsa.Params.a(p) == 4
             assert sanguine.slhdsa.Params.k(p) == 4 && sanguine.slhdsa.Params.lg_w(p) == 4 && sanguine.slhdsa.Params.m(p) == 4
             assert sanguine.slhdsa.Params.len(p) == len && sanguine.slhdsa.Params.sig_len(p) == sig
-            assert ask_signature_facade(name, .Accepts { pk: [], sig: [] }).is_none()
+            assert ask_facade(name, .Signature { pk: [], sig: [] }).is_none()
         }
     }
 }

@@ -19,13 +19,14 @@ pub enum Adapter {
 // Mode `seal` of the signer scripts has no binding yet, and nothing falls back to mode `layer`.
 priv fn bindings(a: Check) -> Vec<Binding> {
     let out = kernel_bindings()
+    out.append_move(mlkem_bindings())
     out.append_move(slhdsa_bindings())
     out.push(draws_binding())
     if a.layer { out.push(layer_binding()) }
     out
 }
 
-priv fn constants() -> Vec<(str, u64)> { [] }
+priv fn constants() -> Vec<(str, u64)> { [("MLKEM_SAMPLE_NTT_MAX_BYTES", sanguine.mlkem.MLKEM_SAMPLE_NTT_MAX_BYTES)] }
 
 pub fn check(a: Check) -> Checked needs { std.sys.Fs, std.sys.Stdio } fails { CannotRun } { run_check(a, bindings(a), constants())? }
 
