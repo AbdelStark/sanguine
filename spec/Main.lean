@@ -92,7 +92,7 @@ def golden (args : List String) : IO UInt32 :=
   match parseOptions ["--out"] args >>= (required · "--out") with
   | .error message => refuse message
   | .ok dir => do
-    match Sanguine.Trace.Golden.contents with
+    match Sanguine.Trace.Golden.contents () with
     | .error message =>
       IO.eprintln s!"sanguine-spec: golden: {message}"
       return 1

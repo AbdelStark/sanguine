@@ -74,7 +74,7 @@ test("the manifest describes the files and holds the five loop bounds", () => {
     assert.equal(createHash("sha256").update(content).digest("hex"), sha256);
     assert.equal(lines(path).length, count);
     assert.equal(content.at(-1), 10);
-    assert.equal(tier, "pr");
+    assert.equal(tier, path.endsWith("-slow.ndjson") ? "nightly" : "pr");
     for (const line of lines(path)) assert.equal(JSON.parse(line).suite, suite);
   }
   assert.equal(manifest.schema, "sanguine.vectors/v1");
@@ -93,11 +93,15 @@ test("the set covers its points, rejections and signer answers", () => {
   const seen = (values) => [...new Set(values)].filter((value) => value !== undefined).sort();
   assert.deepEqual(seen(records.map(({ point }) => point)), [
     "hash.keccak.f1600", "hash.sha256.compress", "hash.sha512.compress", "hash.shake.squeeze", "marrow.draws",
+    "mldsa.decompose", "mldsa.expand_a", "mldsa.expand_mask", "mldsa.expand_s", "mldsa.keygen", "mldsa.make_hint",
+    "mldsa.power2round", "mldsa.sample_in_ball", "mldsa.sign", "mldsa.use_hint", "mldsa.verify",
     "mlkem.decaps", "mlkem.encaps", "mlkem.keygen", "mlkem.kpke.decrypt", "mlkem.kpke.encrypt", "mlkem.kpke.keygen",
     "mlkem.sample_cbd", "mlkem.sample_ntt", "ntt.3329.forward", "ntt.3329.inverse", "ntt.3329.multiply",
-    "ntt.8380417.forward", "ntt.8380417.inverse", "shrincs.signer.step"]);
+    "ntt.8380417.forward", "ntt.8380417.inverse", "shrincs.signer.step", "slh.fors.node",
+    "slh.fors.pk_from_sig", "slh.ht.verify", "slh.keygen", "slh.sign", "slh.verify", "slh.wots.chain", "slh.wots.pk_from_sig",
+    "slh.wots.pkgen", "slh.xmss.node", "slh.xmss.pk_from_sig"]);
   assert.deepEqual(seen(records.map(({ expect }) => expect)),
-    ["CiphertextLength", "DecapsKeyHash", "EncapsKeyModulus", "PublicKeyLength", "SecretKeyLength"]);
+    ["CiphertextLength", "DecapsKeyHash", "EncapsKeyModulus", "PublicKeyLength", "SecretKeyLength", "SignatureLength", "false"]);
   const signer = records.filter(({ suite }) => suite === "signer");
   const output = (name) => seen(signer.map(({ out }) => out[name]));
   assert.deepEqual(output("enrollment"), ["enrolled", "known", "refused"]);
@@ -105,4 +109,41 @@ test("the set covers its points, rejections and signer answers", () => {
   assert.deepEqual(output("reason"), ["exhausted", "missing", "uncertain"]);
   assert.deepEqual(output("moved"), [0, 1]);
   assert.equal(seen(signer.map((record) => record.in.event)).length, 7);
+});
+
+test("the signature files cover their sets, with the sizes of the data model", () => {
+  const of = (path) => lines(path).map((line) => JSON.parse(line));
+  const points = (all, profile) => [...new Set(all.filter((r) => r.profile === profile).map(({ point }) => point))].sort();
+  const table = readFileSync(join(root, "docs/spec/03-data-model.md"), "utf8").split("\n### Profile sizes\n")[1].split("\n## ")[0];
+  const sizes = new Map(table.split("\n").filter((line) => /^\| (ML|SLH)-DSA-/.test(line)).flatMap((line) => {
+    const [names, pk, sk, , sig] = line.split("|").slice(1, -1).map((cell) => cell.trim());
+    return names.split(", ").map((name) => [name, [pk, sk, sig].map((cell) => 2 * Number(cell.replace(",", "")))]);
+  }));
+  assert.equal(sizes.size, 15);
+  const [mldsa, fast, slow] = ["mldsa.ndjson", "slhdsa.ndjson", "slhdsa-slow.ndjson"].map(of);
+  const kernels = [...new Set(records.map(({ point }) => point).filter((point) => /^(mldsa|slh)\./.test(point)))].sort();
+  assert.equal(kernels.length, 22);
+  const endToEnd = (scheme) => ["marrow.draws", `${scheme}.keygen`, `${scheme}.sign`, `${scheme}.verify`];
+  for (const [name, [pk, sk, sig]] of sizes) {
+    const all = name.startsWith("ML") ? mldsa : name.endsWith("f") ? fast : slow;
+    const own = all.filter((r) => r.profile === name);
+    if (name.startsWith("ML")) assert.deepEqual(points(all, name), ["marrow.draws", ...kernels.filter((p) => p.startsWith("mldsa.")), "ntt.8380417.forward", "ntt.8380417.inverse"]);
+    else assert.deepEqual(points(all, name), endToEnd("slh"));
+    const [key] = own.filter(({ point }) => point.endsWith(".keygen"));
+    const [signed] = own.filter(({ point }) => point.endsWith(".sign"));
+    assert.deepEqual([key.out.pk.length, key.out.sk.length, signed.out.sig.length], [pk, sk, sig], name);
+    assert.ok(own.some((r) => r.point.endsWith(".verify") && r.out.valid === 1 && r.in.sig === signed.out.sig && r.in.pk === key.out.pk));
+    assert.deepEqual(own.filter(({ point }) => point === "marrow.draws").map((r) => r.in.op), ["keygen", "seal", "seal_deterministic", "verify"]);
+  }
+  for (const hash of ["SHA2", "SHAKE"])
+    for (const n of [16, 24, 32]) {
+      const name = `TOY-SLH-${hash}-${n}`;
+      assert.deepEqual(points(fast, name), kernels.filter((p) => p.startsWith("slh.")));
+      assert.deepEqual(new Set(fast.filter((r) => r.profile === name && r.expect).map((r) => r.point)), new Set(["slh.verify", "slh.ht.verify"]));
+    }
+  assert.deepEqual(slow.filter((r) => !sizes.has(r.profile)).map((r) => [r.point, r.profile, r.out.sig.length / 2]),
+    [["slh.sign", "SHRINCS", 5776], ["slh.sign", "ShrincsPlusRef", 5024]]);
+  // Each of the two variants of signing occurs for each family.
+  for (const family of ["SHA2", "SHAKE"])
+    assert.equal(new Set([...fast, ...slow].filter((r) => r.point === "slh.sign" && r.profile.startsWith(`SLH-DSA-${family}`)).map((r) => "addrnd" in r.in)).size, 2);
 });
