@@ -45,7 +45,7 @@ The compiler will not have it:
 rejected linear_not_consumed: linear value `key` must be consumed before scope exit
 ```
 
-Add `sanguine.dialysis.scrub(move key)`, which overwrites the bytes, and it compiles. Secrets live in a [`WholeBlood`](site/docs/wholeblood.md), so every path through the code has to say what happens to them.
+Add `sanguine.dialysis.scrub(move key)`, which overwrites the bytes, and it compiles. Secrets live in a [`WholeBlood`](site/docs/wholeblood.md), so every path through the code has to say what happens to them. The compiler checks these containers only. Copies in registers, hash states and the memory that a host can read are outside, and [RFC-0004](docs/rfcs/RFC-0004-wholeblood-and-dialysis.md#what-linearity-does-not-guarantee) lists all the limits.
 
 ## Quick start
 

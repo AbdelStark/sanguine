@@ -1,7 +1,8 @@
 namespace sanguine.wasm.abi
 
 // The bodies of `sg_hash`, `sg_ntt` and `sg_trace_point`. A kernel traps on a violated precondition, so everything
-// that a host chooses is checked before the call (WA-4).
+// that a host chooses is checked before the call (WA-4). The operands can be secret, so every copy of them is wiped
+// (LN-6).
 
 @derive(Copy, Eq, Show)
 enum Hash { Sha256, Sha512, Sha3_256, Sha3_512, Shake128, Shake256 }
@@ -76,15 +77,21 @@ fn run_transform(t: Transform, a: [u8], b: [u8], mut result: [u8; 1024]) -> bool
     if t != Transform.Multiply3329 && b.len() != 0 { return false }
     if t.bytes() == 1024 {
         let w = [0i32; 256]
+        defer { sanguine.dialysis.scrub_i32(mut w) }
         if !read_8380417(a, mut w) { return false }
         if t == Transform.Forward8380417 { sanguine.ntt.forward_8380417(mut w) } else { sanguine.ntt.inverse_8380417(mut w) }
         for i in 0u64..256 { put_u32_le(mut result, 4 * i, w[i].to_u32()) }
         return true
     }
     let f = [0u16; 256]
+    defer { sanguine.dialysis.scrub_u16(mut f) }
     if !read_3329(a, mut f) { return false }
     if t == Transform.Multiply3329 {
         let (g, h) = ([0u16; 256], [0u16; 256])
+        defer {
+            sanguine.dialysis.scrub_u16(mut g)
+            sanguine.dialysis.scrub_u16(mut h)
+        }
         if !read_3329(b, mut g) { return false }
         sanguine.ntt.multiply_ntts_3329(mut h, f, g)
         f = h
@@ -100,6 +107,7 @@ fn run_transform(t: Transform, a: [u8], b: [u8], mut result: [u8; 1024]) -> bool
 pub fn ntt(ring: u32, op: u32, mut coeffs: [u8], other: [u8]) -> i32 {
     let .Some(t) = transform_of(ring, op) else { return INVALID_ARGUMENT }
     let result = [0u8; 1024]
+    defer { sanguine.dialysis.scrub_bytes(mut result) }
     if !run_transform(t, coeffs, other, mut result) { return INVALID_ARGUMENT }
     write_output(mut coeffs, result[..t.bytes()])
     OK
@@ -158,6 +166,10 @@ fn sha256_point(input: [u8], mut out: [u8], mut written: u32) -> i32 {
     let .Some(words) = next_field(input, mut at) else { return INVALID_ARGUMENT }
     if block.len() != 64 || words.len() != 32 || at != input.len() { return INVALID_ARGUMENT }
     let (state, bytes) = ([0u32; 8], [0u8; 32])
+    defer {
+        sanguine.dialysis.scrub_u32(mut state)
+        sanguine.dialysis.scrub_bytes(mut bytes)
+    }
     let from_words = std.bytes.Reader.new(words)
     for i in 0..8 { state[i] = from_words.u32_be() ?? 0 }
     sanguine.hash.sha256_compress(mut state, block)
@@ -171,6 +183,10 @@ fn sha512_point(input: [u8], mut out: [u8], mut written: u32) -> i32 {
     let .Some(words) = next_field(input, mut at) else { return INVALID_ARGUMENT }
     if block.len() != 128 || words.len() != 64 || at != input.len() { return INVALID_ARGUMENT }
     let (state, bytes) = ([0u64; 8], [0u8; 64])
+    defer {
+        sanguine.dialysis.scrub_u64(mut state)
+        sanguine.dialysis.scrub_bytes(mut bytes)
+    }
     let from_words = std.bytes.Reader.new(words)
     for i in 0..8 { state[i] = from_words.u64_be() ?? 0 }
     sanguine.hash.sha512_compress(mut state, block)
@@ -183,6 +199,10 @@ fn keccak_point(input: [u8], mut out: [u8], mut written: u32) -> i32 {
     let .Some(lanes) = next_field(input, mut at) else { return INVALID_ARGUMENT }
     if lanes.len() != 200 || at != input.len() { return INVALID_ARGUMENT }
     let (state, bytes) = ([0u64; 25], [0u8; 200])
+    defer {
+        sanguine.dialysis.scrub_u64(mut state)
+        sanguine.dialysis.scrub_bytes(mut bytes)
+    }
     let from_lanes = std.bytes.Reader.new(lanes)
     for i in 0..25 { state[i] = from_lanes.u64_le() ?? 0 }
     sanguine.hash.keccak_f1600(mut state)
@@ -208,11 +228,13 @@ fn squeeze_point(input: [u8], mut out: [u8], mut written: u32) -> i32 {
         sanguine.hash.Shake128.absorb(mut x, data)
         sanguine.hash.Shake128.squeeze(mut x, mut out[4..4 + first])
         sanguine.hash.Shake128.squeeze(mut x, mut out[4 + first..4 + total])
+        sanguine.hash.Shake128.wipe(mut x)
     } else {
         let x = sanguine.hash.Shake256.new()
         sanguine.hash.Shake256.absorb(mut x, data)
         sanguine.hash.Shake256.squeeze(mut x, mut out[4..4 + first])
         sanguine.hash.Shake256.squeeze(mut x, mut out[4 + first..4 + total])
+        sanguine.hash.Shake256.wipe(mut x)
     }
     written = (4 + total).to_u32()
     OK
@@ -224,6 +246,7 @@ fn transform_point(t: Transform, input: [u8], mut out: [u8], mut written: u32) -
     let b = input[..0]
     if t == Transform.Multiply3329 { b = next_field(input, mut at) ?? b }
     let result = [0u8; 1024]
+    defer { sanguine.dialysis.scrub_bytes(mut result) }
     if at != input.len() || !run_transform(t, a, b, mut result) { return INVALID_ARGUMENT }
     finish_record(result[..t.bytes()], mut out, mut written)
 }

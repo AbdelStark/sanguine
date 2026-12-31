@@ -233,10 +233,13 @@ secret-bearing states from outliving their use:
 The compression kernels erase their message schedule before they return, because the block can be
 computed from any 16 consecutive words of it. For SHA-256 this made no measurable difference to the
 205 ns of a call on the authoring machine. No test observes it, since the schedule is a local array.
+For the same reason `keccak_f1600` erases the column parities of its last round, which are a linear
+function of the state. The cost is recorded in the
+[review of the secret lifecycle](../reviews/secret-lifecycle.md#findings).
 
 Every erasure in the namespace is a call of `sanguine.dialysis.scrub_u32`, `scrub_u64` or
 `scrub_bytes` on a field of the state or on such a local array: the chaining words, the block
-buffer, the sponge lanes, the message schedule, the padded key block of HMAC. The token `std.mem.volatile_zero` does not occur under
+buffer, the sponge lanes, the message schedule, the column parities, the padded key block of HMAC. The token `std.mem.volatile_zero` does not occur under
 `pkg/sanguine/hash/` (rule ZU-7 of
 [RFC-0002](RFC-0002-workspace-layout-and-zero-unsafe-policy.md#zero-unsafe-policy)). These calls
 are the edge from `hash` to `dialysis` that the tier table permits.

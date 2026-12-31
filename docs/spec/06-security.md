@@ -115,12 +115,15 @@ Secrets are linear values ([RFC-0004](../rfcs/RFC-0004-wholeblood-and-dialysis.m
 
 | Id | Rule |
 |---|---|
-| LN-1 | Every value in the linear set is declared `linear`: `dialysis.WholeBlood`, `pulse.SecretKey<P>`, `pulse.SharedSecret`, engine workspaces, and `clot.LeafToken`. |
+| LN-1 | Every value in the linear set is declared `linear`: `dialysis.WholeBlood`, `pulse.SecretKey<P>`, `pulse.SharedSecret`, engine workspaces, the session record of the Wasm module with its held keys, and `clot.LeafToken`. |
 | LN-2 | A linear secret is consumed by exactly one sink, and every sink that holds bytes overwrites them with `std.mem.volatile_zero` or `std.mem.volatile_zero_slice` before releasing the cell. |
 | LN-3 | Functions owning linear secrets arrange cleanup before the first fallible operation ([04 — Error model](04-error-model.md#cleanup-on-failure)). |
 | LN-4 | Output buffers are zeroed on failure. |
 | LN-5 | Secret types derive nothing: no `Show`, `Eq`, `Copy` or JSON encoding. Comparison of secret bytes uses `dialysis.ct_eq`. |
 | LN-6 | Secret bytes are stored in heap cells so that there is one authoritative copy. Fixed-size arrays passed by value are avoided for secrets, because a by-value array may be copied by the compiler. Working storage that is not linear, such as a hash state that absorbed secret bytes, is wiped on every exit by convention (pattern P3 of [RFC-0004](../rfcs/RFC-0004-wholeblood-and-dialysis.md), HS-3 and HS-4 of [RFC-0007](../rfcs/RFC-0007-hash-and-xof-primitives.md)); the compiler does not check this. |
+
+The rules that rest on review were checked function by function before 0.1:
+[Review of the secret lifecycle](../reviews/secret-lifecycle.md).
 
 Limits: LN-2 wipes the owned cell. It does not wipe a copy the compiler placed in a register or
 stack slot, and a trap skips cleanup (NT-3). The Wasm host can read all of linear memory at any

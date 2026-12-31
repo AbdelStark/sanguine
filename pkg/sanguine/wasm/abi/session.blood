@@ -12,7 +12,8 @@ pub const MAX_EVENTS: u64 = 4096
 pub const MAX_HELD: u64 = 16
 
 /// `script` holds the bytes of the pending segments one after the other. It never grows past the capacity that it
-/// starts with, so no copy of a seed stays behind.
+/// starts with, so this record leaves no copy of a seed behind. `Marrow.KatReplay` copies the script and does not wipe
+/// its copy (KR-6).
 pub linear struct Session {
     priv marrow: MarrowMode
     priv segments: Vec<(sanguine.marrow.Purpose, u64)>

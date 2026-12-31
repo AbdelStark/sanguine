@@ -8,7 +8,7 @@
 2. It checks the interface version and opens a session.
 3. It makes a key pair of SLH-DSA-SHA2-128f. The module asks its host three times for 16 bytes: two secret seeds and the public seed.
 4. The host function answers with `crypto.getRandomValues`.
-5. The worker wipes the key pair. The page shows the public seed and uses its first two bytes to place the red point.
+5. The worker overwrites the key pair in the buffer that it shares with the module. Other copies can remain: these are [the limits](../../docs/rfcs/RFC-0004-wholeblood-and-dialysis.md#what-linearity-does-not-guarantee). The page shows the public seed and uses its first two bytes to place the red point.
 
 Every key generation takes this path.
 

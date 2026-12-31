@@ -122,6 +122,7 @@ could run inside it. The declaration compiled and every call site was rejected w
 | `pulse.SecretKey<P>` | The standard's secret-key encoding | `marrow.keygen`, `marrow.keygen_vein`, `SecretKey.from_bytes` | `SecretKey.retire` | `dialysis.scrub` |
 | `pulse.SharedSecret` | 32 bytes | `pulse.transfuse`, `pulse.absorb` | `SharedSecret.retire` | `dialysis.scrub` |
 | Engine workspaces: one private record per `derand` call in `mlkem`, `mldsa` and `slhdsa`, and `sanguine.shrincs.Workspace` | In `mlkem` and `mldsa`: secret, error and masking polynomials (`Vec<u16>`, `Vec<i32>`) and byte scratch. In `slhdsa`: secret chain values, tree nodes, digests and digit words. In `shrincs`: chain values and tree nodes of the stateful component. Every field is a separate heap cell | Engine code, on entry | Workspace sink, registered with `defer` | `dialysis.scrub_u16`, `scrub_i32`, `scrub_u32`, `scrub_bytes` |
+| `wasm.abi.Session`, `wasm.abi.Held`, `wasm.abi.HeldKey` | The pending replay script and the SHRINCS secret keys of a Wasm session ([RFC-0018](RFC-0018-wasm-abi-and-build.md)) | `sg_session_new`, `sg_keygen_vein` | `retire_session`, `retire_held` | `dialysis.scrub_bytes`, `SecretKey.retire` |
 | `clot.LeafToken` | One reserved counter; no secret bytes | `clot`, from a `Reserved` answer | One stateful signature, or a burn | Nothing to wipe |
 
 A sink of a wrapper destructures and delegates, and a sink of an engine workspace wipes each of
