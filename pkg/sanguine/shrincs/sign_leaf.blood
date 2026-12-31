@@ -6,11 +6,15 @@ namespace sanguine.shrincs
 priv fn sign_leaf(params: Params, sk: [u8], leaf: Leaf, message: [u8], ctx: [u8], mut out: [u8]) -> u64 fails { sanguine.Fault }
     requires sk.len() == 82 && ctx.len() <= 255 && is_leaf(params, sk[64], sk[65], leaf) && leaf.height < params.tree_height
 {
+    let w = new_workspace(params, sk[32..48])
+    defer { destroy(move w) }
+    sign_leaf_body(params, sk, leaf, message, ctx, mut w, mut out)?
+}
+
+priv fn sign_leaf_body(params: Params, sk: [u8], leaf: Leaf, message: [u8], ctx: [u8], mut w: Workspace, mut out: [u8]) -> u64 fails { sanguine.Fault } {
     let len = signature_len(params, leaf.height) ?? 0
     assert out.len() >= len
     let (pk_seed, bound_message) = (sk[32..48], bind_root(ctx, sk[48..64], message))
-    let w = new_workspace(params, pk_seed)
-    defer { destroy(move w) }
     let (r, digest) = ([0u8; 16], [0u8; 32])
     prf_msg_sf(sk[16..32], pk_seed, leaf, bound_message, mut w.scratch, mut r)
     h_msg_sf(r, pk_seed, sk[66..82], leaf, bound_message, mut digest)

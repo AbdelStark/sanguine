@@ -1,0 +1,252 @@
+namespace sanguine.clot
+
+// Hostile inputs and faults for SHRINCS under the baseline profile, through the facade. The signatures are made here.
+
+fn shrincs_signature(bytes: [u8]) -> Signature<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>> needs { sanguine.assay.Assay } fails { sanguine.assay.Rejected } {
+    Signature.from_bytes<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>>(bytes)?
+}
+
+fn shrincs_signature_refusal(bytes: [u8]) -> Option<sanguine.assay.Rejected> needs { std.test.Asserts, sanguine.assay.Assay } {
+    signature_refusal<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>>(bytes)
+}
+
+fn shrincs_secret_refusal(bytes: [u8]) -> Option<sanguine.assay.Rejected> needs { std.test.Asserts, sanguine.assay.Assay } {
+    secret_refusal<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>>(bytes)
+}
+
+// One signature at the counter that comes next, or without state after `exhaust`. `rnd` seeds the draw of that path.
+fn sealed_bytes(sk: sanguine.pulse.SecretKey<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>>, message: [u8], ctx: Context, stateful: bool, rnd: u64) -> Vec<u8>
+    needs { std.test.Asserts, sanguine.marrow.Marrow, sanguine.marrow.Marrow.ReplayControl, VeinState, VeinState.VolatileControl } fails { sanguine.marrow.Error, sanguine.Fault } {
+    if !stateful {
+        VeinState.VolatileControl.exhaust(key_id(sanguine.pulse.SecretKey.expose(sk)))
+        sanguine.marrow.Marrow.ReplayControl.feed(.ShrincsOptRand, std.rand.stream_bytes(rnd, 16))
+    }
+    let sealed = seal_vein(sk, message, ctx)?
+    assert (sealed.path is .Stateful { .. }) == stateful
+    sealed.signature.bytes
+}
+
+@tag("slow")
+@timeout(ms: 600000)
+test "shrincs.sizes: signatures at both ends of the tree and without state have the lengths of the table" {
+    let sizes = sanguine.pulse.Encoding.sizes<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>>()
+    assert (sizes.public_key, sizes.secret_key, sizes.ciphertext) == (48, 82, 0)
+    assert (sizes.signature_min, sizes.signature_max, sizes.seed) == (548, 5777, 48)
+    provide { VeinState.Volatile, sanguine.marrow.Marrow.KatReplay, sanguine.assay.Assay.Strict } {
+        let (sk, vk) = vein_keys(200, Structure.unbalanced(255)?)?
+        defer { sanguine.pulse.SecretKey.retire(move sk) }
+        let first = sealed_bytes(sk, [1u8], Context.empty(), true, 0)?
+        // The last counter has a leaf on the last level.
+        assert VeinState.VolatileControl.seek(key_id(sanguine.pulse.SecretKey.expose(sk)), 255)
+        let last = sealed_bytes(sk, [1u8], Context.empty(), true, 0)?
+        let stateless = sealed_bytes(sk, [1u8], Context.empty(), false, 201)?
+        assert (first[0], first.len()) == (254, 548) && (last[0], last.len()) == (0, 4615) && (stateless[0], stateless.len()) == (255, 5777)
+        for sig in [first, last, stateless] { assert verify(vk, [1u8], Context.empty(), shrincs_signature(sig)?) }
+    }
+}
+
+// Every change of one bit at `places`, of the message, of the context and of each part of the public key.
+fn check_vein_tamper(vk: sanguine.pulse.PublicKey<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>>, message: [u8], ctx: Context, sig: Vec<u8>, places: Vec<u64>)
+    needs { std.test.Asserts, sanguine.assay.Assay } fails { sanguine.assay.Rejected } {
+    let good = shrincs_signature(sig)?
+    assert verify(vk, message, ctx, good)
+    for i in 0..places.len() { assert !verify(vk, message, ctx, shrincs_signature(with_flip(sig, places[i], i % 8))?) }
+    assert !verify(vk, with_flip(message, 0, 0), ctx, good) && !verify(vk, message[1..], ctx, good)
+    assert !verify(vk, message, Context.from_bytes(with_flip(Context.as_bytes(ctx), 0, 0))?, good) && !verify(vk, message, Context.empty(), good)
+    // Both ends of `pk_seed`, `sl_root` and `sf_root` (SH-7).
+    for at in [0u64, 15, 16, 31, 32, 47] {
+        let other = sanguine.pulse.PublicKey.from_bytes<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>>(with_flip(sanguine.pulse.PublicKey.as_bytes(vk), at, 3))?
+        assert !verify(other, message, ctx, good)
+    }
+}
+
+test "shrincs.verify.mutations: a change of any part of a stateful signature or of its inputs is not valid" {
+    provide { VeinState.Volatile, sanguine.marrow.Marrow.KatReplay, sanguine.assay.Assay.Strict } {
+        // The index has one byte at depth 3 and two at depth 9.
+        for (depth, width) in [(3u8, 1u64), (9, 2)] {
+            let (sk, vk) = vein_keys(202, Structure.balanced(depth)?)?
+            defer { sanguine.pulse.SecretKey.retire(move sk) }
+            assert VeinState.VolatileControl.seek(key_id(sanguine.pulse.SecretKey.expose(sk)), 5)
+            let (message, ctx) = (std.rand.stream_bytes(203, 40), Context.from_bytes([1, 2, 3])?)
+            let sig = sealed_bytes(sk, message, ctx, true, 0)?
+            // `R`, the index, the counter, the chain values and the path.
+            let (index, counter, chains) = (17u64, 17 + width, 19 + width)
+            let path = chains + 512
+            assert sig.len() == path + 16 * depth.to_u64() && sig[index + width - 1] == 5
+            check_vein_tamper(vk, message, ctx, sig, [1, 16, index, index + width - 1, counter, counter + 1, chains, chains + 15, path - 16, path - 1, path, path + 15, sig.len() - 16, sig.len() - 1])?
+        }
+    }
+}
+
+@tag("slow")
+@timeout(ms: 600000)
+test "shrincs.verify.mutations.stateless: a change of any part of a stateless signature or of its inputs is not valid" {
+    provide { VeinState.Volatile, sanguine.marrow.Marrow.KatReplay, sanguine.assay.Assay.Strict } {
+        let (sk, vk) = vein_keys(204, Structure.unbalanced(1)?)?
+        defer { sanguine.pulse.SecretKey.retire(move sk) }
+        let (message, ctx) = (std.rand.stream_bytes(205, 40), Context.from_bytes([1, 2, 3])?)
+        let sig = sealed_bytes(sk, message, ctx, false, 206)?
+        // `R`, the FORS part and each of the five layers, after the first byte.
+        let places: Vec<u64> = []
+        for at in slhdsa_places(sanguine.slhdsa.shrincs_stateless()) { places.push(1 + at) }
+        assert places.len() == 8 + 4 * 5 && places[places.len() - 1] == sig.len() - 1
+        check_vein_tamper(vk, message, ctx, sig, places)?
+    }
+}
+
+fn with_first(sig: Vec<u8>, first: u8) -> Vec<u8> {
+    let out = sig.clone()
+    out[0] = first
+    out
+}
+
+fn longer(sig: Vec<u8>) -> Vec<u8> {
+    let out = sig.clone()
+    out.push(0)
+    out
+}
+
+@tag("slow")
+@timeout(ms: 600000)
+test "shrincs.path_confusion: a signature of one path is not valid as one of the other" {
+    provide { VeinState.Volatile, sanguine.marrow.Marrow.KatReplay, sanguine.assay.Assay.Audit } {
+        let (sk, vk) = vein_keys(207, Structure.balanced(3)?)?
+        defer { sanguine.pulse.SecretKey.retire(move sk) }
+        let (message, ctx) = (std.rand.stream_bytes(208, 32), Context.empty())
+        let (stateful, stateless) = (sealed_bytes(sk, message, ctx, true, 0)?, sealed_bytes(sk, message, ctx, false, 209)?)
+        assert (stateful[0], stateful.len()) == (252, 580) && (stateless[0], stateless.len()) == (255, 5777)
+        for good in [stateful.clone(), stateless.clone()] { assert verify(vk, message, ctx, shrincs_signature(good)?) }
+        // Index 8 is past the level of a leaf at depth 3.
+        let far = stateful.clone()
+        far[17] = 8
+        for bad in [with_first(stateful, 255), with_first(stateless, 254), with_first(stateless, 0), stateful[..579].to_vec(), longer(stateful), stateless[..5776].to_vec(), far] {
+            assert !verify(vk, message, ctx, shrincs_signature(bad)?)
+        }
+        assert sanguine.assay.Assay.AuditControl.count() == 0
+        for bad in [longer(stateless), stateful[..547].to_vec(), []] {
+            assert shrincs_signature_refusal(bad) == length_refusal(.SignatureLength { got: bad.len(), min: 548, max: 5777 })
+        }
+        assert sanguine.assay.Assay.AuditControl.count() == 3
+    }
+}
+
+@tag("slow")
+@timeout(ms: 600000)
+test "shrincs.determinism: a signature is a function of the key, the message, the context and its counter or its random bytes" {
+    provide { VeinState.Absent, sanguine.marrow.Marrow.KatReplay, sanguine.assay.Assay.Strict } {
+        let structure = Structure.unbalanced(4)?
+        let (sk, _) = vein_keys(210, structure)?
+        defer { sanguine.pulse.SecretKey.retire(move sk) }
+        let (id, message, ctx) = (key_id(sanguine.pulse.SecretKey.expose(sk)), std.rand.stream_bytes(211, 50), Context.from_bytes([9])?)
+        // A store for each signature, because a counter never moves back.
+        let made: Vec<Vec<u8>> = []
+        for (stateful, value) in [(true, 2u64), (true, 2), (true, 3), (false, 212), (false, 212), (false, 213)] {
+            provide { VeinState.Volatile } {
+                assert VeinState.enroll(id, Structure.capacity(structure)) == .Enrolled
+                if stateful { assert VeinState.VolatileControl.seek(id, value) }
+                made.push(sealed_bytes(sk, message, ctx, stateful, value)?)
+            }
+        }
+        for first in [0u64, 3] {
+            assert made[first] == made[first + 1]
+            assert made[first][1..17] != made[first + 2][1..17]
+        }
+    }
+}
+
+test "shrincs.import_checks: a wrong length and an unknown structure are refused with their reason" {
+    provide { sanguine.assay.Assay.Audit } {
+        let sk = Vec.filled<u8>(82, 0u8)
+        for len in [81u64, 83] {
+            assert shrincs_secret_refusal(Vec.filled<u8>(len, 0u8)) == length_refusal(.SecretKeyLength { got: len, want: 82 })
+            assert sanguine.assay.Assay.AuditControl.count() == 1
+            sanguine.assay.Assay.AuditControl.drain()
+        }
+        let rows: Vec<(u8, u8, sanguine.assay.Rejection)> = [
+            (2, 1, .StructureShape { shape: 2 }),
+            (0, 0, .StructureDepth { shape: 0, depth: 0 }),
+            (1, 0, .StructureDepth { shape: 1, depth: 0 }),
+            (1, 21, .StructureDepth { shape: 1, depth: 21 }),
+        ]
+        for (shape, depth, why) in rows {
+            sk[64] = shape
+            sk[65] = depth
+            assert shrincs_secret_refusal(sk) == .Some(sanguine.assay.Rejected { class: .Structure, detail: .Some(why) })
+            assert sanguine.assay.Assay.AuditControl.count() == 1
+            sanguine.assay.Assay.AuditControl.drain()
+        }
+    }
+}
+
+test "shrincs.import_consistency: a key whose roots do not follow from its seeds and structure is refused" {
+    provide { VeinState.Absent, sanguine.marrow.Marrow.KatReplay, sanguine.assay.Assay.Audit } {
+        let (sk, _) = vein_keys(214, Structure.unbalanced(3)?)?
+        defer { sanguine.pulse.SecretKey.retire(move sk) }
+        let good = sanguine.pulse.SecretKey.expose(sk).to_vec()
+        assert shrincs_secret_refusal(good).is_none() && sanguine.assay.Assay.AuditControl.count() == 0
+        // One bit of `sk_seed`, `pk_seed`, `sl_root` and `sf_root`, and the depth 4. No root depends on `sk_prf`.
+        let deeper = good.clone()
+        deeper[65] = 4
+        for bad in [with_flip(good, 0, 0), with_flip(good, 47, 7), with_flip(good, 48, 1), with_flip(good, 81, 6), deeper] {
+            assert shrincs_secret_refusal(bad) == .Some(sanguine.assay.Rejected { class: .Encoding, detail: .Some(.SecretKeyInconsistent) })
+            assert sanguine.assay.Assay.AuditControl.count() == 1
+            sanguine.assay.Assay.AuditControl.drain()
+        }
+    }
+}
+
+// The record tries one counter for each digest, so most calls fail after their reservation (SG-3, SG-5). No random bytes
+// are fed, so a stateless attempt would show as an error of `Marrow`.
+@timeout(ms: 120000)
+test "signer.burn_on_fault: a failed call uses its counter up" {
+    let single = sanguine.shrincs.Params.checked(sanguine.slhdsa.shrincs_stateless(), 4, 32, 240, 255, 32, 32, 1) ?? sanguine.shrincs.baseline()
+    provide { VeinState.Volatile, sanguine.marrow.Marrow.KatReplay, sanguine.assay.Assay.Strict } {
+        let (sk, _) = vein_keys(215, Structure.balanced(8)?)?
+        defer { sanguine.pulse.SecretKey.retire(move sk) }
+        let id = key_id(sanguine.pulse.SecretKey.expose(sk))
+        let (signed, failed) = (0u64, 0u64)
+        for i in 0u64..256 {
+            assert VeinState.VolatileControl.peek(id) == .Some(i)
+            try {
+                assert route(single, 5777, sanguine.pulse.SecretKey.expose(sk), [i.to_u8()], Context.empty())?.1 == .Stateful { counter: i }
+                signed += 1
+            } catch { sanguine.Fault.GrindExhausted => { failed += 1 }, _ => { assert false } }
+        }
+        assert VeinState.VolatileControl.peek(id) == .None
+        assert signed > 0 && failed > 0 && signed + failed == 256
+    }
+}
+
+// Bytes of a length up to 6,000 and changed signatures of both paths: the vector of the reference, and a tree of which
+// only the path to one leaf exists. The key of the second one has no other part, so it costs little.
+test "shrincs.verify.no_trap: arbitrary bytes are a signature or are refused, and no changed signature verifies" (seed: u64, mut t: std.Tape) {
+    let message = std.enc.hex_decode_vec(sanguine.shrincs.VECTOR_MESSAGE) ?? []
+    let sk = std.enc.hex_decode_vec(sanguine.shrincs.VECTOR_SK) ?? []
+    let source = t.pick(4)
+    let known = source != 1
+    let (pk, sig) = match source {
+        0 => (sanguine.shrincs.public_of(sk), std.enc.hex_decode_vec(sanguine.shrincs.VECTOR_SIGNATURE) ?? []),
+        1 => (some_bytes(mut t, 48), std.rand.stream_bytes(t.pick_any(), t.pick(6001))),
+        _ => sanguine.shrincs.sparse(sanguine.shrincs.baseline(), sanguine.shrincs.Leaf { index: 5, height: 251 }, message)?,
+    }
+    let ctx = if sig.len() == 5777 && sig[0] == 255 { std.enc.hex_decode_vec(sanguine.shrincs.VECTOR_CTX) ?? [] } else { [] }
+    let (at, good) = (t.pick(4), sig.clone())
+    if sig.len() > 0 {
+        // The first bytes hold the path, `R` and the index, and choose what the rest means.
+        // No change at all is a case too, and then the signature is valid.
+        for _ in 0..t.pick(4) {
+            let place = if t.bool() { t.pick(sig.len()) } else { t.pick(std.num.min(sig.len(), 24)) }
+            sig[place] = sig[place] ^ (1 + t.pick(255)).to_u8()
+        }
+        if at == 0 { sig = sig[..t.pick(sig.len())].to_vec() }
+        if at == 1 { for _ in 0..1 + t.pick(40) { sig.push(t.pick(256).to_u8()) } }
+    }
+    provide { sanguine.assay.Assay.Strict } {
+        try {
+            let vk = sanguine.pulse.PublicKey.from_bytes<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>>(pk)?
+            // Two changes of one byte can cancel out.
+            assert verify(vk, message, Context.from_bytes(ctx)?, shrincs_signature(sig)?) == (known && sig == good)
+            assert sig.len() >= 548 && sig.len() <= 5777
+        } catch { e => assert e.class == .Length && (sig.len() < 548 || sig.len() > 5777) }
+    }
+}
