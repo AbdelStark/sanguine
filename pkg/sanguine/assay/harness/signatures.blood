@@ -41,8 +41,8 @@ priv fn signature_run<P: sanguine.pulse.Encoding + sanguine.pulse.Scheme + sangu
             sanguine.assay.Rejected { .. } => CaseResult { outcome: .Rejected, members: [] },
             sanguine.Fault.LoopBound { .. } => CaseResult { outcome: .Fault, members: [] },
             sanguine.Fault.GrindExhausted => CaseResult { outcome: .Fault, members: [] },
-            sanguine.marrow.Error.Exhausted { .. } => CaseResult { outcome: .Marrow, members: [] },
-            sanguine.marrow.Error.Mismatch { .. } => CaseResult { outcome: .Marrow, members: [] },
+            sanguine.marrow.Error.Exhausted { wanted, left } => CaseResult { outcome: .Marrow, members: [], refused_draw: .Some("$wanted bytes wanted, $left left") },
+            sanguine.marrow.Error.Mismatch { wanted, scripted } => CaseResult { outcome: .Marrow, members: [], refused_draw: .Some("$wanted wanted, $scripted scripted".replace("Purpose.", "")) },
             sanguine.marrow.Error.Unavailable { .. } => CaseResult { outcome: .Marrow, members: [] },
         }
         for d in sanguine.marrow.Marrow.ReplayControl.log() { result.draws.push(Drawn { purpose: "${d.purpose}".replace("Purpose.", ""), len: d.len, offset: d.offset }) }
@@ -58,10 +58,8 @@ priv fn signature_call<P: sanguine.pulse.Encoding + sanguine.pulse.Scheme + sang
 {
     let engine = sanguine.clot.SigProfile.sig<P>()
     if c.group.get_view("signatureInterface").is_none() {
-        if engine is .MlDsa { .. } { sanguine.marrow.Marrow.ReplayControl.feed(.MlDsaXi, bytes_of(c.prompt, "seed")?) } else {
-            sanguine.marrow.Marrow.ReplayControl.feed(.SlhSkSeed, bytes_of(c.prompt, "skSeed")?)
-            sanguine.marrow.Marrow.ReplayControl.feed(.SlhSkPrf, bytes_of(c.prompt, "skPrf")?)
-            sanguine.marrow.Marrow.ReplayControl.feed(.SlhPkSeed, bytes_of(c.prompt, "pkSeed")?)
+        if engine is .MlDsa { .. } { feed_draws(c, [(sanguine.marrow.Purpose.MlDsaXi, bytes_of(c.prompt, "seed")?)]) } else {
+            feed_draws(c, [(sanguine.marrow.Purpose.SlhSkSeed, bytes_of(c.prompt, "skSeed")?), (sanguine.marrow.Purpose.SlhSkPrf, bytes_of(c.prompt, "skPrf")?), (sanguine.marrow.Purpose.SlhPkSeed, bytes_of(c.prompt, "pkSeed")?)])
         }
         let (sk, pk) = sanguine.marrow.keygen<P>()?
         let members: Vec<(str, Computed)> = [("pk", Computed.Bytes(sanguine.pulse.PublicKey.to_bytes(pk))), ("sk", Computed.Bytes(sanguine.pulse.SecretKey.expose(sk).to_vec()))]
@@ -90,7 +88,7 @@ priv fn signature_call<P: sanguine.pulse.Encoding + sanguine.pulse.Scheme + sang
     let signature = if external {
         let ctx = sanguine.clot.Context.from_bytes(bytes_of(c.prompt, "context")?)?
         if rnd is .Some(bytes) {
-            sanguine.marrow.Marrow.ReplayControl.feed(purpose, bytes)
+            feed_draws(c, [(purpose, bytes.clone())])
             sanguine.clot.Signature.to_bytes(sanguine.clot.seal(sk, message, ctx)?)
         } else { sanguine.clot.Signature.to_bytes(sanguine.clot.seal_deterministic(sk, message, ctx)?) }
     } else {

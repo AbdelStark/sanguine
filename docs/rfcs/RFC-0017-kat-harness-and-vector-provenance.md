@@ -251,7 +251,7 @@ while this RFC was written.
 |---|---|
 | KAT-1 | Each case runs in its own `provide { Marrow.KatReplay, Assay.Audit }` block; SHRINCS key generation and signing add `VeinState.Volatile`. No state survives a case |
 | KAT-2 | The script holds exactly the draws of the mapping table. After the call `ReplayControl.remaining()` must be 0; leftover bytes fail the case (`leftover_draws`) |
-| KAT-3 | A `marrow.Error` fails the case (`marrow`), with the draw log's purposes, lengths and offsets in the report and no bytes |
+| KAT-3 | A `marrow.Error` fails the case (`marrow`), with the draw log's purposes, lengths and offsets in the report and no bytes. The log has only the draws that succeeded (KR-5 of [RFC-0005](RFC-0005-marrow-entropy-service.md)), so `refused_draw` states the draw that failed |
 | KAT-4 | In generation cases any `Rejected` or `Fault` fails the case. In verification and key-check cases a `Rejected` raised while importing an input is the verdict "not accepted" and is compared with `testPassed`. In the key-check groups the reason must be the one that the group tests, `EncapsKeyModulus` or `DecapsKeyHash`; another reason fails the case (`rejected`) |
 | KAT-5 | Internal-interface groups call the `derand` functions, which are public Tier B. No function is added to the library for testing |
 | KAT-6 | Each hash `AFT` and `VOT` case runs twice: one-shot, and through the incremental interface with the message fed in chunks of 1, 7, 64 and 137 bytes in rotation. Both results must match |
@@ -367,7 +367,7 @@ Report `sanguine.kat-report/v1` (one document per directory):
 | `totals` | `passed`, `failed`, `skipped_by_scope` |
 | `by_parameter_set` | Per parameter set: `profile` (the standard name), `passed`, `failed`, `skipped` by reason, and `expected` copied from the lock |
 | `counts_match` | `true` when, for every parameter set that was run, `passed + failed` equals `in_scope` and each skip count equals the lock's. On `vectors/shrincs` a `pr` run is compared with `pull_request`, and every trace file that was read must have the record count of its `files` entry |
-| `failures` | Per failed case (a Monte Carlo result is named by its place, for example `resultsArray[3].md`): `tg_id` and `tc_id` (ACVP directories) or `case` (SHRINCS files), `parameter_set`, `reason` (`mismatch`, `rejected`, `fault`, `marrow`, `leftover_draws`, `unknown_group`, `missing_field`), `member`, `offset` (absent for a verdict), `component`, `draws` for `marrow` and `leftover_draws` (per draw `purpose`, `len` and `offset`), and `reproduce`, the command line that reruns this one case with `--case` (OB-5) |
+| `failures` | Per failed case (a Monte Carlo result is named by its place, for example `resultsArray[3].md`): `tg_id` and `tc_id` (ACVP directories) or `case` (SHRINCS files), `parameter_set`, `reason` (`mismatch`, `rejected`, `fault`, `marrow`, `leftover_draws`, `unknown_group`, `missing_field`), `member`, `offset` (absent for a verdict), `component`, `draws` for `marrow` and `leftover_draws` (per draw `purpose`, `len` and `offset`), `refused_draw` for `marrow` (the wanted and the scripted purpose, or the wanted bytes and the bytes left), and `reproduce`, the command line that reruns this one case with `--case` (OB-5) |
 | `result` | `pass` or `fail` |
 
 | Gate rule | Statement |
@@ -524,8 +524,8 @@ fixtures (VP-2); the `vectors.*` tests are Node tests in `tools/vectors.test.mjs
 | `harness.kat.prehash_skipped` | Fixture group with `preHash` `preHash` | Counted under `prehash`; no signing call is made (KS-8) |
 | `harness.kat.bit_length_skipped` | SHA3 `AFT` fixture with `len` 5 | Counted under `bit_length` |
 | `harness.kat.zero_length_message` | SHA2 `AFT` fixture with `msg` `00` and `len` 0 | Digest of the empty message |
-| `harness.kat.leftover_draws` | A test build of the mapping that scripts one extra draw | Case failed with `leftover_draws` (KAT-2) |
-| `harness.kat.reordered_draws` | SLH-DSA keyGen fixture replayed with the first two draws exchanged in the script | Case failed with `marrow`; the log shows the purpose mismatch |
+| `harness.kat.leftover_draws` | A mapping of the test that scripts one extra draw; one that scripts one draw too few | Case failed with `leftover_draws` (KAT-2); with `marrow` (KAT-3) |
+| `harness.kat.reordered_draws` | SLH-DSA keyGen fixture replayed with the first two draws exchanged in the script | Case failed with `marrow`; `refused_draw` names the two purposes |
 | `harness.kat.malformed_json` | A fixture cut in the middle | Exit 2 |
 | `harness.kat.report_deterministic` | One directory twice | Byte-identical reports |
 | `vectors.fetch.hash_mismatch` | A lock whose `sha256` has one digit changed, with `--base` pointing at a local server | Exit 1; no file under the final name; `.part` removed |
