@@ -82,7 +82,7 @@ pub fn inverse_3329(mut f: [u16]) requires f.len() == 256 {
             for j in start..start + len {
                 let t = f[j]
                 f[j] = add_3329(t, f[j + len])
-                f[j + len] = mul_3329(zeta, sub_3329(f[j + len], t))
+                f[j + len] = mul_3329(zeta, sub_3329(t, f[j + len]))
             }
             start = start + (len << 1)
         }
@@ -102,3 +102,5 @@ pub fn multiply_ntts_3329(mut h: [u16], a: [u16], b: [u16]) requires h.len() == 
         h[k + 3] = add_3329(mul_3329(a[k + 2], b[k + 3]), mul_3329(a[k + 3], b[k + 2]))
     }
 }
+
+// std.Unsafe
