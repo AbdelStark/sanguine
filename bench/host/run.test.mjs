@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { catalogue, expectedSize } from './run.mjs'
+import { drawByte, message } from './case.mjs'
+import { catalogue, expectedSize, machine } from './run.mjs'
 import { violations } from './validate.mjs'
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url))
@@ -13,12 +14,16 @@ const BIN = join(ROOT, 'sanguine-bench')
 const folder = mkdtempSync(join(tmpdir(), 'bench-host-'))
 after(() => rmSync(folder, { recursive: true }))
 
+const WASM = join(ROOT, 'sanguine.wasm')
 const native = (...args) => spawnSync(BIN, args, { encoding: 'utf8' })
+const wasm = (...args) => spawnSync(process.execPath, [join(ROOT, 'bench/host/case.mjs'), ...args], { encoding: 'utf8' })
+// Both runners, each as a function of a case and its counts.
+const runners = [native, (...args) => wasm('--wasm', WASM, ...args)].map((run) => (id, warmup, iterations) => run('--case', id, '--warmup', String(warmup), '--iterations', String(iterations)))
 const count = (items, key) => Object.fromEntries(Object.entries(Object.groupBy(items, key)).map(([name, group]) => [name, group.length]))
 
-test('bench.selftest.catalogue: native', () => {
+test('bench.selftest.catalogue', () => {
   const ids = catalogue.cases.map((item) => item.id)
-  assert.deepEqual(native('--list').stdout.trimEnd().split('\n').toSorted(), ids.toSorted())
+  for (const run of [native, wasm]) assert.deepEqual(run('--list').stdout.trimEnd().split('\n').toSorted(), ids.toSorted())
   assert.equal(new Set(ids).size, 72)
   assert.deepEqual(count(catalogue.cases, (item) => item.class), { kernel: 10, fast: 33, slow: 13, very_slow: 16 })
   assert.equal(catalogue.cases.filter((item) => item.pr).length, 49)
@@ -43,21 +48,72 @@ test('the sizes of the catalogue are those of the data model', () => {
   assert.equal(expectedSize({ id: 'hash.sha256', profile: null }, 'signature'), null)
 })
 
-test('bench.fixture.determinism: native', () => {
-  const [first, second] = [0, 1].map(() => JSON.parse(native('--case', 'mlkem.768.keygen', '--warmup', '20', '--iterations', '200').stdout))
-  assert.equal(first.output_hex, second.output_hex)
-  assert.equal(first.output_hex.length, 2 * (1184 + 2400))
+test('bench.fixture.bytes: wasm32', () => {
+  assert.equal(Buffer.from([0, 1, 2, 3].map((i) => drawByte(1, 0, i))).toString('hex'), '1194179a')
+  assert.equal(Buffer.from(message(1).subarray(0, 4)).toString('hex'), '5add60e3')
+  assert.equal(message(1).length, 32)
 })
 
-test('sanguine-bench refuses an unknown case and wrong counts', () => {
-  assert.equal(native('--case', 'mlkem.768.encaps', '--warmup', '20', '--iterations', '200').status, 2)
-  assert.equal(native('--case', 'hash.sha256', '--warmup', '0', '--iterations', '150').status, 2)
-  assert.equal(native('--case', 'mlkem.768.keygen', '--warmup', '0', '--iterations', '0').status, 2)
+test('bench.fixture.determinism, and equal outputs of both runners (BN-2)', () => {
+  const output = (run, id, warmup, iterations) => {
+    const child = run(id, warmup, iterations)
+    assert.equal(child.status, 0, child.stderr)
+    return JSON.parse(child.stdout).output_hex
+  }
+  const keys = [...runners, ...runners].map((run) => output(run, 'mlkem.768.keygen', 20, 200))
+  assert.equal(new Set(keys).size, 1)
+  assert.equal(keys[0].length, 2 * (1184 + 2400))
+  for (const id of ['hash.sha256', 'ntt.8380417.inverse']) {
+    const records = runners.map((run) => JSON.parse(run(id, 1000, 10000).stdout))
+    assert.equal(records[0].output_hex, records[1].output_hex, id)
+    for (const { batch, samples_ns } of records) assert.deepEqual([batch, samples_ns.length], [100, 100], id)
+  }
+  // The warmup moves the first measured iteration to another draw.
+  assert.notEqual(output(runners[1], 'mlkem.768.keygen', 0, 1), keys[0])
+})
+
+test('both runners refuse an unknown case and wrong counts', () => {
+  for (const run of runners) {
+    assert.equal(run('mlkem.768.encaps', 20, 200).status, 2)
+    assert.equal(run('hash.sha256', 0, 150).status, 2)
+    assert.equal(run('hash.sha256', 50, 100).status, 2)
+    assert.equal(run('mlkem.768.keygen', 0, 0).status, 2)
+    assert.equal(run('mlkem.768.keygen', 'a', 1).status, 2)
+  }
   assert.equal(native().status, 2)
-  // The 257th signature of a key with 256 leaves is stateless, and the script has no draw for it.
-  const last = native('--case', 'shrincs.seal.stateful', '--warmup', '256', '--iterations', '1')
-  assert.deepEqual([last.status, last.stdout], [1, ''])
-  assert.match(last.stderr, /shrincs\.seal\.stateful: the script is too short/)
+  assert.equal(wasm().status, 2)
+  assert.equal(wasm('--quick').status, 2)
+})
+
+test('both runners stop at a failed operation', () => {
+  for (const run of runners) {
+    // The 257th signature of a key with 256 leaves is stateless, and the script has no draw for it.
+    const last = run('shrincs.seal.stateful', 256, 1)
+    assert.deepEqual([last.status, last.stdout], [1, ''])
+    assert.match(last.stderr, /shrincs\.seal\.stateful: /)
+  }
+})
+
+test('bench.selftest.load_failure', () => {
+  const load = (bytes) => {
+    const file = join(folder, 'module.wasm')
+    writeFileSync(file, bytes)
+    return wasm('--wasm', file, '--case', 'hash.sha256', '--warmup', '0', '--iterations', '100')
+  }
+  assert.equal(load('no module').status, 2)
+  // A module with the one export `sg_abi_version`, which returns 2.
+  const other = load(Buffer.from('0061736d010000000105016000017f030201000712010e73675f6162695f76657273696f6e00000a0601040041020b', 'hex'))
+  assert.equal(other.status, 2)
+  assert.match(other.stderr, /ABI version 2, not 1/)
+  assert.equal(wasm('--wasm', join(folder, 'none.wasm'), '--case', 'hash.sha256', '--warmup', '0', '--iterations', '100').status, 2)
+})
+
+test('only a wasm32 document names the compiler and the linker', () => {
+  Object.assign(process.env, { BENCH_CLANG: 'clang 1', BENCH_WASM_LD: 'lld 2', BENCH_LABEL: 'here' })
+  const of = (target) => { const { clang, wasm_ld, label } = machine(target, new Date()); return [clang, wasm_ld, label] }
+  assert.deepEqual([of('wasm32'), of('native')], [['clang 1', 'lld 2', 'here'], [null, null, 'here']])
+  for (const name of ['BENCH_CLANG', 'BENCH_WASM_LD', 'BENCH_LABEL']) delete process.env[name]
+  assert.deepEqual(of('wasm32'), [null, null, 'local'])
 })
 
 // A stand-in for the runner: a shell script that prints a file of its own for each case. `$2` is the id.
@@ -145,5 +201,8 @@ test('wrong options are a usage error', () => {
   assert.equal(run('--target', 'native', '--plan', 'nightly', '--out', out), 2)
   assert.equal(run('--target', 'wasm', '--plan', 'pr', '--out', out), 2)
   assert.equal(run('--target', 'native', '--plan', 'pr'), 2)
+  assert.equal(run('--target', 'native', '--plan', 'pr', '--out', out, '--wasm', WASM), 2)
+  assert.equal(run('--target', 'wasm32', '--plan', 'pr', '--out', out, '--bin', BIN), 2)
+  assert.equal(run('--target', 'wasm32', '--plan', 'pr', '--out', out, '--wasm', join(folder, 'none.wasm')), 2)
   assert.equal(run('--quick'), 2)
 })
