@@ -148,6 +148,7 @@ priv struct Failure {
     reason: str
     member: Option<str> = .None
     offset: Option<u64> = .None
+    component: Option<str> = .None
     draws: Vec<Drawn> = []
     refused_draw: Option<str> = .None
 }
@@ -267,7 +268,13 @@ priv fn run_case(set: LockEntry, mapping: Mapping, name: str, group: std.json.Va
         .Ok(r) => r.clone(),
         .Err(e) => fail MissingField { member: e.member.clone() },
     }
-    judge(move result, answer)?
+    match judge(move result, answer)? {
+        .Failed(failure) => {
+            if failure.member == .Some("signature") { if failure.offset is .Some(offset) { failure.component = component_of(name, bytes_of(answer, "signature")?, offset) } }
+            .Failed(failure)
+        }
+        end => end,
+    }
 }
 
 // Compares a result with the answer (KAT-2 to KAT-4, KAT-7).
@@ -393,6 +400,7 @@ priv fn report(a: Kat, set: LockEntry, run: Run, counts_match: bool, passed: boo
         w.field_str("reason", f.failure.reason)
         if f.failure.member is .Some(member) { w.field_str("member", member) }
         if f.failure.offset is .Some(offset) { w.field_u64("offset", offset) }
+        if f.failure.component is .Some(name) { w.field_str("component", name) }
         if !f.failure.draws.is_empty() {
             w.key("draws")
             w.begin_array()

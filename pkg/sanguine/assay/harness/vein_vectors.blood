@@ -93,7 +93,7 @@ priv fn replay_failure(r: Record) -> Option<Failure> fails { BadRecord } {
         return .Some(Failure { reason: "marrow", refused_draw: .Some(outcome.replace("draws: ", "")) })
     }
     .Some(match outcome {
-        "" => Failure { reason: "mismatch", member: m.member, offset: m.offset },
+        "" => Failure { reason: "mismatch", member: m.member, offset: m.offset, component: m.component },
         "completed" => Failure { reason: "mismatch", member: .Some("expect") },
         "stateful" => Failure { reason: "mismatch", member: .Some("stateful") },
         "stateless" => Failure { reason: "mismatch", member: .Some("stateful") },

@@ -1,0 +1,130 @@
+namespace sanguine.assay.harness
+
+// The fields of a signature in their order, by a map of every offset: each name once, with its number of bytes.
+fn fields_in_order(profile: str, first: u8, len: u64) -> Vec<(str, u64)> {
+    let signature = Vec.filled<u8>(len, first)
+    let out: Vec<(str, u64)> = []
+    for offset in 0..len {
+        let name = component_of(profile, signature, offset) ?? "none"
+        if !out.is_empty() && out[out.len() - 1].0 == name { out[out.len() - 1].1 += 1 } else { out.push((name, 1)) }
+    }
+    out
+}
+
+// FIPS 205 Figure 17: k trees of height a, then d layers of `len` chains and hp nodes, in values of 16 bytes.
+fn hash_based(mut out: Vec<(str, u64)>, k: u64, a: u64, d: u64, len: u64, hp: u64) {
+    out.push(("r", 16))
+    for i in 0..k {
+        out.push(("fors[$i].sk", 16))
+        for j in 0..a { out.push(("fors[$i].auth[$j]", 16)) }
+    }
+    for t in 0..d {
+        for c in 0..len { out.push(("ht[$t].wots[$c]", 16)) }
+        for j in 0..hp { out.push(("ht[$t].auth[$j]", 16)) }
+    }
+}
+
+test "harness.check.component_map: every byte of a signature has the name of its field" {
+    // FIPS 204 Tables 1 and 2: l polynomials of 32 * (1 + bitlen(gamma1 - 1)) bytes, then omega + k bytes.
+    for (profile, len, c_tilde, l, z, h) in [("ML-DSA-44", 2420u64, 32u64, 4u64, 576u64, 84u64), ("ML-DSA-65", 3309, 48, 5, 640, 61), ("ML-DSA-87", 4627, 64, 7, 640, 83)] {
+        let expected: Vec<(str, u64)> = [("c_tilde", c_tilde)]
+        for i in 0..l { expected.push(("z[$i]", z)) }
+        expected.push(("h", h))
+        assert fields_in_order(profile, 0, len) == expected
+    }
+    let slh: Vec<(str, u64)> = []
+    hash_based(mut slh, 33, 6, 22, 35, 3)
+    assert fields_in_order("SLH-DSA-SHA2-128f", 0, 17088) == slh
+    // The two stateless records of BIP-363 and of the contract, behind the indicator 255. The second has w = 64, so 24 chains.
+    for (profile, len, k, a, chains, hp) in [("SHRINCS", 5777u64, 10u64, 13u64, 35u64, 9u64), ("ShrincsPlusRef", 5025, 9, 16, 24, 8)] {
+        let expected: Vec<(str, u64)> = [("indicator", 1)]
+        hash_based(mut expected, k, a, 5, chains, hp)
+        assert fields_in_order(profile, 255, len) == expected
+    }
+    // Stateful signatures. The leaf index has one byte for each 8 levels, and at most four.
+    for (depth, width) in [(1u64, 1u64), (8, 1), (9, 2), (33, 4), (255, 4)] {
+        let expected: Vec<(str, u64)> = [("indicator", 1), ("r", 16), ("leaf_index", width), ("grind_counter", 2)]
+        for i in 0..32 { expected.push(("chain[$i]", 16)) }
+        for j in 0..depth { expected.push(("auth[$j]", 16)) }
+        assert fields_in_order("SHRINCS", (255 - depth).to_u8(), 531 + width + 16 * depth) == expected
+    }
+}
+
+test "harness.check.component_map: an offset outside the layout and a profile without signatures have no name" {
+    let long = Vec.filled<u8>(20000, 0u8)
+    for (profile, len) in [("ML-DSA-65", 3309u64), ("SLH-DSA-SHA2-128f", 17088), ("TOY-SLH-SHA2-16", 16 + 16 * 20 + 2 * 16 * 38)] {
+        assert component_of(profile, long, len - 1).is_some() && component_of(profile, long, len).is_none()
+        assert component_of(profile, long[..len - 1], len - 1).is_none()
+    }
+    long[0] = 255
+    assert component_of("SHRINCS", long, 5776) == .Some("ht[4].auth[8]") && component_of("SHRINCS", long, 5777).is_none()
+    long[0] = 254
+    assert component_of("SHRINCS", long, 547) == .Some("auth[0]") && component_of("SHRINCS", long, 548).is_none()
+    for profile in ["ML-KEM-768", "SHA2-256", ""] { assert component_of(profile, long, 0).is_none() }
+}
+
+// The hexadecimal digits with the byte at `offset` changed.
+fn altered(digits: str, offset: u64) -> str {
+    let at = 2 * offset
+    "${digits[..at]}${if digits[at..at + 1] == "0" { "1" } else { "0" }}${digits[at + 1..]}"
+}
+
+@timeout(ms: 180000)
+test "harness.check.component_map: a mismatch in a signature names its field, and no other mismatch does" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let .Some(p) = slh_params("TOY-SLH-SHA2-16") else { assert false; return }
+        let (seed, sk, pk) = (Vec.filled<u8>(16, 3u8), Vec.filled<u8>(64, 0u8), Vec.filled<u8>(32, 0u8))
+        sanguine.slhdsa.derand.keygen(p, seed, seed, seed, mut sk, mut pk)
+        let sig = Vec.filled<u8>(sanguine.slhdsa.Params.sig_len(p), 0u8)
+        sanguine.slhdsa.derand.sign(p, [1], sk, .None, mut sig)
+        let (key, digits) = (std.enc.hex_str(sk), std.enc.hex_str(sig))
+        // The second FORS tree has its secret value at 96 and its four nodes from 112 on.
+        for (offset, name) in [(0u64, "r"), (111, "fors[1].sk"), (112, "fors[1].auth[0]"), (127, "fors[1].auth[0]"), (128, "fors[1].auth[1]"), (175, "fors[1].auth[3]"), (176, "fors[2].sk")] {
+            let (code, report) = run_line(point_line("slh.sign", "TOY-SLH-SHA2-16", [("sk", key.clone()), ("m", "01")], "\"out\":{\"sig\":\"${altered(digits, offset)}\"}"))?
+            assert code == 1 && report.contains("\"offset\":$offset,") && report.contains("\"component\":\"$name\",\"reproduce\"")
+        }
+        let (code, report) = run_line(point_line("slh.keygen", "TOY-SLH-SHA2-16", [("sk_seed", std.enc.hex_str(seed)), ("sk_prf", std.enc.hex_str(seed)), ("pk_seed", std.enc.hex_str(seed))], "\"out\":{\"sk\":\"${altered(key, 0)}\",\"pk\":\"${std.enc.hex_str(pk)}\"}"))?
+        assert code == 1 && report.contains("\"offset\":0") && !report.contains("component")
+
+        // A stateful signature at leaf depth 1.
+        let (vein, _) = small_key(sanguine.shrincs.baseline(), 1)
+        let secret = std.enc.hex_str(vein)
+        let record = parse_record(std.bytes.of_str(sign_line(secret, [("counter#", "1")], "", "1").trim_end()))?
+        let .Members { values } = vein_sign_point(record)? else { assert false; return }
+        let .Bytes { value: stateful } = values[0].1 else { assert false; return }
+        for (offset, name) in [(0u64, "indicator"), (16, "r"), (17, "leaf_index"), (18, "grind_counter"), (19, "grind_counter"), (20, "chain[0]"), (547, "auth[0]")] {
+            let (code, report) = run_line(sign_line(secret, [("counter#", "1")], altered(std.enc.hex_str(stateful), offset), "1"))?
+            // The changed indicator gives another length and no other field.
+            assert code == 1 && report.contains("\"component\":\"$name\"")
+        }
+    }
+}
+
+fn copy_signature(c: Case) -> Result<CaseResult, MissingField> {
+    try { CaseResult { outcome: .Completed, members: [("signature", Computed.Bytes(bytes_of(c.prompt, "message")?))] } }
+}
+
+fn copy_key(c: Case) -> Result<CaseResult, MissingField> {
+    try { CaseResult { outcome: .Completed, members: [("pk", Computed.Bytes(bytes_of(c.prompt, "seed")?))] } }
+}
+
+fn one_signature(digits: str) -> str {
+    "{\"tgId\":1,\"testType\":\"AFT\",\"parameterSet\":\"ML-DSA-44\",\"deterministic\":true,\"signatureInterface\":\"external\",\"preHash\":\"pure\",\"tests\":[{\"tcId\":1,\"message\":\"$digits\"}]}"
+}
+
+test "harness.kat.component: a failure in a signature names its field" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let answer = zeros(2420)
+        for (offset, name) in [(31u64, "c_tilde"), (32, "z[0]"), (2336, "h")] {
+            setup(SIGGEN, counts("ML-DSA-44", [1, 0, 0, 0, 0]), "\"ML-DSA-44\"", one_signature(altered(answer, offset)), "{\"tgId\":1,\"tests\":[{\"tcId\":1,\"signature\":\"$answer\"}]}")?
+            let (passed, r) = go("kat c/T --lock l", copy_signature)?
+            let f = items_of(r, "failures")?[0]
+            assert !passed && text_of(f, "member")? == "signature" && number_of(f, "offset")? == offset && text_of(f, "component")? == name
+        }
+        // A public key has no fields.
+        setup(r#""algorithm":"ML-DSA","mode":"keyGen","revision":"FIPS204""#, counts("ML-DSA-44", [1, 0, 0, 0, 0]), "\"ML-DSA-44\"", r#"{"tgId":1,"testType":"AFT","parameterSet":"ML-DSA-44","tests":[{"tcId":1,"seed":"01"}]}"#, r#"{"tgId":1,"tests":[{"tcId":1,"pk":"00"}]}"#)?
+        let (_, r) = go("kat c/T --lock l", copy_key)?
+        let f = items_of(r, "failures")?[0]
+        assert text_of(f, "reason")? == "mismatch" && text_of(f, "member")? == "pk" && f.get_view("component").is_none()
+    }
+}

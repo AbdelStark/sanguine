@@ -671,6 +671,7 @@ golden files would be tiny. Rejected: a differing digest localises nothing.
 | `harness.check.malformed` | A file whose last line is cut in the middle | Exit 2 with the line number |
 | `harness.check.coverage_zero` | Golden manifest with every `mlkem.sample_cbd` record removed, coverage `all` | Exit 1; `coverage.missing` equals `["mlkem.sample_cbd"]` |
 | `harness.check.component_map` | A `slh.sign` record for `TOY-SLH-SHA2-16` with one expected byte changed inside the second FORS authentication path | Mismatch with `component` `fors[1].auth[j]` for the matching `j` |
+| `harness.check.reproduce` | One golden and one generated `slh.sign` record with one expected digit changed; then the `reproduce` line of each report in a shell with both programs on the path | The same `point`, `case`, `member`, `offset` and `component`, and exit 1 |
 | `harness.check.constants` | Golden manifest with one constant changed | Exit 1; `constants.differences` names it |
 | `harness.check.report_deterministic` | The same inputs twice | Byte-identical reports |
 | `harness.check.noncanonical` | An `ntt.3329.forward` record whose first coefficient is 3329; an `ntt.8380417.inverse` record with an operand of 1,023 bytes | Exit 2 with the line number in both cases; no mismatch entry; no trap (TP-2) |
