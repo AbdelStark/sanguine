@@ -1,0 +1,196 @@
+namespace sanguine.clot
+
+// OB-3: the choice of layer changes what is recorded and nothing else. Each case runs under both layers of `Assay`, each
+// with both layers of `Marrow`, and the four runs are compared.
+
+@derive(Copy, Eq, Show)
+enum Case { MlKem, MlDsa, SlhDsa, Stateful, Stateless }
+
+// What a run returned: keys, ciphertexts, secrets and signatures, then the paths, the verdicts and the refusals.
+@derive(Eq)
+struct Observed { bytes: Vec<Vec<u8>>, paths: Vec<Path>, verdicts: Vec<bool>, refusals: Vec<sanguine.assay.Rejected> }
+
+// The draws of a case, in the order of the schedule.
+fn draws_of(case: Case) -> Vec<(sanguine.marrow.Purpose, u64)> {
+    match case {
+        .MlKem => [(.MlKemD, 32), (.MlKemZ, 32), (.MlKemM, 32)],
+        .MlDsa => [(.MlDsaXi, 32), (.MlDsaRnd, 32)],
+        .SlhDsa => [(.SlhSkSeed, 16), (.SlhSkPrf, 16), (.SlhPkSeed, 16), (.SlhAddRnd, 16)],
+        .Stateful => [(.ShrincsSeed, 48)],
+        .Stateless => [(.ShrincsSeed, 48), (.ShrincsOptRand, 16)],
+    }
+}
+
+fn scripted(from: u64, n: u64) -> Vec<u8> { std.rand.stream_bytes(301, from + n)[from..].to_vec() }
+
+// A platform that gives the bytes of the script, one request after the other. The operating system is not asked.
+layer Platform.Scripted: std.sys.Random {
+    let given: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex<u64>(0)
+
+    fn bytes(n: u64) -> Vec<u8> fails { std.os.Errno } {
+        std.sync.Shared.with_mutex<u64, Vec<u8>>(given) { mut at =>
+            let out = scripted(at, n)
+            at += n
+            out
+        }
+    }
+}
+
+// Adds what a constructor answered. The valid input must be accepted and the malformed one refused.
+fn note(mut seen: Observed, valid: Option<sanguine.assay.Rejected>, malformed: Option<sanguine.assay.Rejected>) needs { std.test.Asserts } {
+    assert valid.is_none()
+    if malformed is .Some(e) { seen.refusals.push(e) } else { assert false }
+}
+
+fn ciphertext_refusal<P: sanguine.pulse.Encoding + sanguine.pulse.KemProfile>(bytes: [u8]) -> Option<sanguine.assay.Rejected> needs { std.test.Asserts, sanguine.assay.Assay } {
+    try {
+        assert sanguine.pulse.Ciphertext.as_bytes(sanguine.pulse.Ciphertext.from_bytes<P>(bytes)?) == bytes
+        .None
+    } catch { e => .Some(e) }
+}
+
+fn observe_kem<P: sanguine.pulse.Encoding + sanguine.pulse.Scheme + sanguine.pulse.KemProfile>(mut seen: Observed)
+    needs { std.test.Asserts, sanguine.assay.Assay, sanguine.marrow.Marrow } fails { sanguine.marrow.Error, sanguine.Fault } {
+    let (dk, ek) = sanguine.marrow.keygen<P>()?
+    defer { sanguine.pulse.SecretKey.retire(move dk) }
+    let (ct, sent) = sanguine.pulse.transfuse(ek)?
+    defer { sanguine.pulse.SharedSecret.retire(move sent) }
+    let received = sanguine.pulse.absorb(dk, ct)?
+    defer { sanguine.pulse.SharedSecret.retire(move received) }
+    let (public, secret, sealed) = (sanguine.pulse.PublicKey.as_bytes(ek), sanguine.pulse.SecretKey.expose(dk), sanguine.pulse.Ciphertext.as_bytes(ct))
+    for part in [public, secret, sealed, sanguine.pulse.SharedSecret.expose(sent), sanguine.pulse.SharedSecret.expose(received)] { seen.bytes.push(part.to_vec()) }
+    note(mut seen, public_refusal<P>(public), public_refusal<P>(public[1..]))
+    note(mut seen, secret_refusal<P>(secret), secret_refusal<P>(with_flip(secret, secret.len() - 40, 0)))
+    note(mut seen, ciphertext_refusal<P>(sealed), ciphertext_refusal<P>(sealed[1..]))
+}
+
+// The constructors that all signature schemes share.
+fn observe_values<P: sanguine.pulse.Encoding + VerifyProfile>(mut seen: Observed, public: [u8], secret: [u8], signature: [u8]) needs { std.test.Asserts, sanguine.assay.Assay } {
+    for part in [public, secret, signature] { seen.bytes.push(part.to_vec()) }
+    note(mut seen, public_refusal<P>(public), public_refusal<P>(public[1..]))
+    note(mut seen, secret_refusal<P>(secret), secret_refusal<P>(secret[1..]))
+    note(mut seen, signature_refusal<P>(signature), signature_refusal<P>(signature[..100]))
+    let (longest, too_long): (Result<Context, sanguine.assay.Rejected>, Result<Context, sanguine.assay.Rejected>) = (try Context.from_bytes(scripted(0, 255)), try Context.from_bytes(scripted(0, 256)))
+    note(mut seen, longest.err(), too_long.err())
+}
+
+fn observe_signature<P: sanguine.pulse.Encoding + sanguine.pulse.Scheme + SigProfile + VerifyProfile>(mut seen: Observed)
+    needs { std.test.Asserts, sanguine.assay.Assay, sanguine.marrow.Marrow } fails { sanguine.marrow.Error, sanguine.assay.Rejected, sanguine.Fault } {
+    let (sk, vk) = sanguine.marrow.keygen<P>()?
+    defer { sanguine.pulse.SecretKey.retire(move sk) }
+    let (message, ctx) = (scripted(7, 40), Context.from_bytes([1, 2])?)
+    let (hedged, fixed) = (seal(sk, message, ctx)?, seal_deterministic(sk, message, ctx)?)
+    seen.bytes.push(Signature.to_bytes(fixed))
+    for good in [hedged.clone(), fixed] { for text in [message[..], message[1..]] { seen.verdicts.push(verify(vk, text, ctx, good)) } }
+    observe_values<P>(mut seen, sanguine.pulse.PublicKey.as_bytes(vk), sanguine.pulse.SecretKey.expose(sk), hedged.bytes)
+}
+
+// One signature, on the stateful path or, for a record without a counter left, on the other one.
+fn observe_vein(mut seen: Observed, stateless: bool)
+    needs { std.test.Asserts, sanguine.assay.Assay, sanguine.marrow.Marrow } fails { sanguine.marrow.Error, sanguine.assay.Rejected, sanguine.Fault } {
+    // A store for each run, or the second run would start at another counter.
+    provide { VeinState.Volatile } {
+        let (sk, vk) = sanguine.marrow.keygen_vein<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>>(Structure.balanced(1)?)?
+        defer { sanguine.pulse.SecretKey.retire(move sk) }
+        let (message, ctx) = (scripted(7, 40), Context.from_bytes([1, 2])?)
+        if stateless { VeinState.VolatileControl.exhaust(key_id(sanguine.pulse.SecretKey.expose(sk))) }
+        let sealed = seal_vein(sk, message, ctx)?
+        seen.paths.push(sealed.path)
+        for text in [message[..], message[1..]] { seen.verdicts.push(verify(vk, text, ctx, sealed.signature)) }
+        observe_values<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>>(mut seen, sanguine.pulse.PublicKey.as_bytes(vk), sanguine.pulse.SecretKey.expose(sk), Signature.as_bytes(sealed.signature))
+    }
+    let (left, none): (Result<Structure, sanguine.assay.Rejected>, Result<Structure, sanguine.assay.Rejected>) = (try Structure.unbalanced(255), try Structure.unbalanced(0))
+    note(mut seen, left.err(), none.err())
+    let (widest, too_deep): (Result<Structure, sanguine.assay.Rejected>, Result<Structure, sanguine.assay.Rejected>) = (try Structure.balanced(20), try Structure.balanced(21))
+    note(mut seen, widest.err(), too_deep.err())
+}
+
+fn observe(case: Case) -> Observed
+    needs { std.test.Asserts, sanguine.assay.Assay, sanguine.marrow.Marrow } fails { sanguine.marrow.Error, sanguine.assay.Rejected, sanguine.Fault } {
+    let seen = Observed { bytes: [], paths: [], verdicts: [], refusals: [] }
+    match case {
+        .MlKem => observe_kem<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.MlKem>>(mut seen)?,
+        .MlDsa => observe_signature<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(mut seen)?,
+        .SlhDsa => observe_signature<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F>>(mut seen)?,
+        .Stateful => observe_vein(mut seen, false)?,
+        .Stateless => observe_vein(mut seen, true)?,
+    }
+    seen
+}
+
+// The run, and the number of rejections that the audit layer counted.
+fn assayed(case: Case, audit: bool) -> (Observed, u64) needs { std.test.Asserts, sanguine.marrow.Marrow } fails { sanguine.marrow.Error, sanguine.assay.Rejected, sanguine.Fault } {
+    if audit {
+        provide { sanguine.assay.Assay.Audit } {
+            let seen = observe(case)?
+            (seen, sanguine.assay.Assay.AuditControl.count())
+        }
+    } else { provide { sanguine.assay.Assay.Strict } { (observe(case)?, 0) } }
+}
+
+// One run, compared with the first.
+fn check_run(want: Observed, case: Case, audit: bool) needs { std.test.Asserts, sanguine.marrow.Marrow } fails { sanguine.marrow.Error, sanguine.assay.Rejected, sanguine.Fault } {
+    let (got, count) = assayed(case, audit)?
+    assert got.bytes == want.bytes && got.paths == want.paths && got.verdicts == want.verdicts
+    assert got.refusals.len() == want.refusals.len()
+    for i in 0..got.refusals.len() { assert got.refusals[i].class == want.refusals[i].class && got.refusals[i].detail.is_some() == audit }
+    assert count == (if audit { want.refusals.len() } else { 0 })
+}
+
+// The two runs on the script. The first one, without the audit layer, is what the others are compared with.
+fn replayed(case: Case) -> Observed needs { std.test.Asserts } fails { sanguine.marrow.Error, sanguine.assay.Rejected, sanguine.Fault } {
+    let first: Option<Observed> = .None
+    for audit in [false, true] {
+        provide { sanguine.marrow.Marrow.KatReplay } {
+            let at = 0u64
+            for (purpose, len) in draws_of(case) {
+                sanguine.marrow.Marrow.ReplayControl.feed(purpose, scripted(at, len))
+                at += len
+            }
+            if first is .Some(want) { check_run(want, case, audit)? } else { first = .Some(assayed(case, audit)?.0) }
+            assert sanguine.marrow.Marrow.ReplayControl.remaining() == 0
+        }
+    }
+    let want = first ?? Observed { bytes: [], paths: [], verdicts: [], refusals: [] }
+    assert want.bytes.len() >= 3 && want.refusals.len() >= 3
+    // Of each signature, the message and a changed one.
+    for i in 0..want.verdicts.len() { assert want.verdicts[i] == (i % 2 == 0) }
+    for r in want.refusals { assert r.detail.is_none() }
+    match case {
+        .Stateful => { assert want.paths == [.Stateful { counter: 0 }] },
+        .Stateless => { assert want.paths == [.Stateless { reason: .Exhausted }] },
+        _ => { assert want.paths.is_empty() },
+    }
+    want
+}
+
+// `Marrow.Live` needs `.Random`, which the manifest gives to `test` blocks and not to functions. So each test has its
+// two live runs in its own block.
+test "observation.no_effect.mlkem: the layers change what is recorded and nothing else" {
+    let want = replayed(.MlKem)?
+    for audit in [false, true] { provide { Platform.Scripted } { provide { sanguine.marrow.Marrow.Live } { check_run(want, .MlKem, audit)? } } }
+}
+
+test "observation.no_effect.mldsa: the layers change what is recorded and nothing else" {
+    let want = replayed(.MlDsa)?
+    for audit in [false, true] { provide { Platform.Scripted } { provide { sanguine.marrow.Marrow.Live } { check_run(want, .MlDsa, audit)? } } }
+}
+
+@timeout(ms: 300000)
+test "observation.no_effect.slhdsa: the layers change what is recorded and nothing else" {
+    let want = replayed(.SlhDsa)?
+    for audit in [false, true] { provide { Platform.Scripted } { provide { sanguine.marrow.Marrow.Live } { check_run(want, .SlhDsa, audit)? } } }
+}
+
+@timeout(ms: 120000)
+test "observation.no_effect.shrincs: the layers change what is recorded and nothing else" {
+    let want = replayed(.Stateful)?
+    for audit in [false, true] { provide { Platform.Scripted } { provide { sanguine.marrow.Marrow.Live } { check_run(want, .Stateful, audit)? } } }
+}
+
+@tag("slow")
+@timeout(ms: 600000)
+test "observation.no_effect.shrincs.stateless: the layers change what is recorded and nothing else" {
+    let want = replayed(.Stateless)?
+    for audit in [false, true] { provide { Platform.Scripted } { provide { sanguine.marrow.Marrow.Live } { check_run(want, .Stateless, audit)? } } }
+}
