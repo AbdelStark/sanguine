@@ -1,0 +1,25 @@
+namespace sanguine.shrincs
+
+// The cores of the functions of `sanguine.shrincs.derand`. They stand in this file, because a `priv` function is visible
+// in its file and in its namespace only.
+
+// `shrincs_keygen`. The first 64 bytes of the secret key and the first 32 of the public key are an SLH-DSA key pair.
+priv fn keygen_core(params: Params, seed: [u8], shape: u8, depth: u8, mut sk: [u8], mut pk: [u8]) -> bool
+    requires seed.len() == 48 && sk.len() == 82 && pk.len() == 48
+{
+    if leaf_count(params, shape, depth) == 0 { return false }
+    sanguine.slhdsa.derand.keygen(params.stateless, seed[..16], seed[16..32], seed[32..], mut sk[..64], mut pk[..32])
+    let w = new_workspace(params, seed[32..])
+    defer { destroy(move w) }
+    fxmss_node_core(params, seed[..16], Leaf { index: 0, height: params.tree_height }, shape, depth, mut w, mut pk[32..])
+    sk[64] = shape
+    sk[65] = depth
+    for i in 0..HASH_BYTES { sk[66 + i] = pk[32 + i] }
+    true
+}
+
+namespace sanguine.shrincs.derand
+
+/// `shrincs_keygen` for the seed `sk_seed || sk_prf || pk_seed`. False, with nothing written, for a structure that the
+/// scheme does not define. It accepts balanced depths up to `balanced_max_depth`; the facade has the lower limit.
+pub fn keygen(params: sanguine.shrincs.Params, seed: [u8], shape: u8, depth: u8, mut sk: [u8], mut pk: [u8]) -> bool { sanguine.shrincs.keygen_core(params, seed, shape, depth, mut sk, mut pk) }

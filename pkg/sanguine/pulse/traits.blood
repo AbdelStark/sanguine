@@ -53,6 +53,23 @@ priv fn check_mlkem_secret(params: sanguine.mlkem.Params, bytes: [u8]) -> Option
     if sanguine.mlkem.derand.embedded_hash_matches(params, bytes) { .None } else { .Some(.DecapsKeyHash) }
 }
 
+// The import rule of BIP-363: the key must be the output of key generation for its seed and structure (SH-10). The steps
+// before the last one do no hashing, so a refused depth costs nothing. The comparison reads the two roots, which are
+// public.
+priv fn check_shrincs_secret(params: sanguine.shrincs.Params, bytes: [u8]) -> Option<sanguine.assay.Rejection> {
+    if bytes.len() != 82 { return .Some(.SecretKeyLength { got: bytes.len(), want: 82 }) }
+    let (shape, depth) = (bytes[64], bytes[65])
+    if shape != sanguine.shrincs.SHAPE_UNBALANCED && shape != sanguine.shrincs.SHAPE_BALANCED { return .Some(.StructureShape { shape }) }
+    let too_deep = shape == sanguine.shrincs.SHAPE_BALANCED && depth > sanguine.shrincs.BXMSS_ACCEPTED_DEPTH
+    if too_deep || sanguine.shrincs.leaf_count(params, shape, depth) == 0 { return .Some(.StructureDepth { shape, depth }) }
+    let made = sanguine.dialysis.WholeBlood.zeroed(82)
+    defer { sanguine.dialysis.scrub(move made) }
+    let public = Vec.filled<u8>(48, 0u8)
+    assert sanguine.shrincs.derand.keygen(params, bytes[..48], shape, depth, mut made.expose_mut(), mut public)
+    let same = sanguine.dialysis.ct_eq(public[16..32], bytes[48..64]) & sanguine.dialysis.ct_eq(public[32..], bytes[66..])
+    if same == 1 { .None } else { .Some(.SecretKeyInconsistent) }
+}
+
 // The seed is `d || z`. The engine takes the public key first.
 priv fn derive_mlkem(params: sanguine.mlkem.Params, seed: [u8], mut secret: [u8], mut public: [u8]) fails { sanguine.Fault } {
     sanguine.mlkem.derand.keygen(params, seed[..32], seed[32..64], mut public, mut secret)?

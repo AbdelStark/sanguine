@@ -174,8 +174,7 @@ of the PRD figure.
 | Trait implementations of `Profile<TypeO, RhNeg, Shrincs>` | `Encoding` in `pkg/sanguine/pulse/`; `VeinProfile` and `VerifyProfile` in `pkg/sanguine/clot/` | [RFC-0003](RFC-0003-profile-dispatch.md) |
 
 The engine depends on `sanguine.hash`, `sanguine.slhdsa` and `sanguine.dialysis`. No engine
-function has a `needs` clause (LAY-2). The first block below was type-checked; the others were
-not (RISK below).
+function has a `needs` clause (LAY-2). The blocks below compile with Blood 0.0.27.
 
 ```blood
 namespace sanguine.shrincs.derand
@@ -227,11 +226,8 @@ engine, and a public function sees its core because both stand in one file. `sig
 reached from outside the engine's files by `sign_stateful` alone, whose block is the second entry
 of rule BR-3, and `seal_vein` sees `sign_stateful` because both stand in `vein_seal.blood`.
 
-RISK: the second and third blocks and the layout of `derand.blood` were not compiled. They use
-forms that compiled in this corpus: the argument forms of the first block, and one file with two
-namespace blocks (rule CO-1 of
-[RFC-0013](RFC-0013-veinstate-and-safe-fallback.md#signer-algorithm)). Resolution: the issue that
-adds each function compiles it and amends this section if a form is refused. Public names and
+The layout of `derand.blood` compiles with Blood 0.0.27 as described: `derand.keygen` reaches the
+private `keygen_core` of the other namespace because both stand in one file. Public names and
 argument lists are bound by the trace points of
 [RFC-0016](RFC-0016-traces-and-differential-conformance.md#trace-point-catalogue) and stay.
 
