@@ -59,9 +59,14 @@ jobs:
           tests/gates/run axioms
           node --test 'tests/gates/axioms/*.test.mjs'
       - name: Generated traces
-        # The fixed seeds of the plan. Fresh seeds join with the complete differential run.
+        # The fixed seeds of the plan, and fresh ones from the operating system. A file name has eight digits of a seed,
+        # so the fresh seeds go into a file of their own.
         run: |
-          time spec/.lake/build/bin/sanguine-spec gen --plan vectors/fuzz.plan.json --tier "$TIER" --out traces
+          count=$(jq -e ".fresh.$TIER" vectors/fuzz.plan.json)
+          fresh=()
+          for ((i = 0; i < count; i++)); do fresh+=(--fresh "$(openssl rand -hex 32)"); done
+          time spec/.lake/build/bin/sanguine-spec gen --plan vectors/fuzz.plan.json --tier "$TIER" "${fresh[@]}" --out traces
+          printf '%s\n' "${fresh[@]}" | grep -v '^--fresh$' | tee traces/fresh-seeds.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: traces
@@ -304,8 +309,7 @@ jobs:
       - run: blood --frozen build sanguine.assay.harness.main -o sanguine-harness
       - name: Replay
         run: |
-          time ./sanguine-harness check vectors/golden/{hash,ntt,mlkem,mldsa,slhdsa,shrincs,signer}.ndjson traces/*.ndjson \
-            --tier "$TIER" --coverage suite --report diff-report.json
+          time ./sanguine-harness check vectors/golden/ traces/ --tier "$TIER" --coverage all --report diff-report.json
       - name: Replay the signer scripts on the state layer
         if: ${{ !cancelled() }}
         run: |
@@ -330,6 +334,7 @@ jobs:
         run: |
           {
             echo "### differential"
+            if [ -f traces/fresh-seeds.txt ]; then sed 's/.*/- fresh seed, every suite: `&`/' traces/fresh-seeds.txt; fi
             for report in diff-report.json diff-report-signer.json; do
               if [ -f "$report" ]; then node .github/scripts/summary.mjs "$report"; else echo "- $report: not written"; fi
             done
@@ -393,14 +398,15 @@ jobs:
           for set in $sets; do
             node tools/wasm-host/kat.mjs "vectors/cache/$set" --module sanguine.wasm --subset "$SUBSET" --report "reports/$set.json" 2>&1 | tee -a parity.log || status=1
           done
+          node tools/wasm-host/kat.mjs vectors/shrincs --module sanguine.wasm --subset "$SUBSET" --report reports/shrincs.json 2>&1 | tee -a parity.log || status=1
           exit $status
       - name: Replay
         # The counts of the report are compared with a count of the records that does not use the program.
         run: |
-          inputs=(vectors/golden/hash.ndjson vectors/golden/ntt.ndjson traces/hash.*.ndjson traces/ntt.*.ndjson)
-          node tools/wasm-host/check.mjs sanguine.wasm "${inputs[@]}" --tier "$TIER" --coverage suite --report reports/diff-report.json 2>&1 | tee -a parity.log
+          time node tools/wasm-host/check.mjs sanguine.wasm vectors/golden/ traces/ --tier "$TIER" --coverage all --report reports/diff-report.json 2>&1 | tee -a parity.log
           jq -r '.points[] | select(.records > 0) | "\(.point) \(.records)"' reports/diff-report.json | sort | tee counts
-          jq -r .point "${inputs[@]}" | sort | uniq -c | awk '{ print $2, $1 }' | diff - counts
+          golden=$(jq -r --arg tier "$TIER" '.files[] | select(.tier == "pr" or $tier == "nightly") | "vectors/golden/" + .path' vectors/golden/manifest.json)
+          jq -r .point $golden traces/*.ndjson | sort | uniq -c | awk '{ print $2, $1 }' | diff - counts
       - name: Build record
         run: |
           jq -n --arg commit "$(git rev-parse HEAD)" --arg sha "$(sha256sum sanguine.wasm | cut -d ' ' -f 1)" \
