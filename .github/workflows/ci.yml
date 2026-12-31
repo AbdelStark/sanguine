@@ -310,7 +310,7 @@ jobs:
         run: |
           mkdir reports
           status=0
-          for set in SHA2-256-1.0 SHA2-512-1.0 SHA3-256-2.0 SHA3-512-2.0 SHAKE-128-1.0 SHAKE-256-1.0; do
+          for set in SHA2-256-1.0 SHA2-512-1.0 SHA3-256-2.0 SHA3-512-2.0 SHAKE-128-1.0 SHAKE-256-1.0 ML-KEM-keyGen-FIPS203 ML-KEM-encapDecap-FIPS203 ML-DSA-keyGen-FIPS204 ML-DSA-sigGen-FIPS204 ML-DSA-sigVer-FIPS204 SLH-DSA-keyGen-FIPS205 SLH-DSA-sigGen-FIPS205 SLH-DSA-sigVer-FIPS205; do
             node tools/wasm-host/kat.mjs "vectors/cache/$set" --module sanguine.wasm --subset "$SUBSET" --report "reports/$set.json" 2>&1 | tee -a parity.log || status=1
           done
           exit $status

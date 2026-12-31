@@ -196,7 +196,7 @@ fn run_replay(mut s: Session, mut d: [u8]) -> Option<sanguine.marrow.Error> {
                 keep_rejections(mut s)
             },
         }
-        keep_draws(mut s)
+        keep_draws(mut s, OK)
     }
     failure
 }
@@ -259,7 +259,7 @@ test "abi.session.script: each segment keeps its own bytes" {
         let first = try sanguine.marrow.Marrow.draw(.MlKemD, mut d)
         let second = try sanguine.marrow.Marrow.draw(.MlKemZ, mut z)
         assert first.is_ok() && second.is_ok()
-        keep_draws(mut s)
+        keep_draws(mut s, OK)
     }
     assert d == [5u8; 32] && z == [6u8; 16] && s.segments.len() == 0
     let log = draw_record(1, 32, 0).to_vec()

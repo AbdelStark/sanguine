@@ -19,7 +19,7 @@ function instantiate(status = 0) {
     },
   });
   instance.exports.__wasm_call_ctors?.();
-  return { sg: instance.exports, calls, memory: () => Buffer.from(instance.exports.memory.buffer) };
+  return { sg: instance.exports, calls };
 }
 
 test("wasm.spike.roundtrip: a session outlives the call that made it and ends with sg_session_free", () => {
@@ -38,17 +38,20 @@ test("wasm.spike.roundtrip: a session outlives the call that made it and ends wi
   assert.equal(sg.sg_marrow_mode(0n, 1), -64);
 });
 
-test("wasm.spike.roundtrip: the import fills memory of the module, and no copy stays", () => {
-  const { sg, calls, memory } = instantiate();
+test("wasm.spike.roundtrip: the import fills memory of the module, and its status is the end of the call", () => {
+  const { sg, calls } = instantiate();
   const h = sg.sg_session_new();
   assert.equal(sg.sg_marrow_mode(h, 0), 0);
-  assert.deepEqual(calls, [16]);
-  assert.equal(memory().indexOf(PATTERN), -1);
-});
+  assert.deepEqual(calls, []);
+  const [pk, sk] = [sg.blood_alloc(32, 16), sg.blood_alloc(64, 16)];
+  assert.equal(sg.sg_keygen(h, 0x0303, pk, 32, sk, 64), 0);
+  assert.deepEqual(calls, [16, 16, 16]);
+  // The three seeds stand at the start of the secret key, and nothing stretched or mixed them (WA-6).
+  assert.deepEqual(new Uint8Array(sg.memory.buffer, sk, 48), Uint8Array.from({ length: 48 }, (_, i) => PATTERN[i % 16]));
 
-test("wasm.spike.roundtrip: a failing import gives -18 and the session stays usable", () => {
-  const { sg } = instantiate(7);
-  const h = sg.sg_session_new();
-  assert.equal(sg.sg_marrow_mode(h, 0), -18);
-  assert.equal(sg.sg_marrow_mode(h, 1), 0);
+  const failing = instantiate(7).sg;
+  const other = failing.sg_session_new();
+  const out = failing.blood_alloc(32 + 64, 16);
+  assert.equal(failing.sg_keygen(other, 0x0303, out, 32, out + 32, 64), -18);
+  assert.equal(failing.sg_marrow_mode(other, 1), 0);
 });

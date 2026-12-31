@@ -5,11 +5,11 @@
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { CannotRun, choice, firstDifference, loadModule, main, publish, readInput, readJson, scan } from "./cli.mjs";
-import { StatusError } from "./sanguine.mjs";
-import { CATALOGUE, SUITES, emits, membersOf, parseRecord } from "./trace.mjs";
+import { PROFILES, StatusError } from "./sanguine.mjs";
+import { CATALOGUE, SUITES, emits, frame, membersOf, needsProfile, parseRecord, u64, unframe } from "./trace.mjs";
 
 // The identifiers of `sg_trace_point` that the module serves, and for a transform the selectors of `sg_ntt`. The
-// points of the schemes join with their exports. All outputs are bytes.
+// points of SHRINCS and the draw schedules join with their exports.
 const POINTS = {
   "hash.sha256.compress": { id: 101 },
   "hash.sha512.compress": { id: 102 },
@@ -20,53 +20,40 @@ const POINTS = {
   "ntt.3329.multiply": { id: 203, ntt: [1, 3] },
   "ntt.8380417.forward": { id: 204, ntt: [2, 1] },
   "ntt.8380417.inverse": { id: 205, ntt: [2, 2] },
+  ...numbered(301, "mlkem.sample_ntt mlkem.sample_cbd mlkem.kpke.keygen mlkem.kpke.encrypt mlkem.kpke.decrypt mlkem.keygen mlkem.encaps mlkem.decaps"),
+  ...numbered(401, "mldsa.expand_a mldsa.expand_s mldsa.expand_mask mldsa.sample_in_ball mldsa.power2round mldsa.decompose mldsa.make_hint mldsa.use_hint mldsa.keygen mldsa.sign mldsa.verify"),
+  ...numbered(501, "slh.wots.chain slh.wots.pkgen slh.wots.pk_from_sig slh.xmss.node slh.xmss.pk_from_sig slh.fors.node slh.fors.pk_from_sig slh.ht.verify slh.keygen slh.sign slh.verify"),
+};
+
+function numbered(first, names) {
+  return Object.fromEntries(names.split(" ").map((name, i) => [name, { id: first + i }]));
+}
+
+// The profiles of a record and the test-only records, which no other export takes.
+const CODES = {
+  ...PROFILES,
+  "TOY-SLH-SHA2-16": 0x10001,
+  "TOY-SLH-SHA2-24": 0x10002,
+  "TOY-SLH-SHA2-32": 0x10003,
+  "TOY-SLH-SHAKE-16": 0x10004,
+  "TOY-SLH-SHAKE-24": 0x10005,
+  "TOY-SLH-SHAKE-32": 0x10006,
 };
 
 const INVALID_ARGUMENT = -67;
 const SHORT_BUFFER = -65;
 
-const outputNames = (point) => membersOf(CATALOGUE.find(([name]) => name === point)[2]).map((m) => m.name);
-
-function u32(n) {
-  const b = Buffer.alloc(4);
-  b.writeUInt32LE(n);
-  return b;
-}
-
-function u64(n) {
-  const b = Buffer.alloc(8);
-  b.writeBigUInt64LE(BigInt(n));
-  return b;
-}
-
-// The members of `in` in ascending order of their names, each with its length before it.
-const frame = (members) =>
-  Buffer.concat(Object.keys(members).sort().flatMap((name) => {
-    const value = typeof members[name] === "number" ? u64(members[name]) : members[name];
-    return [u32(value.length), value];
-  }));
-
-function unframe(names, bytes) {
-  const members = {};
-  let at = 0;
-  for (const name of [...names].sort()) {
-    const length = at + 4 <= bytes.length ? bytes.readUInt32LE(at) : Infinity;
-    if (at + 4 + length > bytes.length) throw new CannotRun("the module wrote a malformed record");
-    members[name] = bytes.subarray(at + 4, at + 4 + length);
-    at += 4 + length;
-  }
-  if (at !== bytes.length) throw new CannotRun("the module wrote a malformed record");
-  return members;
-}
+const namesOf = (point, side) => membersOf(CATALOGUE.find(([name]) => name === point)[side]).map((m) => m.name);
+const outputNames = (point) => namesOf(point, 2);
 
 // The framed output. The size of the recorded output is right unless the record and the module disagree about it.
-function tracePoint(host, id, input, size) {
+function tracePoint(host, id, profile, input, size) {
   const out = Buffer.alloc(size);
   try {
-    return out.subarray(0, host.tracePoint(id, 0, input, out));
+    return out.subarray(0, host.tracePoint(id, profile, input, out));
   } catch (e) {
     if (!(e instanceof StatusError) || e.code !== SHORT_BUFFER || e.required <= size) throw e;
-    return tracePoint(host, id, input, e.required);
+    return tracePoint(host, id, profile, input, e.required);
   }
 }
 
@@ -75,8 +62,11 @@ function run(host, r) {
   const { id, ntt } = POINTS[r.point];
   // `total` sizes the buffer, so it must be the length of the recorded output.
   if (r.point === "hash.shake.squeeze" && r.output.out?.length !== r.input.total) throw new CannotRun("out.out does not have in.total bytes");
+  const profile = needsProfile(r.point) ? CODES[r.profile] : 0;
+  if (profile === undefined) throw new CannotRun(`${r.profile} is no known profile`);
   const names = outputNames(r.point);
-  const results = [unframe(names, tracePoint(host, id, frame(r.input), frame(r.output).length))];
+  const input = Object.fromEntries(namesOf(r.point, 1).map((name) => [name, r.input[name]]));
+  const results = [unframe(names, tracePoint(host, id, profile, frame(input), frame(r.output).length))];
   if (ntt) {
     const [first, second] = Object.keys(r.input).sort().map((name) => r.input[name]);
     const coefficients = Buffer.from(first);
@@ -98,10 +88,12 @@ export function replay(withHost, r) {
     throw e;
   }
   if (!results) return { kind: "outcome", outcome: "trap" };
+  // A verdict is an integer here and the word `false` in a negative record.
+  if (r.expect === "false" && results[0].valid?.equals(u64(0))) return undefined;
   if (r.expect !== undefined) return { kind: "outcome", outcome: "completed" };
   for (const actual of results)
     for (const name of outputNames(r.point)) {
-      const [e, a] = [r.output[name], actual[name]];
+      const [e, a] = [typeof r.output[name] === "number" ? u64(r.output[name]) : r.output[name], actual[name]];
       const offset = firstDifference(e, a);
       if (offset >= 0) return { kind: "bytes", member: name, offset, expected_len: e.length, actual_len: a.length };
     }

@@ -96,10 +96,10 @@ test("wasm.session.lifecycle: a script is wiped with its session and with a chan
   let memory;
   const host = new Sanguine(module, (view) => void (memory = Buffer.from(view.buffer.slice(0))));
   const marker = Buffer.from("a seed that no other part of the memory holds");
-  // Selecting live entropy in another session calls the import, which sees the memory.
+  // A key generation in another session calls the import, which sees the memory.
   const other = host.sessionNew();
   const remains = () => {
-    host.marrowMode(other, LIVE);
+    host.keygen(other, 0x0101, new Uint8Array(800), new Uint8Array(1632));
     return memory.includes(marker.subarray(16));
   };
   const end = [(h) => host.sessionFree(h), (h) => host.marrowMode(h, REPLAY), (h) => host.marrowMode(h, LIVE)];
@@ -126,8 +126,9 @@ test("wasm.session.lifecycle: a call from the import on its own session is refus
   const sg = instance.exports;
   sg.__wasm_call_ctors?.();
   const [h, other] = [sg.sg_session_new(), sg.sg_session_new()];
-  assert.equal(sg.sg_marrow_mode(h, LIVE), 0);
-  assert.deepEqual(inner, [-64, -64, 0]);
+  const [pk, sk] = [sg.blood_alloc(800, 16), sg.blood_alloc(1632, 16)];
+  assert.equal(sg.sg_keygen(h, 0x0101, pk, 800, sk, 1632), 0);
+  assert.deepEqual(inner, [-64, -64, 0, -64, -64, 0]);
   assert.equal(sg.sg_marrow_mode(h, REPLAY), 0);
   assert.equal(sg.sg_session_free(h), 0);
 });

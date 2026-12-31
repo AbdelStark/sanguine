@@ -12,7 +12,8 @@ As of 2026-12-30. If this page and the [issues](https://github.com/AbdelStark/sa
 | Hash functions in Blood | SHA-256, SHA-512, SHA3-256, SHA3-512, SHAKE, HMAC and MGF1. The hashes, SHAKE and HMAC pass every official NIST vector in their scope |
 | Ring arithmetic in Blood | Polynomials and NTT for the moduli 3329 and 8380417, equal to the traces of the Lean model |
 | Secrets | `WholeBlood`, a linear container, and the functions that wipe it |
-| WebAssembly module | Sessions, interface version, the entropy import, hashes and NTT |
+| Schemes in Blood | ML-KEM, ML-DSA and SLH-DSA. They pass every official NIST vector in their scope |
+| WebAssembly module | The same three schemes, sessions, the entropy import, hashes and NTT |
 | Lean models | SHA-256, SHA-512, SHA-3, SHAKE, HMAC and MGF1, the rings of ML-KEM and ML-DSA, ML-KEM, and the state of the SHRINCS signer |
 | Proofs | The eight required theorems, about the models |
 
@@ -20,8 +21,7 @@ As of 2026-12-30. If this page and the [issues](https://github.com/AbdelStark/sa
 
 | Part | Milestone |
 |---|---|
-| The schemes in Blood: ML-KEM, ML-DSA, SLH-DSA and SHRINCS | [Implementation tracker](../../docs/roadmap/IMPLEMENTATION.md) |
-| Official vectors for the schemes | Needs the schemes |
+| SHRINCS signatures in Blood | [Implementation tracker](../../docs/roadmap/IMPLEMENTATION.md) |
 | Benchmarks | No speed is claimed until they exist |
 | The playground | The last milestone |
 

@@ -1,0 +1,249 @@
+namespace sanguine.wasm.abi
+
+// The bodies of the operation exports. Each is a match on the profile code with one facade call per arm. Lengths of
+// keys, ciphertexts, signatures and contexts are left to the constructors of the facade, so a rejection and its audit
+// entry come from the same code as on native. The capacity of an output is checked before anything is drawn.
+
+fn rejected_status(why: sanguine.assay.Class) -> i32 {
+    match why { .Length => REJECTED_LENGTH, .Encoding => REJECTED_ENCODING, .Range => REJECTED_RANGE, .Structure => REJECTED_STRUCTURE }
+}
+
+/// Writes the sizes of any of the 20 profiles.
+pub fn profile_sizes(profile: u32, mut out: [u8]) -> i32 {
+    let .Some(id) = sanguine.pulse.ProfileId.from_code(profile) else { return UNKNOWN_PROFILE }
+    let .Some(s) = sanguine.pulse.sizes_of(id) else { return UNKNOWN_PROFILE }
+    if out.len() < 24 { return SHORT_BUFFER }
+    write_output(mut out, sizes_record([s.public_key.to_u32(), s.secret_key.to_u32(), s.ciphertext.to_u32(), s.signature_min.to_u32(), s.signature_max.to_u32(), s.seed.to_u32()]))
+    OK
+}
+
+/// `sg_keygen`, for the 18 profiles without state.
+pub fn keygen(profile: u32, mut public: [u8], mut secret: [u8]) -> i32 needs { sanguine.marrow.Marrow } {
+    match profile {
+        0x0101 => keygen_as<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.MlKem>>(mut public, mut secret),
+        0x0102 => keygen_as<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlKem>>(mut public, mut secret),
+        0x0103 => keygen_as<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.MlKem>>(mut public, mut secret),
+        0x0201 => keygen_as<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(mut public, mut secret),
+        0x0202 => keygen_as<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(mut public, mut secret),
+        0x0203 => keygen_as<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(mut public, mut secret),
+        0x0301 => keygen_as<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S>>(mut public, mut secret),
+        0x0302 => keygen_as<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeS>>(mut public, mut secret),
+        0x0303 => keygen_as<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F>>(mut public, mut secret),
+        0x0304 => keygen_as<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF>>(mut public, mut secret),
+        0x0305 => keygen_as<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S>>(mut public, mut secret),
+        0x0306 => keygen_as<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeS>>(mut public, mut secret),
+        0x0307 => keygen_as<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F>>(mut public, mut secret),
+        0x0308 => keygen_as<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF>>(mut public, mut secret),
+        0x0309 => keygen_as<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S>>(mut public, mut secret),
+        0x030a => keygen_as<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeS>>(mut public, mut secret),
+        0x030b => keygen_as<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F>>(mut public, mut secret),
+        0x030c => keygen_as<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF>>(mut public, mut secret),
+        _ => UNKNOWN_PROFILE,
+    }
+}
+
+fn keygen_as<P: sanguine.pulse.Encoding + sanguine.pulse.Scheme>(mut public: [u8], mut secret: [u8]) -> i32 needs { sanguine.marrow.Marrow } {
+    let sizes = sanguine.pulse.Encoding.sizes<P>()
+    if public.len() < sizes.public_key || secret.len() < sizes.secret_key { return SHORT_BUFFER }
+    let status = try {
+        let (sk, pk) = sanguine.marrow.keygen<P>()?
+        write_output(mut public, sanguine.pulse.PublicKey.as_bytes(pk))
+        write_output(mut secret, sanguine.pulse.SecretKey.expose(sk))
+        sanguine.pulse.SecretKey.retire(move sk)
+        OK
+    } catch {
+        sanguine.marrow.Error.Exhausted { .. } => EXHAUSTED,
+        sanguine.marrow.Error.Mismatch { .. } => MISMATCH,
+        sanguine.marrow.Error.Unavailable { .. } => UNAVAILABLE,
+        sanguine.Fault.LoopBound { .. } => LOOP_BOUND,
+        sanguine.Fault.GrindExhausted => GRIND_EXHAUSTED,
+    }
+    clear_output(status, mut public, sizes.public_key)
+    clear_output(status, mut secret, sizes.secret_key)
+    status
+}
+
+/// `sg_transfuse`, for the ML-KEM profiles.
+pub fn transfuse(profile: u32, public: [u8], mut ciphertext: [u8], mut shared: [u8]) -> i32 needs { sanguine.assay.Assay, sanguine.marrow.Marrow } {
+    match profile {
+        0x0101 => transfuse_as<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.MlKem>>(public, mut ciphertext, mut shared),
+        0x0102 => transfuse_as<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlKem>>(public, mut ciphertext, mut shared),
+        0x0103 => transfuse_as<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.MlKem>>(public, mut ciphertext, mut shared),
+        _ => UNKNOWN_PROFILE,
+    }
+}
+
+fn transfuse_as<P: sanguine.pulse.Encoding + sanguine.pulse.KemProfile>(public: [u8], mut ciphertext: [u8], mut shared: [u8]) -> i32 needs { sanguine.assay.Assay, sanguine.marrow.Marrow } {
+    let sizes = sanguine.pulse.Encoding.sizes<P>()
+    if ciphertext.len() < sizes.ciphertext || shared.len() < 32 { return SHORT_BUFFER }
+    let status = try {
+        let ek = sanguine.pulse.PublicKey.from_bytes<P>(public)?
+        let (ct, ss) = sanguine.pulse.transfuse(ek)?
+        write_output(mut ciphertext, sanguine.pulse.Ciphertext.as_bytes(ct))
+        write_output(mut shared, sanguine.pulse.SharedSecret.expose(ss))
+        sanguine.pulse.SharedSecret.retire(move ss)
+        OK
+    } catch {
+        sanguine.assay.Rejected { class, .. } => rejected_status(class),
+        sanguine.marrow.Error.Exhausted { .. } => EXHAUSTED,
+        sanguine.marrow.Error.Mismatch { .. } => MISMATCH,
+        sanguine.marrow.Error.Unavailable { .. } => UNAVAILABLE,
+        sanguine.Fault.LoopBound { .. } => LOOP_BOUND,
+        sanguine.Fault.GrindExhausted => GRIND_EXHAUSTED,
+    }
+    clear_output(status, mut ciphertext, sizes.ciphertext)
+    clear_output(status, mut shared, 32)
+    status
+}
+
+/// `sg_absorb`, for the ML-KEM profiles. A ciphertext that fails the check of decapsulation gives the rejection secret
+/// and `OK`: that is a result and not an error (EM-3).
+pub fn absorb(profile: u32, secret: [u8], ciphertext: [u8], mut shared: [u8]) -> i32 needs { sanguine.assay.Assay } {
+    match profile {
+        0x0101 => absorb_as<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.MlKem>>(secret, ciphertext, mut shared),
+        0x0102 => absorb_as<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlKem>>(secret, ciphertext, mut shared),
+        0x0103 => absorb_as<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.MlKem>>(secret, ciphertext, mut shared),
+        _ => UNKNOWN_PROFILE,
+    }
+}
+
+fn absorb_as<P: sanguine.pulse.Encoding + sanguine.pulse.KemProfile>(secret: [u8], ciphertext: [u8], mut shared: [u8]) -> i32 needs { sanguine.assay.Assay } {
+    if shared.len() < 32 { return SHORT_BUFFER }
+    let status = try {
+        let dk = sanguine.pulse.SecretKey.from_bytes<P>(secret)?
+        defer { sanguine.pulse.SecretKey.retire(move dk) }
+        let ss = sanguine.pulse.absorb(dk, sanguine.pulse.Ciphertext.from_bytes<P>(ciphertext)?)?
+        write_output(mut shared, sanguine.pulse.SharedSecret.expose(ss))
+        sanguine.pulse.SharedSecret.retire(move ss)
+        OK
+    } catch {
+        sanguine.assay.Rejected { class, .. } => rejected_status(class),
+        sanguine.Fault.LoopBound { .. } => LOOP_BOUND,
+        sanguine.Fault.GrindExhausted => GRIND_EXHAUSTED,
+    }
+    clear_output(status, mut shared, 32)
+    status
+}
+
+/// `sg_seal`, for the 15 signature profiles of FIPS 204 and 205.
+pub fn seal(profile: u32, secret: [u8], context: [u8], message: [u8], mut signature: [u8], mut written: u32) -> i32 needs { sanguine.assay.Assay, sanguine.marrow.Marrow } {
+    match profile {
+        0x0201 => seal_as<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(secret, context, message, mut signature, mut written),
+        0x0202 => seal_as<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(secret, context, message, mut signature, mut written),
+        0x0203 => seal_as<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(secret, context, message, mut signature, mut written),
+        0x0301 => seal_as<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S>>(secret, context, message, mut signature, mut written),
+        0x0302 => seal_as<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeS>>(secret, context, message, mut signature, mut written),
+        0x0303 => seal_as<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F>>(secret, context, message, mut signature, mut written),
+        0x0304 => seal_as<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF>>(secret, context, message, mut signature, mut written),
+        0x0305 => seal_as<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S>>(secret, context, message, mut signature, mut written),
+        0x0306 => seal_as<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeS>>(secret, context, message, mut signature, mut written),
+        0x0307 => seal_as<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F>>(secret, context, message, mut signature, mut written),
+        0x0308 => seal_as<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF>>(secret, context, message, mut signature, mut written),
+        0x0309 => seal_as<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S>>(secret, context, message, mut signature, mut written),
+        0x030a => seal_as<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeS>>(secret, context, message, mut signature, mut written),
+        0x030b => seal_as<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F>>(secret, context, message, mut signature, mut written),
+        0x030c => seal_as<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF>>(secret, context, message, mut signature, mut written),
+        _ => UNKNOWN_PROFILE,
+    }
+}
+
+fn seal_as<P: sanguine.pulse.Encoding + sanguine.clot.SigProfile>(secret: [u8], context: [u8], message: [u8], mut signature: [u8], mut written: u32) -> i32
+    needs { sanguine.assay.Assay, sanguine.marrow.Marrow }
+{
+    let required = sanguine.pulse.Encoding.sizes<P>().signature_max
+    let short = misuse(Arguments { capacity: signature.len(), required }, mut written)
+    if short != OK { return short }
+    let status = try {
+        let sk = sanguine.pulse.SecretKey.from_bytes<P>(secret)?
+        defer { sanguine.pulse.SecretKey.retire(move sk) }
+        let ctx = sanguine.clot.Context.from_bytes(context)?
+        write_output(mut signature, sanguine.clot.Signature.as_bytes(sanguine.clot.seal(sk, message, ctx)?))
+        OK
+    } catch {
+        sanguine.assay.Rejected { class, .. } => rejected_status(class),
+        sanguine.marrow.Error.Exhausted { .. } => EXHAUSTED,
+        sanguine.marrow.Error.Mismatch { .. } => MISMATCH,
+        sanguine.marrow.Error.Unavailable { .. } => UNAVAILABLE,
+        sanguine.Fault.LoopBound { .. } => LOOP_BOUND,
+        sanguine.Fault.GrindExhausted => GRIND_EXHAUSTED,
+    }
+    clear_output(status, mut signature, required)
+    written = scalar_output(status, required).to_u32()
+    status
+}
+
+/// `sg_seal_deterministic`, for the same profiles. It draws nothing.
+pub fn seal_deterministic(profile: u32, secret: [u8], context: [u8], message: [u8], mut signature: [u8], mut written: u32) -> i32 needs { sanguine.assay.Assay } {
+    match profile {
+        0x0201 => seal_deterministic_as<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(secret, context, message, mut signature, mut written),
+        0x0202 => seal_deterministic_as<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(secret, context, message, mut signature, mut written),
+        0x0203 => seal_deterministic_as<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(secret, context, message, mut signature, mut written),
+        0x0301 => seal_deterministic_as<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S>>(secret, context, message, mut signature, mut written),
+        0x0302 => seal_deterministic_as<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeS>>(secret, context, message, mut signature, mut written),
+        0x0303 => seal_deterministic_as<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F>>(secret, context, message, mut signature, mut written),
+        0x0304 => seal_deterministic_as<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF>>(secret, context, message, mut signature, mut written),
+        0x0305 => seal_deterministic_as<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S>>(secret, context, message, mut signature, mut written),
+        0x0306 => seal_deterministic_as<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeS>>(secret, context, message, mut signature, mut written),
+        0x0307 => seal_deterministic_as<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F>>(secret, context, message, mut signature, mut written),
+        0x0308 => seal_deterministic_as<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF>>(secret, context, message, mut signature, mut written),
+        0x0309 => seal_deterministic_as<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S>>(secret, context, message, mut signature, mut written),
+        0x030a => seal_deterministic_as<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeS>>(secret, context, message, mut signature, mut written),
+        0x030b => seal_deterministic_as<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F>>(secret, context, message, mut signature, mut written),
+        0x030c => seal_deterministic_as<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF>>(secret, context, message, mut signature, mut written),
+        _ => UNKNOWN_PROFILE,
+    }
+}
+
+fn seal_deterministic_as<P: sanguine.pulse.Encoding + sanguine.clot.SigProfile>(secret: [u8], context: [u8], message: [u8], mut signature: [u8], mut written: u32) -> i32
+    needs { sanguine.assay.Assay }
+{
+    let required = sanguine.pulse.Encoding.sizes<P>().signature_max
+    let short = misuse(Arguments { capacity: signature.len(), required }, mut written)
+    if short != OK { return short }
+    let status = try {
+        let sk = sanguine.pulse.SecretKey.from_bytes<P>(secret)?
+        defer { sanguine.pulse.SecretKey.retire(move sk) }
+        let ctx = sanguine.clot.Context.from_bytes(context)?
+        write_output(mut signature, sanguine.clot.Signature.as_bytes(sanguine.clot.seal_deterministic(sk, message, ctx)?))
+        OK
+    } catch {
+        sanguine.assay.Rejected { class, .. } => rejected_status(class),
+        sanguine.Fault.LoopBound { .. } => LOOP_BOUND,
+        sanguine.Fault.GrindExhausted => GRIND_EXHAUSTED,
+    }
+    clear_output(status, mut signature, required)
+    written = scalar_output(status, required).to_u32()
+    status
+}
+
+/// `sg_verify`, for the same profiles. A rejected input gives the status of its class, and a signature that is well
+/// formed and wrong gives `INVALID_SIGNATURE`.
+pub fn verify(profile: u32, public: [u8], context: [u8], message: [u8], signature: [u8]) -> i32 needs { sanguine.assay.Assay } {
+    match profile {
+        0x0201 => verify_as<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(public, context, message, signature),
+        0x0202 => verify_as<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(public, context, message, signature),
+        0x0203 => verify_as<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(public, context, message, signature),
+        0x0301 => verify_as<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S>>(public, context, message, signature),
+        0x0302 => verify_as<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeS>>(public, context, message, signature),
+        0x0303 => verify_as<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F>>(public, context, message, signature),
+        0x0304 => verify_as<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF>>(public, context, message, signature),
+        0x0305 => verify_as<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S>>(public, context, message, signature),
+        0x0306 => verify_as<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeS>>(public, context, message, signature),
+        0x0307 => verify_as<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F>>(public, context, message, signature),
+        0x0308 => verify_as<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF>>(public, context, message, signature),
+        0x0309 => verify_as<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S>>(public, context, message, signature),
+        0x030a => verify_as<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeS>>(public, context, message, signature),
+        0x030b => verify_as<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F>>(public, context, message, signature),
+        0x030c => verify_as<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF>>(public, context, message, signature),
+        _ => UNKNOWN_PROFILE,
+    }
+}
+
+fn verify_as<P: sanguine.pulse.Encoding + sanguine.clot.VerifyProfile>(public: [u8], context: [u8], message: [u8], signature: [u8]) -> i32 needs { sanguine.assay.Assay } {
+    try {
+        let vk = sanguine.pulse.PublicKey.from_bytes<P>(public)?
+        let ctx = sanguine.clot.Context.from_bytes(context)?
+        let sig = sanguine.clot.Signature.from_bytes<P>(signature)?
+        if sanguine.clot.verify(vk, message, ctx, sig) { OK } else { INVALID_SIGNATURE }
+    } catch { sanguine.assay.Rejected { class, .. } => rejected_status(class) }
+}

@@ -4,12 +4,14 @@
 // Exit: 0 passed, 1 a failed case or a count that differs from the lock file, 2 could not run.
 import { basename } from "node:path";
 import { CannotRun, choice, firstDifference, loadModule, main, publish, readJson, scan } from "./cli.mjs";
+import { PROFILES, StatusError } from "./sanguine.mjs";
+import { frame, u64, unframe } from "./trace.mjs";
 
 /** A case that fails before its results are compared. */
 class Failed extends Error {
-  constructor(reason, member) {
+  constructor(reason, member, draws) {
     super(reason);
-    this.failure = { reason, member };
+    this.failure = { reason, member, draws };
   }
 }
 
@@ -24,6 +26,7 @@ function get(v, member, valid) {
 const textOf = (v, member) => get(v, member, (x) => typeof x === "string");
 const numberOf = (v, member) => get(v, member, Number.isSafeInteger);
 const listOf = (v, member) => get(v, member, Array.isArray);
+const flagOf = (v, member) => get(v, member, (x) => typeof x === "boolean");
 const bytesOf = (v, member) => Buffer.from(get(v, member, (x) => typeof x === "string" && /^([0-9a-fA-F]{2})*$/.test(x)), "hex");
 
 const SKIPS = ["prehash", "external_mu", "large_data", "bit_length"];
@@ -45,7 +48,7 @@ export function classify(algorithm, mode, group, test) {
   if (mode === "encapDecap") textOf(group, "function");
   if (mode !== "sigGen" && mode !== "sigVer") return undefined;
   if (textOf(group, "signatureInterface") === "external") return textOf(group, "preHash") === "preHash" ? "prehash" : undefined;
-  return algorithm === "ML-DSA" && get(group, "externalMu", (x) => typeof x === "boolean") ? "external_mu" : undefined;
+  return algorithm === "ML-DSA" && flagOf(group, "externalMu") ? "external_mu" : undefined;
 }
 
 function classifyHash(algorithm, type, group, test) {
@@ -61,7 +64,7 @@ function classifyHash(algorithm, type, group, test) {
 }
 
 // The mappings: selector of `sg_hash`, digest size (none for SHAKE) and Monte Carlo procedure. The module has no
-// export for HMAC, and the schemes join with their exports.
+// export for HMAC.
 const HASHES = {
   "SHA2-256": [1, 32, alternate],
   "SHA2-512": [2, 64, alternate],
@@ -130,11 +133,128 @@ function xofRounds(hash, group, seed) {
   return rounds;
 }
 
+// The purposes of a script (RFC-0005) that the vectors use, by code.
+const PURPOSES = [, "MlKemD", "MlKemZ", "MlKemM", "MlDsaXi", "MlDsaRnd", "SlhSkSeed", "SlhSkPrf", "SlhPkSeed", "SlhAddRnd"];
+const purpose = (name) => PURPOSES.indexOf(name);
+
+const SCHEMES = { "ML-KEM": runKem, "ML-DSA": runSignature, "SLH-DSA": runSignature };
+
+const isRejection = (e) => e instanceof StatusError && e.code <= -1 && e.code >= -4;
+
+// One session for each case, with replay entropy and `Assay.Audit` (KAT-1). The seeds of a vector enter as segments.
+function runScheme(host, algorithm, group, test) {
+  const profile = Object.hasOwn(PROFILES, textOf(group, "parameterSet")) ? PROFILES[group.parameterSet] : undefined;
+  if (profile === undefined) throw missing("parameterSet");
+  const h = host.sessionNew();
+  host.marrowMode(h, 1);
+  host.assayMode(h, 1);
+  let fed = 0;
+  const draws = () => {
+    const out = Buffer.alloc(1024);
+    const count = host.marrowLog(h, out) / 16;
+    return Array.from({ length: count }, (_, i) => ({ purpose: PURPOSES[out.readUInt32LE(16 * i)], len: out.readUInt32LE(16 * i + 4), offset: Number(out.readBigUInt64LE(16 * i + 8)) }));
+  };
+  const session = {
+    host, h, profile, sizes: host.profileSizes(profile),
+    feed(name, bytes) {
+      host.marrowFeed(h, purpose(name), bytes);
+      fed++;
+    },
+    // A refused input is the verdict "not accepted" (KAT-4), and its segment stays.
+    accepts(call) {
+      try {
+        return call() !== false;
+      } catch (e) {
+        if (!isRejection(e)) throw e;
+        fed = 0;
+        return false;
+      }
+    },
+  };
+  try {
+    const members = SCHEMES[algorithm](session, group, test);
+    // KAT-2: each draw takes one segment.
+    const log = draws();
+    if (log.length !== fed) throw new Failed("leftover_draws", undefined, log);
+    return { members };
+  } catch (e) {
+    if (!(e instanceof StatusError)) throw e;
+    if (e.code <= -16 && e.code >= -18) throw new Failed("marrow", undefined, draws()); // KAT-3
+    throw new Failed(e.code === -32 || e.code === -33 ? "fault" : "rejected");
+  } finally {
+    host.sessionFree(h);
+  }
+}
+
+function runKem({ host, h, profile, sizes, feed, accepts }, group, test) {
+  const [c, k] = [Buffer.alloc(sizes.ciphertext), Buffer.alloc(32)];
+  if (group.function === undefined) {
+    const [ek, dk] = [Buffer.alloc(sizes.publicKey), Buffer.alloc(sizes.secretKey)];
+    feed("MlKemD", bytesOf(test, "d"));
+    feed("MlKemZ", bytesOf(test, "z"));
+    host.keygen(h, profile, ek, dk);
+    return { ek, dk };
+  }
+  switch (textOf(group, "function")) {
+    case "encapsulation":
+      feed("MlKemM", bytesOf(test, "m"));
+      host.transfuse(h, profile, bytesOf(test, "ek"), c, k);
+      return { c, k };
+    case "decapsulation":
+      host.absorb(h, profile, bytesOf(test, "dk"), bytesOf(test, "c"), k);
+      return { k };
+    // No export runs a constructor alone, so the operation that begins with it stands for it.
+    case "encapsulationKeyCheck":
+      feed("MlKemM", Buffer.alloc(32));
+      return { testPassed: accepts(() => host.transfuse(h, profile, bytesOf(test, "ek"), c, k)) };
+    case "decapsulationKeyCheck":
+      return { testPassed: accepts(() => host.absorb(h, profile, bytesOf(test, "dk"), c, k)) };
+  }
+}
+
+// The external interface goes through the operations, and the internal one through the trace points, which take the
+// formatted message as it stands.
+function runSignature({ host, h, profile, sizes, feed, accepts }, group, test) {
+  const isMlDsa = profile < 0x0300;
+  if (group.signatureInterface === undefined) {
+    const [pk, sk] = [Buffer.alloc(sizes.publicKey), Buffer.alloc(sizes.secretKey)];
+    for (const [name, member] of isMlDsa ? [["MlDsaXi", "seed"]] : [["SlhSkSeed", "skSeed"], ["SlhSkPrf", "skPrf"], ["SlhPkSeed", "pkSeed"]]) feed(name, bytesOf(test, member));
+    host.keygen(h, profile, pk, sk);
+    return { pk, sk };
+  }
+  const external = textOf(group, "signatureInterface") === "external";
+  const m = bytesOf(test, "message");
+  const point = (id, members, name, size) => {
+    const out = Buffer.alloc(4 + size);
+    host.tracePoint(id, profile, frame(members), out);
+    return unframe([name], out)[name];
+  };
+  if (group.deterministic === undefined) {
+    const [pk, sig] = [bytesOf(test, "pk"), bytesOf(test, "signature")];
+    return {
+      testPassed: accepts(() =>
+        external ? host.verify(h, profile, pk, bytesOf(test, "context"), m, sig) : point(isMlDsa ? 411 : 511, { pk, m, sig }, "valid", 8).equals(u64(1))),
+    };
+  }
+  const sk = bytesOf(test, "sk");
+  const [name, member] = isMlDsa ? ["MlDsaRnd", "rnd"] : ["SlhAddRnd", "additionalRandomness"];
+  const rnd = flagOf(group, "deterministic") ? undefined : bytesOf(test, member);
+  // Deterministic means 32 zero bytes for ML-DSA, and no additional randomness for SLH-DSA.
+  if (!external) return { signature: isMlDsa ? point(410, { sk, m, rnd: rnd ?? Buffer.alloc(32) }, "sig", sizes.signatureMax) : point(510, { sk, m, addrnd: rnd }, "sig", sizes.signatureMax) };
+  const [context, signature] = [bytesOf(test, "context"), Buffer.alloc(sizes.signatureMax)];
+  if (rnd) {
+    feed(name, rnd);
+    host.seal(h, profile, sk, context, m, signature);
+  } else host.sealDeterministic(h, profile, sk, context, m, signature);
+  return { signature };
+}
+
 // The first member that differs from the answer. `path` goes before its name in the report.
 function mismatch(members, answer, path = "") {
   for (const [name, value] of Object.entries(members)) {
-    const offset = typeof value === "number" ? undefined : firstDifference(value, bytesOf(answer, name));
-    if (offset === undefined ? value !== numberOf(answer, name) : offset >= 0) return { reason: "mismatch", member: path + name, offset };
+    const read = { number: numberOf, boolean: flagOf }[typeof value];
+    const offset = read ? undefined : firstDifference(value, bytesOf(answer, name));
+    if (read ? value !== read(answer, name) : offset >= 0) return { reason: "mismatch", member: path + name, offset };
   }
 }
 
@@ -187,7 +307,8 @@ export function kat(args) {
   const full = choice(values, "subset", "pr", "full") === "full";
   const { "parameter-set": only, case: id } = values;
   const set = lockEntry(values.lock ?? "vectors/acvp.lock.json", basename(dir));
-  if (set.mode !== undefined || !Object.hasOwn(HASHES, set.algorithm)) throw new CannotRun(`${set.name} has no mapping in this program`);
+  const [mappings, mapping] = set.mode === undefined ? [HASHES, runHash] : [SCHEMES, runScheme];
+  if (!Object.hasOwn(mappings, set.algorithm)) throw new CannotRun(`${set.name} has no mapping in this program`);
   if (only !== undefined && !set.expected.some((e) => e.profile === only)) throw new CannotRun(`--parameter-set ${only}: not in the lock entry ${set.name}`);
   const withHost = loadModule(values.module);
   const files = ["prompt", "expectedResults"].map((name) => readJson(`${dir}/${name}.json`));
@@ -216,7 +337,7 @@ export function kat(args) {
       if (!answers) throw missing("tgId");
       const answer = listOf(answers, "tests").find((t) => t?.tcId === test.tcId);
       if (!answer) throw missing("tcId");
-      const result = withHost((host) => runHash(host, set.algorithm, group, test));
+      const result = withHost((host) => mapping(host, set.algorithm, group, test));
       return { failure: result ? judge(result, answer) : { reason: "fault" } };
     } catch (e) {
       if (e instanceof Failed) return { failure: e.failure };
