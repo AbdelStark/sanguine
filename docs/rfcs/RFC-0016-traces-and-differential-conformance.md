@@ -330,7 +330,7 @@ namespace by `shrincs.stateful.reduced` and `shrincs.grind.exhausted` of
 | `ntt` | `ntt.*` | Random canonical polynomials through each of the five kernels |
 | `mlkem` | `mlkem.*`, `ntt.3329.*`, `marrow.draws` | Parameter set `case mod 3`: key generation, encapsulation, decapsulation of the ciphertext and of the ciphertext with one seeded byte altered; the K-PKE records of that flow; the first two calls of each sampler; the first forward transform, inverse transform and product of the flow, with `profile` set |
 | `mldsa` | `mldsa.*`, `ntt.8380417.*`, `marrow.draws` | Parameter set `case mod 3`: key generation, signing (seeded `rnd` on even cases, zero `rnd` on odd), verification, verification of an altered signature; kernel records from the first signing iteration, including its first forward and inverse transform |
-| `slhdsa` | `slh.*` | Test-only record `case mod 6`: key generation, signing, verification, altered verification; one record of each kernel point. `m` is the message handed to the internal functions. Cases 0 to 23 are boundary cases: all-zero seeds with the empty message (0 to 5); all-`0xFF` seeds with a 10,000-byte message (6 to 11); the first seeded message whose digest selects leaf 0 (12 to 17) and the last leaf (18 to 23) |
+| `slhdsa` | `slh.*` | Test-only record `case mod 6`: key generation, signing, verification, altered verification; one record of each kernel point. `m` is the message handed to the internal functions. Cases 0 to 23 are boundary cases: all-zero seeds with the empty message (0 to 5); all-`0xFF` seeds with a 10,000-byte message (6 to 11); the first seeded message whose digest selects leaf 0 (12 to 17) and the last leaf (18 to 23). Groups of six cases sign with and without `addrnd` in turn |
 | `shrincs` | `shrincs.*` except the signer point | Profile `SHRINCS`, seeded shape and a depth of at most 8: key generation; one stateful signature at a seeded counter below the leaf count; on every fourth case a stateless signature, alternately without a counter and with a counter equal to the leaf count; verification of each and one altered verification; one record of each kernel point taken from the stateful signature; `shrincs.leaf_select` at the seeded counter, at the leaf count and at one seeded 64-bit value |
 | `signer` | `shrincs.signer.step` | One script of 8 to 24 events over one or two keys ([Signer scripts](#signer-scripts)). The first event of a key is its `enroll`; later events are drawn from all seven kinds, a repeated `enroll` after `lose` included |
 
@@ -364,9 +364,9 @@ because they end the stateful path of a key.
 
 RISK (R-5): these counts are chosen before any timing exists. Resolution: the first differential
 issue of each milestone records measured times and adjusts the plan file; counts are data, not
-part of this RFC's contract. Measured for generation of the four M1 suites with the fixed seeds on
-macOS arm64: 7 s of processor time and 15 MB for `pr`, 108 s and 233 MB for `nightly`. The time of a
-replay is still unknown.
+part of this RFC's contract. Measured for generation of the six suites up to M4 with the fixed
+seeds on macOS arm64: 13 s of processor time and 32 MB for `pr`, 209 s and 453 MB for `nightly`. The
+golden set takes 47 s of processor time. The time of a replay is still unknown.
 
 ### Golden set
 

@@ -3,10 +3,7 @@ import Std.Data.HashMap
 import Sanguine.Hash.Hmac
 import Sanguine.Hash.Sha3
 import Sanguine.Hash.Shake
-import Sanguine.MlDsa.Sign
-import Sanguine.MlKem.Kem
-import Sanguine.SlhDsa.Sign
-import Sanguine.Trace.Record
+import Sanguine.Trace.Points
 
 /-! Known-answer runs over the ACVP files of `vectors/acvp.lock.json`: classification, mappings and report of
 RFC-0017. The classification is written from the rules of that RFC, apart from the one of the Blood harness. -/
@@ -219,9 +216,6 @@ def mlKemEncapDecap : Mapping := fun group test answer => do
   | "decapsulationKeyCheck" => compareKeyCheck answer (MlKem.checkDk p (← getBytes test "dk")) (· matches .decapsKeyHash)
   | _ => throw (unknown "function")
 
-def mlDsaSets : List (String × MlDsa.Params) :=
-  [("ML-DSA-44", .mlDsa44), ("ML-DSA-65", .mlDsa65), ("ML-DSA-87", .mlDsa87)]
-
 def mlDsaKeyGen : Mapping := fun group test answer => do
   let p ← paramsOf mlDsaSets group
   let (pk, sk) ← noFault (MlDsa.keyGenInternal p (← getBytes test "seed"))
@@ -250,11 +244,6 @@ def mlDsaSigVer : Mapping := fun group test answer => do
   let σ ← getBytes test "signature"
   compareVerdict answer ((MlDsa.checkPk p pk).toBool && (MlDsa.checkSig p σ).toBool
     && MlDsa.verifyInternal p pk (← mlDsaMessage group test) σ)
-
-def slhDsaSets : List (String × SlhDsa.Params) :=
-  [("128s", SlhDsa.Params.slhDsa128s), ("128f", .slhDsa128f), ("192s", .slhDsa192s), ("192f", .slhDsa192f),
-    ("256s", .slhDsa256s), ("256f", .slhDsa256f)].flatMap fun (size, set) =>
-      [("SLH-DSA-SHA2-" ++ size, set .sha2), ("SLH-DSA-SHAKE-" ++ size, set .shake)]
 
 def slhDsaKeyGen : Mapping := fun group test answer => do
   let p ← paramsOf slhDsaSets group

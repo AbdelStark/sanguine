@@ -70,6 +70,48 @@ def mlKemScript (s : MlKemSet) : Draw (Except Fault (List Record)) := do
   let index ← below s.params.ctLen
   return mlKemFlow s d z m index (1 + (← below 255)).toUInt8
 
+/-- The length of the message, the message and `rnd` are read in every case, so that both kinds of case read alike. -/
+def mlDsaScript (name : String) (p : MlDsa.Params) (case : Nat) : Draw (Except Fault (List Record)) := do
+  let ξ ← take 32
+  let m ← take (← below 65)
+  let rnd ← take 32
+  let index ← below p.sigLen
+  return mlDsaFlow name p ξ m (if case % 2 = 0 then rnd else ⟨.replicate 32 0⟩) index (1 + (← below 255)).toUInt8
+
+/-- Messages of 16 bytes until one is signed at the wanted position. Each has one chance in 64. -/
+def search (wanted : ByteArray → Bool) : Nat → Draw ByteArray
+  | 0 => take 16
+  | n + 1 => do
+    let m ← take 16
+    if wanted m then return m else search wanted n
+
+/-- Cases 0 to 5 have zero seeds and the empty message, 6 to 11 seeds of `0xff` and a message of 10,000 bytes, 12 to 17
+a message for the first leaf, and 18 to 23 one for the last leaf. The six records of a group agree on `addrnd`. -/
+def slhDsaScript (name : String) (p : SlhDsa.Params) (case : Nat) : Draw (List Record) := do
+  let group := case / 6
+  let seed (random : ByteArray) : ByteArray := match group with
+    | 0 => ⟨.replicate p.n 0⟩
+    | 1 => ⟨.replicate p.n 0xff⟩
+    | _ => random
+  let skSeed := seed (← take p.n)
+  let skPrf := seed (← take p.n)
+  let pkSeed := seed (← take p.n)
+  let addrnd := seed (← take p.n)
+  let addrnd := if group % 2 = 0 then some addrnd else none
+  let index ← below p.sigLen
+  let mask := (1 + (← below 255)).toUInt8
+  let (sk, _) := SlhDsa.keygenInternal p skSeed skPrf pkSeed
+  let position (m : ByteArray) : Nat :=
+    let (_, idxTree, idxLeaf) := slhPosition p sk m addrnd
+    idxTree * 2 ^ p.hp + idxLeaf
+  let m ← match group with
+    | 0 => pure .empty
+    | 1 => take 10000
+    | 2 => search (position · = 0) 10000
+    | 3 => search (position · = 2 ^ p.h - 1) 10000
+    | _ => do take (← below 65)
+  return slhFlow name p skSeed skPrf pkSeed m addrnd index mask
+
 private def scriptKey : Draw ScriptKey := do
   let seed ← take 48
   let shape ← below 2
@@ -108,6 +150,8 @@ def script (suite : String) (case : Nat) : Option (Draw (Except Fault (List Reco
   | "hash" => some (.ok <$> hashScript)
   | "ntt" => some (.ok <$> nttScript)
   | "mlkem" => mlKemSets[case % 3]?.map mlKemScript
+  | "mldsa" => mlDsaSets[case % 3]?.map fun (name, p) => mlDsaScript name p case
+  | "slhdsa" => SlhDsa.toySets[case % 6]?.map fun (name, p) => .ok <$> slhDsaScript name p case
   | "signer" => some (.ok <$> signerScriptDraw)
   | _ => none
 

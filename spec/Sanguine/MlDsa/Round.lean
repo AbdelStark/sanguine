@@ -60,7 +60,7 @@ def useHint (p : Params) (h : Bool) (r : Zq) : Int :=
 /-! `r = r1 * α + r0` with `r0` in its range, around every border of the first two and the last two
 intervals, and the hint recovers the high bits of `r + z` for `z` of norm at most `gamma2`. -/
 
-private def borders (α : Nat) : List Zq :=
+def borders (α : Nat) : List Zq :=
   [0, 1, 2, (8380417 - 1) / α - 1, (8380417 - 1) / α].flatMap fun n =>
     [n * α, n * α + α / 2, n * α + α / 2 + 1, n * α + 8380417 - 1].map (.ofNat 8380417 ·)
 

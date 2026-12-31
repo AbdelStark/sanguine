@@ -11,8 +11,11 @@
   },
   "files": [
     {"path": "hash.ndjson", "suite": "hash", "tier": "pr", "records": 30, "bytes": 17272, "sha256": "2ee689add81082cc259a7482248749b38a1bd204b09b16688fdd62599f9287ad"},
+    {"path": "mldsa.ndjson", "suite": "mldsa", "tier": "pr", "records": 71, "bytes": 673396, "sha256": "f241ddf52842679ca3de56d376f102ece258e8912bbb8befc905026968a2c5fa"},
     {"path": "mlkem.ndjson", "suite": "mlkem", "tier": "pr", "records": 56, "bytes": 182328, "sha256": "332af06b80e29c55c819bd97d7970bce3cf0f3576f1a3e8ae938071adf940a52"},
     {"path": "ntt.ndjson", "suite": "ntt", "tier": "pr", "records": 40, "bytes": 126696, "sha256": "b63e90daa77844c67dd5c64b903f8024d2b13efee5da56f7184690e20545d927"},
-    {"path": "signer.ndjson", "suite": "signer", "tier": "pr", "records": 36, "bytes": 7888, "sha256": "36e3c9b026ad16452762caa4f4730205d01f501b10792ef66132cdf870de9c71"}
+    {"path": "signer.ndjson", "suite": "signer", "tier": "pr", "records": 36, "bytes": 7888, "sha256": "36e3c9b026ad16452762caa4f4730205d01f501b10792ef66132cdf870de9c71"},
+    {"path": "slhdsa-slow.ndjson", "suite": "slhdsa", "tier": "nightly", "records": 44, "bytes": 464592, "sha256": "a491cb372f679074b9e9ef609909e4d42ef4dac3f4d1871d84edb1481abf3114"},
+    {"path": "slhdsa.ndjson", "suite": "slhdsa", "tier": "pr", "records": 134, "bytes": 1094602, "sha256": "0f225444a37ca5fe2c4de8e15ffd72cbf67df05734700f622808a6d55a4f1b55"}
   ]
 }

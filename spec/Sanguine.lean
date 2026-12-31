@@ -29,6 +29,7 @@ import Sanguine.SlhDsa.Fors
 import Sanguine.SlhDsa.Hypertree
 import Sanguine.SlhDsa.Params
 import Sanguine.SlhDsa.Sign
+import Sanguine.SlhDsa.Toy
 import Sanguine.SlhDsa.Tweak
 import Sanguine.SlhDsa.Wots
 import Sanguine.SlhDsa.Xmss
