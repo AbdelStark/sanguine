@@ -35,6 +35,13 @@ priv fn slh_params(profile: str) -> Option<sanguine.slhdsa.Params> {
         "SLH-DSA-SHAKE-256f" => .Some(sanguine.slhdsa.slh_dsa_shake_256f()),
         "SHRINCS" => .Some(sanguine.slhdsa.shrincs_stateless()),
         "ShrincsPlusRef" => sanguine.slhdsa.Params.checked(.Sha2, 16, 5, 8, 16, 9, 6),
+        // The test-only records of RFC-0016. No facade profile has such a name, and their signatures are not SLH-DSA.
+        "TOY-SLH-SHA2-16" => sanguine.slhdsa.Params.checked(.Sha2, 16, 2, 3, 4, 4, 4),
+        "TOY-SLH-SHA2-24" => sanguine.slhdsa.Params.checked(.Sha2, 24, 2, 3, 4, 4, 4),
+        "TOY-SLH-SHA2-32" => sanguine.slhdsa.Params.checked(.Sha2, 32, 2, 3, 4, 4, 4),
+        "TOY-SLH-SHAKE-16" => sanguine.slhdsa.Params.checked(.Shake, 16, 2, 3, 4, 4, 4),
+        "TOY-SLH-SHAKE-24" => sanguine.slhdsa.Params.checked(.Shake, 24, 2, 3, 4, 4, 4),
+        "TOY-SLH-SHAKE-32" => sanguine.slhdsa.Params.checked(.Shake, 32, 2, 3, 4, 4, 4),
         _ => .None,
     }
 }
