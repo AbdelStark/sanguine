@@ -252,7 +252,8 @@ is used when the model's validation refuses an input: `PublicKeyLength`, `Encaps
 `StructureShape`: `shape` selects one of the two `Structure` constructors, and only secret-key
 import raises that variant ([RFC-0006](RFC-0006-assay-rejection-service.md)). A record with a
 `depth` above 255 expects `StructureDepth` too. The constructors take a `u8`, so their type stops
-such a value, and the harness gives the refusal itself.
+such a value, and the harness gives the refusal itself. On Wasm, `sg_keygen_vein` answers `-67`, and the
+host takes that status as this refusal.
 No record expects a `Fault`. `GrindExhausted` needs a digest for which no counter below
 `grind_range` qualifies; no such input is known for the two profile records, and the
 single-attempt record that makes the case reachable is not a trace profile: test
@@ -543,6 +544,8 @@ or `lose` when the record has no counter) and calls `sg_seal_vein`. The store th
 the native binding produces, except that a record without a counter leaves a lost entry here and
 no entry there; the signer answers `Missing` in both cases. Signer scripts run in mode `seal`
 only, as described under [Signer scripts](#signer-scripts); `--signer layer` is a usage error.
+If the module traps inside a script, its session is lost, and the remaining events of the script
+have the outcome `trap` too.
 No export returns the loop-bound constants, so the report has `constants.checked` `false`. This RFC requires of RFC-0018 that
 every export calls the same Blood function as the native binding table. A status that reports an argument outside a
 function's input range is a malformed record (TP-2), as on native. Each transform record goes through

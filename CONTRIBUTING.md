@@ -30,6 +30,8 @@ blood build sanguine.bench.main -o sanguine-bench && (cd bench/host && npm ci --
 node bench/host/run.mjs --target native --plan pr --out bench/out/bench-native.json
 node bench/host/run.mjs --target wasm32 --plan pr --out bench/out/bench-wasm32.json   # needs sanguine.wasm
 (cd bench/host && node --test)                  # needs sanguine-bench, sanguine.wasm and a document in bench/out/
+node tools/wasm-host/check.mjs sanguine.wasm vectors/golden/ --coverage all
+node tools/wasm-host/kat.mjs vectors/shrincs --module sanguine.wasm
 PATH="$PWD/spec/.lake/build/bin:$PATH" tools/vectors lock --tag TAG   # change of the ACVP pin; needs the Lean build
 ```
 

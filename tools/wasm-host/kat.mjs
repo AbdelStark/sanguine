@@ -1,10 +1,13 @@
 #!/usr/bin/env node
 // Runs a directory of official vectors through the Wasm module (RFC-0017).
 // Usage: kat.mjs DIR --module sanguine.wasm [--lock FILE] [--subset pr|full] [--parameter-set NAME] [--case ID] [--report FILE]
+// DIR is a directory of ACVP files, or `vectors/shrincs`, whose manifest is the lock and whose cases have a number.
 // Exit: 0 passed, 1 a failed case or a count that differs from the lock file, 2 could not run.
-import { basename } from "node:path";
+import { basename, join } from "node:path";
+import { readRecords } from "./check.mjs";
 import { CannotRun, choice, firstDifference, loadModule, main, publish, readJson, scan } from "./cli.mjs";
 import { PROFILES, StatusError } from "./sanguine.mjs";
+import { Outcome, PURPOSES, draws, replaySession } from "./session.mjs";
 import { frame, u64, unframe } from "./trace.mjs";
 
 /** A case that fails before its results are compared. */
@@ -133,8 +136,6 @@ function xofRounds(hash, group, seed) {
   return rounds;
 }
 
-// The purposes of a script (RFC-0005) that the vectors use, by code.
-const PURPOSES = [, "MlKemD", "MlKemZ", "MlKemM", "MlDsaXi", "MlDsaRnd", "SlhSkSeed", "SlhSkPrf", "SlhPkSeed", "SlhAddRnd"];
 const purpose = (name) => PURPOSES.indexOf(name);
 
 const SCHEMES = { "ML-KEM": runKem, "ML-DSA": runSignature, "SLH-DSA": runSignature };
@@ -149,11 +150,6 @@ function runScheme(host, algorithm, group, test) {
   host.marrowMode(h, 1);
   host.assayMode(h, 1);
   let fed = 0;
-  const draws = () => {
-    const out = Buffer.alloc(1024);
-    const count = host.marrowLog(h, out) / 16;
-    return Array.from({ length: count }, (_, i) => ({ purpose: PURPOSES[out.readUInt32LE(16 * i)], len: out.readUInt32LE(16 * i + 4), offset: Number(out.readBigUInt64LE(16 * i + 8)) }));
-  };
   const session = {
     host, h, profile, sizes: host.profileSizes(profile),
     feed(name, bytes) {
@@ -174,12 +170,12 @@ function runScheme(host, algorithm, group, test) {
   try {
     const members = SCHEMES[algorithm](session, group, test);
     // KAT-2: each draw takes one segment.
-    const log = draws();
+    const log = draws(host, h);
     if (log.length !== fed) throw new Failed("leftover_draws", undefined, log);
     return { members };
   } catch (e) {
     if (!(e instanceof StatusError)) throw e;
-    if (e.code <= -16 && e.code >= -18) throw new Failed("marrow", undefined, draws()); // KAT-3
+    if (e.code <= -16 && e.code >= -18) throw new Failed("marrow", undefined, draws(host, h)); // KAT-3
     throw new Failed(e.code === -32 || e.code === -33 ? "fault" : "rejected");
   } finally {
     host.sessionFree(h);
@@ -299,6 +295,120 @@ function lockEntry(path, name) {
   });
 }
 
+// The cases of an ACVP directory: the parameter set, the number for `--case`, its members in a report, and the run.
+function* acvpCases(dir, set, withHost) {
+  const [mappings, mapping] = set.mode === undefined ? [HASHES, runHash] : [SCHEMES, runScheme];
+  if (!Object.hasOwn(mappings, set.algorithm)) throw new CannotRun(`${set.name} has no mapping in this program`);
+  const files = ["prompt", "expectedResults"].map((name) => readJson(`${dir}/${name}.json`));
+  // KS-1
+  const differs = files.flatMap((f) => ["algorithm", "mode", "revision"].filter((member) => f?.[member] !== set[member]))[0];
+  const runCase = (group, test, answers) => {
+    if (differs) throw missing(differs);
+    const skip = classify(set.algorithm, set.mode, group, test);
+    if (skip) return { skip };
+    if (!answers) throw missing("tgId");
+    const answer = listOf(answers, "tests").find((t) => t?.tcId === test.tcId);
+    if (!answer) throw missing("tcId");
+    const result = withHost((host) => mapping(host, set.algorithm, group, test));
+    return { failure: result ? judge(result, answer) : { reason: "fault" } };
+  };
+  const [groups, answerGroups] = files.map((f) => listOf(f, "testGroups"));
+  for (const group of groups) {
+    const tgId = numberOf(group, "tgId");
+    const name = typeof group.parameterSet === "string" ? group.parameterSet : set.algorithm;
+    const answers = answerGroups.find((g) => g?.tgId === tgId);
+    for (const test of listOf(group, "tests")) {
+      const tcId = numberOf(test, "tcId");
+      yield { name, number: `${tgId}/${tcId}`, members: { tg_id: tgId, tc_id: tcId }, run: () => runCase(group, test, answers) };
+    }
+  }
+}
+
+// The manifest of `vectors/shrincs` as a lock entry. The files are read next to `dir`, so a copy is a set of its own.
+function veinSet(dir, path, full) {
+  const manifest = readJson(path);
+  if (manifest?.schema !== "sanguine.vectors/v1" || manifest.kind !== "shrincs") throw new CannotRun(`${path}: not a manifest of kind shrincs`);
+  return required(path, () => {
+    const entries = listOf(manifest, "expected").map((e) => ({ profile: textOf(e, "parameter_set"), all: numberOf(e, "in_scope"), pr: numberOf(e, "pull_request") }));
+    const files = listOf(manifest, "files").map((f) => ({ path: join(dir, basename(textOf(f, "path"))), tier: textOf(f, "tier"), records: numberOf(f, "records") }));
+    if (!files.every((f) => ["pr", "nightly"].includes(f.tier))) throw missing("tier");
+    if (!isObject(manifest.source)) throw missing("source");
+    return {
+      name: VEIN, source: manifest.source, files,
+      expected: entries.map((e) => ({ profile: e.profile, in_scope: full ? e.all : e.pr, skipped: Object.fromEntries(SKIPS.map((reason) => [reason, 0])) })),
+      pullRequest: entries.filter((e) => e.pr > 0).map((e) => e.profile),
+      // KG-3: a manifest without one of the profiles cannot pass.
+      complete: VEIN_PROFILES.every((name) => entries.some((e) => e.profile === name)),
+    };
+  });
+}
+
+const VEIN = "shrincs";
+const VEIN_PROFILES = ["SHRINCS", "ShrincsPlusRef"];
+const isObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+
+// The cases of `vectors/shrincs`. A file with another number of records than its entry sets `set.differs`.
+function* veinCases(set, all, withHost) {
+  for (const file of set.files) {
+    if (!all && file.tier !== "pr") continue;
+    const records = [];
+    readRecords(file.path, (r, line) => records.push([r, line]));
+    if (records.length !== file.records) set.differs = true;
+    for (const [r, line] of records) {
+      const run = () => {
+        try {
+          return { failure: runVein(withHost, r) };
+        } catch (e) {
+          if (e instanceof CannotRun) throw new CannotRun(`${file.path}:${line}: ${e.message}`);
+          throw e;
+        }
+      };
+      yield { name: r.profile, number: String(r.case), members: { case: r.case }, run };
+    }
+  }
+}
+
+function runVein(withHost, r) {
+  if (!["shrincs.keygen", "shrincs.sign", "shrincs.verify"].includes(r.point)) throw new CannotRun(`${r.point} is no point of these vectors`);
+  if (!VEIN_PROFILES.includes(r.profile)) throw new CannotRun(`${r.point} does not know the profile ${r.profile}`);
+  let outcome = "completed";
+  let actual;
+  try {
+    actual = withHost((host) => (r.point === "shrincs.verify" ? { valid: veinVerdict(host, r) ? 1 : 0 } : replaySession(host, r)));
+    if (!actual) return { reason: "fault" };
+  } catch (e) {
+    if (!(e instanceof Outcome)) throw e;
+    outcome = e.outcome;
+  }
+  // A record with a refusal has the verdict "not accepted" (KAT-4).
+  if (r.point === "shrincs.verify") return actual.valid === (r.output.valid ?? 0) ? undefined : { reason: "mismatch", member: "valid" };
+  if (outcome === (r.expect ?? "completed")) return actual && mismatchOf(r.output, actual);
+  if (outcome === "completed") return { reason: "mismatch", member: "expect" };
+  if (outcome === "stateful" || outcome === "stateless") return { reason: "mismatch", member: "stateful" };
+  if (outcome === "draws: segments are left") return { reason: "leftover_draws" };
+  if (outcome.startsWith("draws: ")) return { reason: "marrow" };
+  return outcome === "fault" ? { reason: "fault" } : { reason: "rejected", member: outcome };
+}
+
+function mismatchOf(expected, actual) {
+  for (const [name, value] of Object.entries(actual)) {
+    const offset = typeof value === "number" ? undefined : firstDifference(expected[name], value);
+    if (offset === undefined ? value !== expected[name] : offset >= 0) return { reason: "mismatch", member: name, offset };
+  }
+}
+
+function veinVerdict(host, r) {
+  const h = host.sessionNew();
+  try {
+    return host.verify(h, PROFILES[r.profile], r.input.pk, r.input.ctx, r.input.msg, r.input.sig);
+  } catch (e) {
+    if (isRejection(e)) return false;
+    throw e;
+  } finally {
+    host.sessionFree(h);
+  }
+}
+
 export function kat(args) {
   const { operands, values } = scan(args, ["module", "lock", "subset", "parameter-set", "case", "report"]);
   if (operands.length !== 1) throw new CannotRun("expected one directory");
@@ -306,12 +416,10 @@ export function kat(args) {
   const [dir] = operands;
   const full = choice(values, "subset", "pr", "full") === "full";
   const { "parameter-set": only, case: id } = values;
-  const set = lockEntry(values.lock ?? "vectors/acvp.lock.json", basename(dir));
-  const [mappings, mapping] = set.mode === undefined ? [HASHES, runHash] : [SCHEMES, runScheme];
-  if (!Object.hasOwn(mappings, set.algorithm)) throw new CannotRun(`${set.name} has no mapping in this program`);
+  const vein = basename(dir) === VEIN;
+  const set = vein ? veinSet(dir, values.lock ?? join(dir, "manifest.json"), full) : lockEntry(values.lock ?? "vectors/acvp.lock.json", basename(dir));
   if (only !== undefined && !set.expected.some((e) => e.profile === only)) throw new CannotRun(`--parameter-set ${only}: not in the lock entry ${set.name}`);
   const withHost = loadModule(values.module);
-  const files = ["prompt", "expectedResults"].map((name) => readJson(`${dir}/${name}.json`));
 
   const expectedOf = (name) => set.expected.find((e) => e.profile === name);
   const selected = (name) => (only === undefined ? full || set.pullRequest.includes(name) : only === name);
@@ -326,45 +434,29 @@ export function kat(args) {
     if (tallies.length === 0) throw new CannotRun(`the lock entry ${set.name} selects no parameter set`);
   }
 
-  // KS-1
-  const differs = files.flatMap((f) => ["algorithm", "mode", "revision"].filter((member) => f?.[member] !== set[member]))[0];
   const failures = [];
-  const runCase = (group, test, answers) => {
+  const outcomeOf = (run) => {
     try {
-      if (differs) throw missing(differs);
-      const skip = classify(set.algorithm, set.mode, group, test);
-      if (skip) return { skip };
-      if (!answers) throw missing("tgId");
-      const answer = listOf(answers, "tests").find((t) => t?.tcId === test.tcId);
-      if (!answer) throw missing("tcId");
-      const result = withHost((host) => mapping(host, set.algorithm, group, test));
-      return { failure: result ? judge(result, answer) : { reason: "fault" } };
+      return run();
     } catch (e) {
       if (e instanceof Failed) return { failure: e.failure };
       throw e;
     }
   };
   required(dir, () => {
-    const [groups, answerGroups] = files.map((f) => listOf(f, "testGroups"));
-    for (const group of groups) {
-      const tgId = numberOf(group, "tgId");
-      const name = typeof group.parameterSet === "string" ? group.parameterSet : set.algorithm;
+    // A case is looked for in every file.
+    for (const { name, number, members, run } of vein ? veinCases(set, full || id !== undefined, withHost) : acvpCases(dir, set, withHost)) {
       // A parameter set that the lock entry does not name is run and makes the counts differ.
-      if (id === undefined && !selected(name) && (only !== undefined || expectedOf(name))) continue;
-      const answers = answerGroups.find((g) => g?.tgId === tgId);
-      for (const test of listOf(group, "tests")) {
-        const tcId = numberOf(test, "tcId");
-        if (id !== undefined && id !== `${tgId}/${tcId}`) continue;
-        const { skip, failure } = runCase(group, test, answers);
-        const t = tally(name);
-        if (skip) t.skipped[skip]++;
-        else if (!failure) t.passed++;
-        else {
-          t.failed++;
-          const options = `${values.lock === undefined ? "" : ` --lock ${values.lock}`}${full ? " --subset full" : ""}`;
-          const reproduce = `node tools/wasm-host/kat.mjs ${dir} --module ${values.module}${options} --case ${tgId}/${tcId}`;
-          failures.push({ tg_id: tgId, tc_id: tcId, parameter_set: name, ...failure, reproduce });
-        }
+      if (id === undefined ? !selected(name) && (only !== undefined || expectedOf(name)) : id !== number) continue;
+      const { skip, failure } = outcomeOf(run);
+      const t = tally(name);
+      if (skip) t.skipped[skip]++;
+      else if (!failure) t.passed++;
+      else {
+        t.failed++;
+        const options = `${values.lock === undefined ? "" : ` --lock ${values.lock}`}${full ? " --subset full" : ""}`;
+        const reproduce = `node tools/wasm-host/kat.mjs ${dir} --module ${values.module}${options} --case ${number}`;
+        failures.push({ ...members, parameter_set: name, ...failure, reproduce });
       }
     }
   });
@@ -377,9 +469,9 @@ export function kat(args) {
     const e = expectedOf(t.profile);
     return e !== undefined && t.passed + t.failed === e.in_scope && SKIPS.every((reason) => t.skipped[reason] === e.skipped[reason]);
   };
-  const countsMatch = id !== undefined || tallies.every(matches);
+  const countsMatch = id !== undefined || (!set.differs && tallies.every(matches));
   // KG-3
-  const covered = !full || partial || set.expected.every((e) => e.in_scope > 0);
+  const covered = !full || partial || (set.complete ?? true) && set.expected.every((e) => e.in_scope > 0);
   const passed = failures.length === 0 && countsMatch && covered;
   const result = passed ? "pass" : "fail";
   publish({

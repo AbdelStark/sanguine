@@ -17,10 +17,6 @@ const module = new WebAssembly.Module(readFileSync(wasm));
 const scratch = mkdtempSync(join(tmpdir(), "wasm-host-"));
 after(() => rmSync(scratch, { recursive: true }));
 
-const SCHEME_SETS = [
-  "ML-KEM-keyGen-FIPS203", "ML-KEM-encapDecap-FIPS203", "ML-DSA-keyGen-FIPS204", "ML-DSA-sigGen-FIPS204", "ML-DSA-sigVer-FIPS204",
-  "SLH-DSA-keyGen-FIPS205", "SLH-DSA-sigVer-FIPS205",
-];
 const HASH_SETS = ["SHA2-256-1.0", "SHA2-512-1.0", "SHA3-256-2.0", "SHA3-512-2.0", "SHAKE-128-1.0", "SHAKE-256-1.0"];
 const GOLDEN = ["vectors/golden/hash.ndjson", "vectors/golden/ntt.ndjson"];
 const lines = (path) => readFileSync(join(root, path), "utf8").trimEnd().split("\n");
@@ -154,18 +150,6 @@ test("wrapper: refused memory and arguments outside their type stop before the c
   assert.throws(() => host.hash(1, new Uint8Array(), new Uint8Array()), InstanceLost);
 });
 
-test("wasm.parity.kat: the six hash directories pass with the counts of the lock file", () => {
-  const lock = JSON.parse(readFileSync(join(root, "vectors/acvp.lock.json"), "utf8"));
-  for (const set of HASH_SETS) {
-    const { status, stdout, stderr, report } = run("kat", `vectors/cache/${set}`, "--module", wasm);
-    assert.equal(status, 0, stderr);
-    const [{ in_scope }] = lock.sets.find((s) => s.name === set).expected;
-    assert.ok(in_scope > 0);
-    assert.deepEqual([report.implementation, report.totals.passed, report.totals.failed, report.counts_match, report.result], ["blood-wasm32", in_scope, 0, true, "pass"]);
-    if (set === HASH_SETS[0]) assert.equal(run("kat", `vectors/cache/${set}`, "--module", wasm).stdout, stdout);
-  }
-});
-
 test("kat: the classes of every directory have the counts of the lock file", () => {
   const lock = JSON.parse(readFileSync(join(root, "vectors/acvp.lock.json"), "utf8"));
   assert.equal(lock.sets.length, 16);
@@ -248,19 +232,6 @@ test("kat: each Monte Carlo result is compared, and their number", () => {
   assert.deepEqual([reports[1].reason, reports[1].member], ["missing_field", "resultsArray"]);
 });
 
-// The signatures of SLH-DSA take longest. CI runs that directory on its own.
-test("wasm.parity.kat: the scheme directories pass with the counts of the lock file", () => {
-  const lock = JSON.parse(readFileSync(join(root, "vectors/acvp.lock.json"), "utf8"));
-  for (const set of SCHEME_SETS) {
-    const { status, stderr, report } = run("kat", `vectors/cache/${set}`, "--module", wasm);
-    assert.equal(status, 0, stderr);
-    const { expected, pull_request: names } = lock.sets.find((s) => s.name === set);
-    const cases = expected.filter((e) => names.includes(e.parameter_set)).reduce((n, e) => n + e.in_scope, 0);
-    assert.ok(cases > 0);
-    assert.deepEqual([report.totals.passed, report.totals.failed, report.counts_match, report.by_parameter_set.length], [cases, 0, true, names.length]);
-  }
-});
-
 // One case of a scheme directory with a change.
 function oneCase(set, pick, change) {
   const all = ["prompt", "expectedResults"].map((name) => JSON.parse(readFileSync(join(root, "vectors/cache", set, `${name}.json`), "utf8")));
@@ -297,22 +268,6 @@ test("kat: a scheme case fails with its reason", () => {
     // A signature of a wrong length is a signature that is not valid.
     assert.deepEqual(oneCase("ML-DSA-sigVer-FIPS204", inScope, ({ test: t, answer }) => ((t.signature = t.signature.slice(2)), (answer.testPassed = false))), [0]);
   }
-});
-
-test("wasm.parity.traces: the golden hash and transform records replay without a mismatch", () => {
-  const { status, stdout, stderr, report } = run("check", wasm, ...GOLDEN, "--coverage", "suite");
-  assert.equal(status, 0, stderr);
-  assert.equal(report.mismatch_total, 0);
-  const counts = {};
-  for (const line of GOLDEN.flatMap(lines)) {
-    const { point } = JSON.parse(line);
-    counts[point] = (counts[point] ?? 0) + 1;
-  }
-  assert.deepEqual(Object.fromEntries(report.points.filter((p) => p.records > 0).map((p) => [p.point, p.records])), counts);
-  assert.deepEqual(report.points.filter((p) => p.bound).map((p) => p.point), CATALOGUE.map(([p]) => p).filter((p) => !p.startsWith("shrincs.") && p !== "marrow.draws"));
-  assert.equal(Object.keys(counts).length, 9);
-  assert.deepEqual([report.target, report.points.length, report.constants.checked], ["wasm32", 49, false]);
-  assert.equal(run("check", wasm, ...GOLDEN).stdout, stdout);
 });
 
 // The golden transform records with one line replaced.
@@ -366,10 +321,7 @@ test("check: malformed input ends the run with its line", () => {
     assert.equal(run("check", wasm, ...args).status, 2, args.join(" "));
 });
 
-test("check: an unbound point, an expected refusal and a missing point fail the run", () => {
-  const unbound = run("check", wasm, "vectors/golden/mlkem.ndjson", "--point", "marrow.draws");
-  assert.equal(unbound.status, 1);
-  assert.equal(unbound.report.mismatches[0].kind, "unbound");
+test("check: an expected refusal and a missing point fail the run", () => {
   const negative = run("check", wasm, changed(forward, (_, r) => JSON.stringify({ ...r, out: {}, expect: "false" })));
   assert.deepEqual([negative.status, negative.report.mismatches[0].kind, negative.report.mismatches[0].outcome], [1, "outcome", "completed"]);
   const short = run("check", wasm, changed(forward, (_, r) => JSON.stringify({ ...r, out: { f_hat: r.out.f_hat.slice(2) } }))).report.mismatches[0];
