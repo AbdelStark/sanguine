@@ -11,7 +11,7 @@ import { CATALOGUE, SUITES, emits, frame, membersOf, needsProfile, parseRecord, 
 
 // The identifiers of `sg_trace_point`, and for a transform the selectors of `sg_ntt`. The other four points of the
 // catalogue go through a session.
-const POINTS = {
+export const POINTS = {
   "hash.sha256.compress": { id: 101 },
   "hash.sha512.compress": { id: 102 },
   "hash.keccak.f1600": { id: 103 },
@@ -34,7 +34,7 @@ function numbered(first, names) {
 }
 
 // The profiles of a record and the test-only records, which no other export takes.
-const CODES = {
+export const CODES = {
   ...PROFILES,
   "TOY-SLH-SHA2-16": 0x10001,
   "TOY-SLH-SHA2-24": 0x10002,
