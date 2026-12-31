@@ -662,7 +662,9 @@ or use more than 1,024 leaves carry the tag `slow`.
 | `shrincs.scratch.wiped` | As `mlkem.workspace.wiped` of [RFC-0009](RFC-0009-ml-kem.md#testing-strategy), for the cores of key generation and verification and for `sign_leaf`, on the reduced-height record | Every element of every workspace field is zero |
 
 `shrincs.vectors`, `shrincs.verify.sparse_tree` and `shrincs.verify.equivalence` read the vector
-files and run in the conformance harness. Every other test runs under `blood test` in the library
+files and run in the conformance harness: the sparse-tree and the equivalence cases are records of
+`baseline.ndjson`, and `sanguine-harness kat vectors/shrincs` compares their verdicts. The names of the
+four refusals are checked by the harness test `harness.check.shrincs_refusals`. Every other test runs under `blood test` in the library
 package, which has no file capability
 ([RFC-0002](RFC-0002-workspace-layout-and-zero-unsafe-policy.md#capability-sets)): it builds its
 inputs or holds a transcribed record.

@@ -1,0 +1,120 @@
+namespace sanguine.assay.harness
+
+// The runner of `vectors/shrincs` (RFC-0017, "SHRINCS vectors"): trace records, one for each case, with the counts of the
+// manifest. Keys and signatures go through the adapters of the trace replay, and verdicts through the facade.
+
+// KG-3 names the profiles, so that a manifest without one of them cannot pass.
+priv const VEIN_PROFILES: [str; 2] = ["SHRINCS", "ShrincsPlusRef"]
+
+priv struct TraceFile { path: str, pull_request: bool, records: u64 }
+
+priv struct VeinManifest { set: LockEntry, files: Vec<TraceFile> }
+
+// Every `path` is relative to the root of the repository. The files are read next to `dir`, so a copy is a set of its own.
+priv fn vein_manifest(a: Kat, manifest: std.json.Value) -> VeinManifest fails { MissingField } {
+    if text_of(manifest, "schema")? != "sanguine.vectors/v1" || text_of(manifest, "kind")? != "shrincs" { fail MissingField { member: "kind" } }
+    let (expected, pull_request): (Vec<Expected>, Vec<str>) = ([], [])
+    for e in items_of(manifest, "expected")? {
+        let (name, pr) = (text_of(e, "parameter_set")?, number_of(e, "pull_request")?)
+        expected.push(Expected { parameter_set: name.clone(), in_scope: if a.full { number_of(e, "in_scope")? } else { pr }, skipped: [0; 4] })
+        if pr > 0 { pull_request.push(name) }
+    }
+    let files: Vec<TraceFile> = []
+    for f in items_of(manifest, "files")? {
+        let (parts, tier) = (text_of(f, "path")?.split("/"), text_of(f, "tier")?)
+        if tier != "pr" && tier != "nightly" { fail MissingField { member: "tier" } }
+        files.push(TraceFile { path: std.path.join(a.dir, parts[parts.len() - 1]), pull_request: tier == "pr", records: number_of(f, "records")? })
+    }
+    VeinManifest {
+        set: LockEntry { name: "shrincs", source: .Manifest { value: member_of(manifest, "source")?.to_owned() }, algorithm: "SHRINCS", mode: .None, revision: "", expected, pull_request }
+        files
+    }
+}
+
+pub fn kat_vein(a: Kat) -> Checked needs { std.sys.Fs, std.sys.Stdio } fails { CannotRun } {
+    let path = a.lock ?? std.path.join(a.dir, "manifest.json")
+    let manifest = read_json(path)?
+    let VeinManifest { set, files } = try { vein_manifest(a, manifest)? } catch {
+        MissingField { member } => fail CannotRun { message: "$path: no usable member $member" },
+    }
+    let (run, counts_match) = (select(a, set)?, true)
+    for f in files {
+        // A case is looked for in every file.
+        if !(a.full || f.pull_request || a.case.is_some()) { continue }
+        if vein_file(a, set, f.path, mut run)? != f.records { counts_match = false }
+    }
+    if a.case is .Some(id) { if run.tallies.is_empty() { fail CannotRun { message: "--case $id: no such case in ${a.dir}" } } }
+    conclude(a, set, run, counts_match, VEIN_PROFILES.all { p => expected_of(set.expected, p).is_some() })
+}
+
+// Runs the selected records of a file, and returns how many records it has.
+priv fn vein_file(a: Kat, set: LockEntry, file: str, mut run: Run) -> u64 needs { std.sys.Fs, std.sys.Stdio } fails { CannotRun } {
+    let bytes = read_input(file)?
+    let (start, line) = (0u64, 0u64)
+    while start < bytes.len() {
+        line = line + 1
+        let .Some(end) = std.bytes.find_byte_opt(bytes[start..], 10) else { fail CannotRun { message: "$file:$line: the line does not end with a line feed" } }
+        try {
+            let r = parse_record(bytes[start..start + end])?
+            let name = profile_of(r)
+            let chosen = if a.case is .Some(id) { id == "${r.case}" } else { selected(a, set, name) || (a.parameter_set.is_none() && expected_of(set.expected, name).is_none()) }
+            if chosen {
+                let at = tally(mut run, name)
+                if vein_failure(r)? is .Some(failure) {
+                    run.tallies[at].failed += 1
+                    run.failures.push(FailedCase { tg_id: .None, tc_id: r.case, parameter_set: name, failure })
+                } else { run.tallies[at].passed += 1 }
+            }
+        } catch { BadRecord { message } => fail CannotRun { message: "$file:$line: $message" } }
+        start = start + end + 1
+    }
+    line
+}
+
+priv fn vein_failure(r: Record) -> Option<Failure> fails { BadRecord } {
+    match r.point {
+        "shrincs.verify" => {
+            let expected = r.output.any { m => m.0 == "valid" && m.1 == Field.Integer(1) }
+            if vein_verdict(r)? == expected { .None } else { .Some(Failure { reason: "mismatch", member: .Some("valid") }) }
+        },
+        "shrincs.keygen" => replay_failure(r)?,
+        "shrincs.sign" => replay_failure(r)?,
+        _ => fail BadRecord { message: "${r.point} is no point of these vectors" },
+    }
+}
+
+// The difference that the trace replay finds, in the words of this report.
+priv fn replay_failure(r: Record) -> Option<Failure> fails { BadRecord } {
+    let unused: Vec<Result<Found, BadRecord>> = []
+    let .Some(m) = replay_record(shrincs_bindings(), [r.clone()], 0, mut unused)? else { return .None }
+    let outcome = m.outcome ?? ""
+    if outcome.starts_with("draws: ") {
+        if outcome.ends_with(" are left") { return .Some(Failure { reason: "leftover_draws" }) }
+        return .Some(Failure { reason: "marrow", refused_draw: .Some(outcome.replace("draws: ", "")) })
+    }
+    .Some(match outcome {
+        "" => Failure { reason: "mismatch", member: m.member, offset: m.offset },
+        "completed" => Failure { reason: "mismatch", member: .Some("expect") },
+        "stateful" => Failure { reason: "mismatch", member: .Some("stateful") },
+        "stateless" => Failure { reason: "mismatch", member: .Some("stateful") },
+        "fault" => Failure { reason: "fault" },
+        _ => Failure { reason: "rejected", member: .Some(outcome) },
+    })
+}
+
+// The predicate of SH-14. A refusal is the verdict "not accepted" (KAT-4).
+priv fn vein_verdict(r: Record) -> bool fails { BadRecord } {
+    match profile_of(r) {
+        "SHRINCS" => vein_accepts<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>>(r)?,
+        "ShrincsPlusRef" => vein_accepts<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.ShrincsPlusRef>>(r)?,
+        _ => fail unknown_profile(r),
+    }
+}
+
+priv fn vein_accepts<P: sanguine.pulse.Encoding + sanguine.clot.VerifyProfile>(r: Record) -> bool fails { BadRecord } {
+    let (pk, msg, ctx, sig) = (bytes_at(r, "pk")?, bytes_at(r, "msg")?, bytes_at(r, "ctx")?, bytes_at(r, "sig")?)
+    provide { sanguine.assay.Assay.Audit } {
+        try { sanguine.clot.verify(sanguine.pulse.PublicKey.from_bytes<P>(pk)?, msg, sanguine.clot.Context.from_bytes(ctx)?, sanguine.clot.Signature.from_bytes<P>(sig)?) }
+        catch { sanguine.assay.Rejected { .. } => false }
+    }
+}

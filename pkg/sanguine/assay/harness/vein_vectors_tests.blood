@@ -1,0 +1,131 @@
+namespace sanguine.assay.harness
+
+// Synthetic files (VP-2). The records that are not valid have filler bytes, so only three key generations run here.
+fn filler_verify(case: u64, profile: str, rest: str) -> str {
+    "{\"v\":1,\"suite\":\"shrincs\",\"case\":$case,\"point\":\"shrincs.verify\",\"profile\":\"$profile\",\"in\":{\"ctx\":\"\",\"msg\":\"00\",\"pk\":\"${zeros(48)}\",\"sig\":\"${zeros(548)}\"},\"out\":$rest\n"
+}
+
+fn depth_record(case: u64, depth: u64, rest: str) -> str {
+    "{\"v\":1,\"suite\":\"shrincs\",\"case\":$case,\"point\":\"shrincs.keygen\",\"profile\":\"SHRINCS\",\"in\":{\"depth\":$depth,\"seed\":\"${zeros(48)}\",\"shape\":0},\"out\":$rest\n"
+}
+
+const REFUSED: str = "{},\"expect\":\"false\"}"
+
+// `counts`: the profile, all records and those of the tier `pr`. `slow` is the number of records that the manifest gives for the slow file.
+fn vein_setup(counts: Vec<(str, u64, u64)>, fast_text: str, slow_text: str, slow: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let expected: Vec<str> = []
+    for (name, all, pr) in counts { expected.push("{\"parameter_set\":\"$name\",\"in_scope\":$all,\"pull_request\":$pr}") }
+    std.sys.Fs.make_dir_all("d/shrincs")?
+    std.sys.write_text("d/shrincs/manifest.json", "{\"schema\":\"sanguine.vectors/v1\",\"kind\":\"shrincs\",\"source\":{\"commit\":\"c0\"},\"files\":[{\"path\":\"vectors/shrincs/fast.ndjson\",\"tier\":\"pr\",\"records\":2},{\"path\":\"vectors/shrincs/slow.ndjson\",\"tier\":\"nightly\",\"records\":$slow}],\"expected\":[${std.text.join(expected, ",")}]}")?
+    std.sys.write_text("d/shrincs/fast.ndjson", fast_text)?
+    std.sys.write_text("d/shrincs/slow.ndjson", slow_text)?
+}
+
+fn vein_go(line: str) -> (bool, std.json.Value) needs { std.sys.Fs, std.sys.Stdio } fails { CannotRun, std.json.Bad } {
+    let .Kat(a) = parse(line.split(" "))? else { fail CannotRun { message: "not a kat command" } }
+    let checked = kat(a)?
+    (checked.passed, std.json.Value.parse(checked.report.finish())?)
+}
+
+fn cannot_run(line: str) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+    try {
+        let _ = vein_go(line)?
+        false
+    } catch {
+        CannotRun { .. } => true,
+        std.json.Bad { .. } => false,
+    }
+}
+
+// The constructor refuses the signature of the second record, which is one byte short.
+fn fast() -> str { "${filler_verify(0, "SHRINCS", REFUSED)}${filler_verify(1, "SHRINCS", REFUSED).replace("\"sig\":\"00", "\"sig\":\"")}" }
+
+fn slow() -> str { filler_verify(2, "ShrincsPlusRef", REFUSED) }
+
+test "harness.kat.vein: a tier is its files, and its counts are those of the manifest" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        vein_setup([("SHRINCS", 2, 2), ("ShrincsPlusRef", 1, 0)], fast(), slow(), 1)?
+        let (passed, pr) = vein_go("kat d/shrincs")?
+        assert passed && summary(pr)? == (2, 0, 0, true)
+        assert items_of(pr, "by_parameter_set")?.len() == 1
+        assert text_of(member_of(pr, "source")?, "commit")? == "c0"
+        let (passed, full) = vein_go("kat d/shrincs/ --subset full")?
+        assert passed && summary(full)? == (3, 0, 0, true)
+        let (passed, one) = vein_go("kat d/shrincs --subset full --parameter-set ShrincsPlusRef")?
+        assert passed && summary(one)? == (1, 0, 0, true) && flag_of(one, "partial")?
+    }
+}
+
+test "harness.kat.vein.counts: a missing record, a moved record and an unknown profile make the counts differ" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let all = [("SHRINCS", 2u64, 2u64), ("ShrincsPlusRef", 1u64, 0u64)].to_vec()
+        for (fast_text, slow_text) in [
+            (filler_verify(0, "SHRINCS", REFUSED), slow()),
+            // The totals of the profiles are right, the counts of the files are not.
+            (filler_verify(0, "SHRINCS", REFUSED), "${filler_verify(1, "SHRINCS", REFUSED)}${slow()}"),
+        ] {
+            vein_setup(all, fast_text, slow_text, 1)?
+            let (passed, r) = vein_go("kat d/shrincs --subset full")?
+            assert !passed && !flag_of(r, "counts_match")? && summary(r)?.1 == 0
+        }
+        // The manifest does not name the profile of the second record. It runs, unless one profile is selected.
+        vein_setup([("ShrincsPlusRef", 1, 1)], "${slow()}${filler_verify(3, "SHRINCS", REFUSED)}", slow(), 1)?
+        let (passed, r) = vein_go("kat d/shrincs")?
+        assert !passed && summary(r)? == (2, 0, 0, false)
+        let (passed, r) = vein_go("kat d/shrincs --parameter-set ShrincsPlusRef")?
+        assert passed && summary(r)? == (1, 0, 0, true)
+    }
+}
+
+test "harness.kat.profile_without_vectors: a full run needs both profiles" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        // The counts agree in both cases, so only KG-3 fails.
+        for counts in [[("SHRINCS", 2u64, 2u64)].to_vec(), [("SHRINCS", 2u64, 2u64), ("ShrincsPlusRef", 0u64, 0u64)].to_vec()] {
+            vein_setup(counts, fast(), "", 0)?
+            let (passed, r) = vein_go("kat d/shrincs --subset full")?
+            assert !passed && summary(r)? == (2, 0, 0, true) && text_of(r, "result")? == "fail"
+            let (passed, _) = vein_go("kat d/shrincs")?
+            assert passed
+        }
+    }
+}
+
+test "harness.kat.vein.failures: a failure has its reason, and its command line runs that case alone" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let wrong_key = "{\"pk\":\"${zeros(48)}\",\"sk\":\"${zeros(82)}\"}}"
+        for (record, reason, member) in [
+            (filler_verify(1, "SHRINCS", "{\"valid\":1}}"), "mismatch", "valid"),
+            (depth_record(1, 0, wrong_key), "rejected", "StructureDepth"),
+            (depth_record(1, 1, "{},\"expect\":\"StructureDepth\"}"), "mismatch", "expect"),
+            (depth_record(1, 1, wrong_key), "mismatch", "pk"),
+        ] {
+            vein_setup([("SHRINCS", 2, 2), ("ShrincsPlusRef", 1, 0)], "${filler_verify(0, "SHRINCS", REFUSED)}$record", slow(), 1)?
+            let (passed, r) = vein_go("kat d/shrincs --subset full")?
+            assert !passed && summary(r)? == (2, 1, 0, true)
+            let f = items_of(r, "failures")?[0]
+            assert number_of(f, "case")? == 1 && text_of(f, "reason")? == reason && text_of(f, "member")? == member
+            assert f.get_view("tg_id").is_none()
+            let again = text_of(f, "reproduce")?
+            assert again == "sanguine-harness kat d/shrincs --subset full --case 1"
+            let (passed, one) = vein_go(again.replace("sanguine-harness ", ""))?
+            assert !passed && summary(one)? == (0, 1, 0, true)
+            assert text_of(items_of(one, "failures")?[0], "member")? == member
+        }
+    }
+}
+
+test "harness.kat.vein.malformed: a case that is not there and a file that cannot be read end the run" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let all = [("SHRINCS", 2u64, 2u64), ("ShrincsPlusRef", 1u64, 0u64)].to_vec()
+        vein_setup(all, fast(), slow(), 1)?
+        // The slow file is searched too.
+        assert vein_go("kat d/shrincs --case 2")?.0
+        assert cannot_run("kat d/shrincs --case 3")
+        assert cannot_run("kat d/shrincs --parameter-set ML-KEM-512")
+        assert cannot_run("kat d/shrincs --lock d/shrincs/fast.ndjson")
+        for bad in ["{\n", "${fast()}{}", "{\"v\":1,\"suite\":\"hash\",\"case\":0,\"point\":\"hash.keccak.f1600\",\"profile\":\"SHRINCS\",\"in\":{\"state\":\"\"},\"out\":{\"state\":\"\"}}\n"] {
+            vein_setup(all, bad, slow(), 1)?
+            assert cannot_run("kat d/shrincs")
+        }
+    }
+}
