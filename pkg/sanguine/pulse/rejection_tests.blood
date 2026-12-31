@@ -1,22 +1,5 @@
 namespace sanguine.pulse
 
-// Refusals that no engine reports yet. The first byte of the input selects one. A row with a real input replaces each
-// of them when the engine of its scheme has the check.
-@derive(Copy)
-priv struct Refusing {}
-
-impl Encoding for Refusing {
-    fn id() -> ProfileId { ProfileId { code: 0 } }
-    fn sizes() -> Sizes { Sizes { public_key: 1, secret_key: 1, ciphertext: 0, signature_min: 0, signature_max: 0, seed: 0 } }
-    fn check_public(bytes: [u8]) -> Option<sanguine.assay.Rejection> { .None }
-    fn check_secret(bytes: [u8]) -> Option<sanguine.assay.Rejection> {
-        match bytes[0] {
-            0 => .Some(.SecretKeyInconsistent),
-            shape => .Some(.StructureShape { shape }),
-        }
-    }
-}
-
 fn signature<P: Encoding + sanguine.clot.VerifyProfile>(bytes: [u8]) -> Option<sanguine.assay.Rejected> needs { sanguine.assay.Assay } {
     match try sanguine.clot.Signature.from_bytes<P>(bytes) { .Ok(_) => .None, .Err(e) => .Some(e) }
 }
@@ -33,8 +16,8 @@ fn balanced(depth: u8) -> Option<sanguine.assay.Rejected> needs { sanguine.assay
     match try sanguine.clot.Structure.balanced(depth) { .Ok(_) => .None, .Err(e) => .Some(e) }
 }
 
-// The rows of RFC-0006 that a length or a constructor of `clot` decides, then the checks of ML-KEM keys, then one row
-// for each check without an engine.
+// The rows of RFC-0006 that a length or a constructor of `clot` decides, then the checks of ML-KEM keys and of SHRINCS
+// secret keys.
 fn reasons() -> Vec<(sanguine.assay.Class, sanguine.assay.Rejection)> {
     [
         (.Length, .PublicKeyLength { got: 1183, want: 1184 }),
@@ -50,7 +33,10 @@ fn reasons() -> Vec<(sanguine.assay.Class, sanguine.assay.Rejection)> {
         (.Encoding, .DecapsKeyHash),
         (.Encoding, .DecapsKeyHash),
         (.Encoding, .SecretKeyInconsistent),
+        (.Encoding, .SecretKeyInconsistent),
+        (.Encoding, .SecretKeyInconsistent),
         (.Structure, .StructureShape { shape: 2 }),
+        (.Structure, .StructureDepth { shape: 1, depth: 21 }),
     ]
 }
 
@@ -58,6 +44,7 @@ fn reasons() -> Vec<(sanguine.assay.Class, sanguine.assay.Rejection)> {
 fn answers() -> Vec<Option<sanguine.assay.Rejected>> needs { std.test.Asserts, sanguine.assay.Assay } fails { sanguine.Fault } {
     let x = exchange<Profile<TypeA, RhNeg, MlKem>>()?
     let bytes = std.rand.stream_bytes(73, 5778)
+    let sk = shrincs_key(sanguine.shrincs.baseline(), 0, 3)
     [
         public<Profile<TypeA, RhNeg, MlKem>>(bytes[0..1183]),
         secret<Profile<TypeO, RhNeg, MlDsa>>(bytes[0..2561]),
@@ -72,8 +59,12 @@ fn answers() -> Vec<Option<sanguine.assay.Rejected>> needs { std.test.Asserts, s
         // The stored hash, then the embedded key.
         secret<Profile<TypeA, RhNeg, MlKem>>(flipped(x.dk, 2336, 0)),
         secret<Profile<TypeA, RhNeg, MlKem>>(flipped(x.dk, 1152, 0)),
-        secret<Refusing>([0]),
-        secret<Refusing>([2]),
+        // `sl_root`, `sf_root`, and the depth 4 in place of 3.
+        secret<Profile<TypeO, RhNeg, Shrincs>>(flipped(sk, 48, 0)),
+        secret<Profile<TypeO, RhNeg, Shrincs>>(flipped(sk, 66, 0)),
+        secret<Profile<TypeO, RhNeg, Shrincs>>(with_structure(sk, 0, 4)),
+        secret<Profile<TypeO, RhNeg, Shrincs>>(with_structure(sk, 2, 3)),
+        secret<Profile<TypeO, RhNeg, Shrincs>>(with_structure(sk, 1, 21)),
     ]
 }
 
@@ -129,6 +120,15 @@ test "assay.first_failure: a key with two faults is refused once, for the first"
     let two = with_coefficient(with_coefficient(exchange<Profile<TypeA, RhNeg, MlKem>>()?.ek, 9, 3329), 5, 3329)
     provide { sanguine.assay.Assay.Audit } {
         assert public<Profile<TypeA, RhNeg, MlKem>>(two) == refusal(.Encoding, .EncapsKeyModulus { coefficient: 5 })
+        assert sanguine.assay.Assay.AuditControl.count() == 1
+    }
+    let sk = shrincs_key(sanguine.shrincs.baseline(), 0, 3)
+    provide { sanguine.assay.Assay.Audit } {
+        assert secret<Profile<TypeO, RhNeg, Shrincs>>(with_structure(sk, 2, 0)) == refusal(.Structure, .StructureShape { shape: 2 })
+        assert sanguine.assay.Assay.AuditControl.count() == 1
+    }
+    provide { sanguine.assay.Assay.Audit } {
+        assert secret<Profile<TypeO, RhNeg, Shrincs>>(with_structure(flipped(sk, 66, 0), 1, 21)) == refusal(.Structure, .StructureDepth { shape: 1, depth: 21 })
         assert sanguine.assay.Assay.AuditControl.count() == 1
     }
 }

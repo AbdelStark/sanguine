@@ -27,3 +27,27 @@ test "shrincs.workspace.wipe: the sizes follow the record, and the wipe leaves n
         assert before == Vec.filled<bool>(5, false) && after == Vec.filled<bool>(5, true)
     }
 }
+
+test "shrincs.scratch.wiped: key generation, signing and verification leave nothing after the wipe" {
+    let (p, leaf, message, ctx) = (tiny(), Leaf { index: 2, height: 4 }, random(2, 32), random(3, 5))
+    let (_, sk, pk) = generated(p, random(4, 48), 1, 2)
+    let sig = stateful_signature(p, sk, leaf, message, ctx)?
+    for body in 0u64..3 {
+        let w = new_workspace(p, sk[32..48])
+        let (sk_out, pk_out, out) = (same_bytes(82, 0), same_bytes(48, 0), same_bytes(sig.len(), 0))
+        let done = match body {
+            0 => {
+                keygen_body(p, random(4, 48), 1, 2, mut w, mut sk_out, mut pk_out)
+                sk_out == sk && pk_out == pk
+            },
+            1 => (try sign_leaf_body(p, sk, leaf, message, ctx, mut w, mut out)) == .Ok(sig.len()) && out == sig,
+            _ => verify_body(p, pk, message, ctx, sig, mut w),
+        }
+        let before = empty_fields(w)
+        wipe(mut w)
+        let after = empty_fields(w)
+        destroy(move w)
+        // Key generation makes no digest, so it leaves the digits empty.
+        assert done && before == [false, body == 0, false, false, false] && after == Vec.filled<bool>(5, true)
+    }
+}
