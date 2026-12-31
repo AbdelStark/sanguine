@@ -1,0 +1,157 @@
+namespace sanguine.assay.harness
+
+// Adapters of the points `slh.*`. Each checks the lengths and the ranges of its function before the call (TP-2). No
+// private signing kernel has a point (TP-1).
+pub fn slhdsa_bindings() -> Vec<Binding> {
+    [
+        Binding { point: "slh.wots.chain", run: .Record({ r => try { chain_point(r)? } }) },
+        Binding { point: "slh.wots.pkgen", run: .Record({ r => try { wots_pkgen_point(r)? } }) },
+        Binding { point: "slh.wots.pk_from_sig", run: .Record({ r => try { wots_key_point(r)? } }) },
+        Binding { point: "slh.xmss.node", run: .Record({ r => try { xmss_node_point(r)? } }) },
+        Binding { point: "slh.xmss.pk_from_sig", run: .Record({ r => try { xmss_root_point(r)? } }) },
+        Binding { point: "slh.fors.node", run: .Record({ r => try { fors_node_point(r)? } }) },
+        Binding { point: "slh.fors.pk_from_sig", run: .Record({ r => try { fors_key_point(r)? } }) },
+        Binding { point: "slh.ht.verify", run: .Record({ r => try { hypertree_point(r)? } }) },
+        Binding { point: "slh.keygen", run: .Record({ r => try { slh_keygen_point(r)? } }) },
+        Binding { point: "slh.sign", run: .Record({ r => try { slh_sign_point(r)? } }) },
+        Binding { point: "slh.verify", run: .Record({ r => try { slh_verify_point(r)? } }) },
+    ]
+}
+
+// The record of a profile. The two SHRINCS names select the stateless component alone.
+priv fn slh_params(profile: str) -> Option<sanguine.slhdsa.Params> {
+    match profile {
+        "SLH-DSA-SHA2-128s" => .Some(sanguine.slhdsa.slh_dsa_sha2_128s()),
+        "SLH-DSA-SHA2-128f" => .Some(sanguine.slhdsa.slh_dsa_sha2_128f()),
+        "SLH-DSA-SHA2-192s" => .Some(sanguine.slhdsa.slh_dsa_sha2_192s()),
+        "SLH-DSA-SHA2-192f" => .Some(sanguine.slhdsa.slh_dsa_sha2_192f()),
+        "SLH-DSA-SHA2-256s" => .Some(sanguine.slhdsa.slh_dsa_sha2_256s()),
+        "SLH-DSA-SHA2-256f" => .Some(sanguine.slhdsa.slh_dsa_sha2_256f()),
+        "SLH-DSA-SHAKE-128s" => .Some(sanguine.slhdsa.slh_dsa_shake_128s()),
+        "SLH-DSA-SHAKE-128f" => .Some(sanguine.slhdsa.slh_dsa_shake_128f()),
+        "SLH-DSA-SHAKE-192s" => .Some(sanguine.slhdsa.slh_dsa_shake_192s()),
+        "SLH-DSA-SHAKE-192f" => .Some(sanguine.slhdsa.slh_dsa_shake_192f()),
+        "SLH-DSA-SHAKE-256s" => .Some(sanguine.slhdsa.slh_dsa_shake_256s()),
+        "SLH-DSA-SHAKE-256f" => .Some(sanguine.slhdsa.slh_dsa_shake_256f()),
+        "SHRINCS" => .Some(sanguine.slhdsa.shrincs_stateless()),
+        "ShrincsPlusRef" => sanguine.slhdsa.Params.checked(.Sha2, 16, 5, 8, 16, 9, 6),
+        _ => .None,
+    }
+}
+
+priv fn slh_record(r: Record) -> sanguine.slhdsa.Params fails { BadRecord } {
+    let name = profile_of(r)
+    let .Some(p) = slh_params(name) else { fail BadRecord { message: "${r.point} does not know the profile $name" } }
+    p
+}
+
+priv fn address_at(r: Record) -> sanguine.slhdsa.Adrs fails { BadRecord } {
+    let bytes = exactly(r, "adrs", 32)?
+    if bytes[4..8] != [0u8; 4] { fail BadRecord { message: "bytes 4 to 7 of in.adrs are not zero" } }
+    sanguine.slhdsa.Adrs.from_full(bytes)
+}
+
+priv fn below(r: Record, name: str, limit: u64) -> u64 fails { BadRecord } {
+    let n = integer_at(r, name)?
+    if n >= limit { fail BadRecord { message: "in.$name is $n, not below $limit" } }
+    n
+}
+
+// The catalogue writes `true` as an output and `false` as another result.
+priv fn valid_or_false(valid: bool) -> Found { if valid { Found.Members([("valid", Field.Integer(1))]) } else { Found.Outcome("false") } }
+
+priv fn chain_point(r: Record) -> Found fails { BadRecord } {
+    let p = slh_record(r)?
+    let (n, w) = (sanguine.slhdsa.Params.n(p), 1u64 << sanguine.slhdsa.Params.lg_w(p))
+    let i = below(r, "i", w)?
+    let (s, out) = (below(r, "s", w - i)?, Vec.filled<u8>(n, 0u8))
+    sanguine.slhdsa.derand.chain(p, exactly(r, "x", n)?, i, s, exactly(r, "pk_seed", n)?, address_at(r)?, mut out)
+    one_member("y", out)
+}
+
+priv fn wots_pkgen_point(r: Record) -> Found fails { BadRecord } {
+    let p = slh_record(r)?
+    let n = sanguine.slhdsa.Params.n(p)
+    let out = Vec.filled<u8>(n, 0u8)
+    sanguine.slhdsa.derand.wots_pkgen(p, exactly(r, "sk_seed", n)?, exactly(r, "pk_seed", n)?, address_at(r)?, mut out)
+    one_member("pk", out)
+}
+
+priv fn wots_key_point(r: Record) -> Found fails { BadRecord } {
+    let p = slh_record(r)?
+    let n = sanguine.slhdsa.Params.n(p)
+    let out = Vec.filled<u8>(n, 0u8)
+    sanguine.slhdsa.derand.wots_pk_from_sig(p, exactly(r, "sig", n * sanguine.slhdsa.Params.len(p))?, exactly(r, "m", n)?, exactly(r, "pk_seed", n)?, address_at(r)?, mut out)
+    one_member("pk", out)
+}
+
+priv fn xmss_node_point(r: Record) -> Found fails { BadRecord } {
+    let p = slh_record(r)?
+    let (n, hp) = (sanguine.slhdsa.Params.n(p), sanguine.slhdsa.Params.hp(p))
+    let z = below(r, "z", hp + 1)?
+    let (i, out) = (below(r, "i", 1u64 << (hp - z))?, Vec.filled<u8>(n, 0u8))
+    sanguine.slhdsa.derand.xmss_node(p, exactly(r, "sk_seed", n)?, i, z, exactly(r, "pk_seed", n)?, address_at(r)?, mut out)
+    one_member("node", out)
+}
+
+priv fn xmss_len(p: sanguine.slhdsa.Params) -> u64 { sanguine.slhdsa.Params.n(p) * (sanguine.slhdsa.Params.len(p) + sanguine.slhdsa.Params.hp(p)) }
+
+priv fn xmss_root_point(r: Record) -> Found fails { BadRecord } {
+    let p = slh_record(r)?
+    let n = sanguine.slhdsa.Params.n(p)
+    let (idx, out) = (below(r, "idx", 1u64 << sanguine.slhdsa.Params.hp(p))?, Vec.filled<u8>(n, 0u8))
+    sanguine.slhdsa.derand.xmss_pk_from_sig(p, idx, exactly(r, "sig_xmss", xmss_len(p))?, exactly(r, "m", n)?, exactly(r, "pk_seed", n)?, address_at(r)?, mut out)
+    one_member("root", out)
+}
+
+priv fn fors_node_point(r: Record) -> Found fails { BadRecord } {
+    let p = slh_record(r)?
+    let (n, a) = (sanguine.slhdsa.Params.n(p), sanguine.slhdsa.Params.a(p))
+    let z = below(r, "z", a + 1)?
+    let (i, out) = (below(r, "i", sanguine.slhdsa.Params.k(p) << (a - z))?, Vec.filled<u8>(n, 0u8))
+    sanguine.slhdsa.derand.fors_node(p, exactly(r, "sk_seed", n)?, i, z, exactly(r, "pk_seed", n)?, address_at(r)?, mut out)
+    one_member("node", out)
+}
+
+priv fn fors_key_point(r: Record) -> Found fails { BadRecord } {
+    let p = slh_record(r)?
+    let (n, a, k) = (sanguine.slhdsa.Params.n(p), sanguine.slhdsa.Params.a(p), sanguine.slhdsa.Params.k(p))
+    let out = Vec.filled<u8>(n, 0u8)
+    sanguine.slhdsa.derand.fors_pk_from_sig(p, exactly(r, "sig_fors", n * k * (a + 1))?, exactly(r, "md", (k * a + 7) / 8)?, exactly(r, "pk_seed", n)?, address_at(r)?, mut out)
+    one_member("pk", out)
+}
+
+priv fn hypertree_point(r: Record) -> Found fails { BadRecord } {
+    let p = slh_record(r)?
+    let n = sanguine.slhdsa.Params.n(p)
+    let tree = std.bytes.Reader.new(exactly(r, "idx_tree", 8)?)
+    let leaf = below(r, "idx_leaf", 1u64 << sanguine.slhdsa.Params.hp(p))?
+    let sig = exactly(r, "sig_ht", sanguine.slhdsa.Params.d(p) * xmss_len(p))?
+    valid_or_false(sanguine.slhdsa.derand.ht_verify(p, exactly(r, "m", n)?, sig, exactly(r, "pk_seed", n)?, tree.u64_be() ?? 0, leaf, exactly(r, "pk_root", n)?))
+}
+
+priv fn slh_keygen_point(r: Record) -> Found fails { BadRecord } {
+    let p = slh_record(r)?
+    let n = sanguine.slhdsa.Params.n(p)
+    let (sk, pk) = (Vec.filled<u8>(4 * n, 0u8), Vec.filled<u8>(2 * n, 0u8))
+    sanguine.slhdsa.derand.keygen(p, exactly(r, "sk_seed", n)?, exactly(r, "sk_prf", n)?, exactly(r, "pk_seed", n)?, mut sk, mut pk)
+    Found.Members([("sk", Field.Bytes(sk)), ("pk", Field.Bytes(pk))])
+}
+
+// Without `addrnd` the signature is the deterministic one.
+priv fn slh_sign_point(r: Record) -> Found fails { BadRecord } {
+    let p = slh_record(r)?
+    let n = sanguine.slhdsa.Params.n(p)
+    let (sk, m, sig) = (exactly(r, "sk", 4 * n)?, bytes_at(r, "m")?, Vec.filled<u8>(sanguine.slhdsa.Params.sig_len(p), 0u8))
+    if r.input.any({ member => member.0 == "addrnd" }) { sanguine.slhdsa.derand.sign(p, m, sk, .Some(exactly(r, "addrnd", n)?), mut sig) } else { sanguine.slhdsa.derand.sign(p, m, sk, .None, mut sig) }
+    one_member("sig", sig)
+}
+
+// The engine is total, so a wrong length gives `false`. A record that expects a refusal is a question for the facade.
+priv fn slh_verify_point(r: Record) -> Found fails { BadRecord } {
+    let (p, pk, sig) = (slh_record(r)?, bytes_at(r, "pk")?, bytes_at(r, "sig")?)
+    if expects_refusal(r) {
+        if ask_signature_facade(profile_of(r), .Accepts { pk: pk.to_vec(), sig: sig.to_vec() }) is .Some(.Err(name)) { return Found.Outcome(name.clone()) }
+    }
+    valid_or_false(sanguine.slhdsa.derand.verify(p, bytes_at(r, "m")?, sig, pk))
+}

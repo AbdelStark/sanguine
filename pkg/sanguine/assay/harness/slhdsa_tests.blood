@@ -1,0 +1,166 @@
+namespace sanguine.assay.harness
+
+// Members of `in`, by name. An integer is written with `#` after its name.
+fn point_line(point: str, profile: str, input: [(str, str)], more: str) -> str {
+    let members = ""
+    for (name, value) in input {
+        if members != "" { members.push(",") }
+        members.push(if name.ends_with("#") { "\"${name.replace("#", "")}\":$value" } else { "\"$name\":\"$value\"" })
+    }
+    "{\"v\":1,\"suite\":\"slhdsa\",\"case\":0,\"point\":\"$point\",\"profile\":\"$profile\",\"in\":{$members},$more}\n"
+}
+
+fn hex_of(byte: u8, n: u64) -> str { std.enc.hex_str(Vec.filled<u8>(n, byte)) }
+
+// The run of one line: its exit code with the report or the message.
+fn run_line(line: str) -> (u64, str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.write_text("t", line)?
+    try {
+        let .Check(a) = parse("check t --case 0".split(" "))? else { fail CannotRun { message: "not a check command" } }
+        let checked = check(a)?
+        (if checked.passed { 0u64 } else { 1 }, checked.report.finish())
+    } catch { CannotRun { message } => (2, message.clone()) }
+}
+
+// SLH-DSA-SHA2-128f: n 16, d 22, h' 3, a 6, k 33, 35 chains of 16 values.
+fn slh_inputs() -> Vec<(str, Vec<(str, str)>, str)> {
+    let (n, adrs) = (hex_of(7, 16), zeros(32))
+    let (sk, pk) = (("sk_seed", n.clone()), ("pk_seed", n.clone()))
+    let at = ("adrs", adrs)
+    [
+        ("slh.wots.chain", [("i#", "15"), ("s#", "0"), ("x", n.clone()), pk.clone(), at.clone()], "y"),
+        ("slh.wots.pkgen", [sk.clone(), pk.clone(), at.clone()], "pk"),
+        ("slh.wots.pk_from_sig", [("sig", zeros(560)), ("m", n.clone()), pk.clone(), at.clone()], "pk"),
+        ("slh.xmss.node", [("i#", "7"), ("z#", "0"), sk.clone(), pk.clone(), at.clone()], "node"),
+        ("slh.xmss.pk_from_sig", [("idx#", "7"), ("sig_xmss", zeros(608)), ("m", n.clone()), pk.clone(), at.clone()], "root"),
+        ("slh.fors.node", [("i#", "2111"), ("z#", "0"), sk.clone(), pk.clone(), at.clone()], "node"),
+        ("slh.fors.pk_from_sig", [("sig_fors", zeros(3696)), ("md", zeros(25)), pk.clone(), at.clone()], "pk"),
+        ("slh.keygen", [sk.clone(), ("sk_prf", n.clone()), pk.clone()], "sk"),
+        ("slh.sign", [("sk", zeros(64)), ("m", ""), ("addrnd", n.clone())], "sig"),
+        ("slh.ht.verify", [("idx_leaf#", "7"), ("m", n.clone()), ("sig_ht", zeros(13376)), pk.clone(), ("idx_tree", zeros(8)), ("pk_root", n.clone())], ""),
+    ]
+}
+
+fn slh_output(member: str) -> str { if member == "" { "\"expect\":\"false\",\"out\":{}" } else if member == "sk" { "\"out\":{\"sk\":\"\",\"pk\":\"\"}" } else { "\"out\":{\"$member\":\"\"}" } }
+
+test "harness.check.slh_lengths: each member of a wrong length ends the run, and the largest positions do not" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let refused = 0u64
+        for (point, input, member) in slh_inputs() {
+            // The empty output of the record is a mismatch, so the function was called.
+            let (code, report) = run_line(point_line(point, "SLH-DSA-SHA2-128f", input, slh_output(member)))?
+            assert code == if member == "" { 0u64 } else { 1 }
+            assert member == "" || report.contains("\"kind\":\"bytes\",\"member\":\"$member\"")
+            for i in 0..input.len() {
+                let (name, value) = (input[i].0.clone(), input[i].1.clone())
+                if name.ends_with("#") || name == "m" && value == "" { continue }
+                for bad in ["${value[2..]}", "${value}00"] {
+                    let changed = input.clone()
+                    changed[i] = (name.clone(), bad.clone())
+                    let (stop, message) = run_line(point_line(point, "SLH-DSA-SHA2-128f", changed, slh_output(member)))?
+                    assert stop == 2 && message.starts_with("t:1: in.$name has ") && message.ends_with(" bytes, not ${value.len() / 2}")
+                    refused += 1
+                }
+            }
+        }
+        assert refused == 2 * 34
+    }
+}
+
+test "harness.check.slh_ranges: a position outside its range, a used byte of the address and an unknown profile end the run" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let inputs = slh_inputs()
+        for (index, member, value, message) in [
+            (0u64, "i#", "16", "in.i is 16, not below 16"), (0, "s#", "1", "in.s is 1, not below 1"),
+            (3, "i#", "8", "in.i is 8, not below 8"), (3, "z#", "1", "in.i is 7, not below 4"), (3, "z#", "4", "in.z is 4, not below 4"),
+            (4, "idx#", "8", "in.idx is 8, not below 8"),
+            (5, "i#", "2112", "in.i is 2112, not below 2112"), (5, "z#", "1", "in.i is 2111, not below 1056"), (5, "z#", "7", "in.z is 7, not below 7"),
+            (9, "idx_leaf#", "8", "in.idx_leaf is 8, not below 8"),
+            (1, "adrs", "0000000000000001${zeros(24)}", "bytes 4 to 7 of in.adrs are not zero"), (1, "adrs", "0000000001000000${zeros(24)}", "bytes 4 to 7 of in.adrs are not zero"),
+        ] {
+            let (point, input, out) = inputs[index].clone()
+            for i in 0..input.len() { if input[i].0 == member { input[i] = (member.clone(), value.clone()) } }
+            assert run_line(point_line(point, "SLH-DSA-SHA2-128f", input, slh_output(out)))? == (2, "t:1: $message")
+        }
+        for (point, input, out) in inputs {
+            assert run_line(point_line(point, "SLH-DSA-SHA2-129f", input, slh_output(out)))? == (2, "t:1: $point does not know the profile SLH-DSA-SHA2-129f")
+        }
+    }
+}
+
+test "harness.check.slh_flow: key generation, both signatures and verification agree with the engine" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let p = sanguine.slhdsa.slh_dsa_shake_128f()
+        let (a, b, c, m) = (std.rand.stream_bytes(1, 16), std.rand.stream_bytes(2, 16), std.rand.stream_bytes(3, 16), std.rand.stream_bytes(4, 9))
+        let (sk, pk) = (Vec.filled<u8>(64, 0u8), Vec.filled<u8>(32, 0u8))
+        sanguine.slhdsa.derand.keygen(p, a, b, c, mut sk, mut pk)
+        let (sk_hex, pk_hex, m_hex) = (std.enc.hex_str(sk), std.enc.hex_str(pk), std.enc.hex_str(m))
+        let seeds = [("sk_seed", std.enc.hex_str(a)), ("sk_prf", std.enc.hex_str(b)), ("pk_seed", std.enc.hex_str(c))]
+        assert run_line(point_line("slh.keygen", "SLH-DSA-SHAKE-128f", seeds, "\"out\":{\"sk\":\"$sk_hex\",\"pk\":\"$pk_hex\"}"))?.0 == 0
+        let (fixed, hedged) = (Vec.filled<u8>(17088, 0u8), Vec.filled<u8>(17088, 0u8))
+        sanguine.slhdsa.derand.sign(p, m, sk, .None, mut fixed)
+        sanguine.slhdsa.derand.sign(p, m, sk, .Some(a), mut hedged)
+        assert run_line(point_line("slh.sign", "SLH-DSA-SHAKE-128f", [("sk", sk_hex.clone()), ("m", m_hex.clone())], "\"out\":{\"sig\":\"${std.enc.hex_str(fixed)}\"}"))?.0 == 0
+        assert run_line(point_line("slh.sign", "SLH-DSA-SHAKE-128f", [("sk", sk_hex.clone()), ("m", m_hex.clone()), ("addrnd", std.enc.hex_str(a))], "\"out\":{\"sig\":\"${std.enc.hex_str(hedged)}\"}"))?.0 == 0
+        let (sig, valid, not_valid) = (std.enc.hex_str(fixed), "\"out\":{\"valid\":1}", "\"expect\":\"false\",\"out\":{}")
+        for (message, right, wrong) in [(m_hex.clone(), valid.clone(), not_valid.clone()), ("00", not_valid.clone(), valid.clone())] {
+            assert run_line(point_line("slh.verify", "SLH-DSA-SHAKE-128f", [("pk", pk_hex.clone()), ("m", message.clone()), ("sig", sig.clone())], right))?.0 == 0
+            assert run_line(point_line("slh.verify", "SLH-DSA-SHAKE-128f", [("pk", pk_hex.clone()), ("m", message.clone()), ("sig", sig.clone())], wrong))?.0 == 1
+        }
+    }
+}
+
+test "harness.check.slh_refusals: a profile gives the reason of its constructor, and a record without a profile gives false" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        for (profile, pk, sig, expect) in [
+            ("SLH-DSA-SHA2-192s", 47u64, 16224u64, "PublicKeyLength"), ("SLH-DSA-SHA2-192s", 49, 16224, "PublicKeyLength"),
+            ("SLH-DSA-SHA2-192s", 48, 16223, "SignatureLength"), ("SLH-DSA-SHAKE-256f", 64, 49857, "SignatureLength"), ("SLH-DSA-SHA2-192s", 48, 16224, "false"),
+            ("SHRINCS", 32, 5775, "false"), ("SHRINCS", 31, 5776, "false"), ("ShrincsPlusRef", 32, 5023, "false"),
+        ] {
+            let input = [("pk", zeros(pk)), ("m", "00"), ("sig", zeros(sig))]
+            assert run_line(point_line("slh.verify", profile, input, "\"expect\":\"$expect\",\"out\":{}"))?.0 == 0
+            let (code, report) = run_line(point_line("slh.verify", profile, input, "\"expect\":\"ContextLength\",\"out\":{}"))?
+            assert code == 1 && report.contains("\"kind\":\"outcome\",\"outcome\":\"$expect\"")
+            // The engine takes any length.
+            assert run_line(point_line("slh.verify", profile, input, "\"expect\":\"false\",\"out\":{}"))?.0 == 0
+        }
+    }
+}
+
+fn draws_line(profile: str, op: str, draws: str) -> str { point_line("marrow.draws", profile, [("op", op.clone())], "\"out\":{\"draws\":\"$draws\"}") }
+
+@timeout(ms: 180000)
+test "harness.check.draws: an operation makes the draws of its row, and no other script passes" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        // `SK.seed`, `SK.prf` and `PK.seed`, then `addrnd`: a code and a length for each.
+        let (keygen, seal) = ("000000060000001800000007000000180000000800000018", "0000000900000018")
+        for (op, draws) in [("keygen", keygen.clone()), ("seal", seal), ("seal_deterministic", ""), ("verify", "")] {
+            assert run_line(draws_line("SLH-DSA-SHA2-192f", op, draws))?.0 == 0
+            // One draw more is left in the script.
+            let (code, report) = run_line(draws_line("SLH-DSA-SHA2-192f", op, "${draws}0000000900000001"))?
+            assert code == 1 && report.contains("\"kind\":\"outcome\",\"outcome\":\"draws: 1 bytes are left\"")
+        }
+        for (op, draws, outcome) in [
+            ("keygen", "${keygen[..32]}", "24 bytes wanted, 0 left"), ("seal", "", "24 bytes wanted, 0 left"),
+            ("keygen", keygen.replace("00000006", "00000007"), "wanted"), ("seal", "0000000800000018", "wanted"), ("seal", "0000000900000019", "wanted"),
+        ] {
+            let (code, report) = run_line(draws_line("SLH-DSA-SHA2-192f", op, draws))?
+            assert code == 1 && report.contains("\"outcome\":\"draws: ") && report.contains(outcome)
+        }
+        for (profile, op, draws, message) in [
+            ("SLH-DSA-SHA2-192f", "transfuse", "", "SLH-DSA-SHA2-192f has no operation transfuse"), ("SHRINCS", "keygen", keygen.clone(), "marrow.draws does not know the profile SHRINCS"),
+            ("SLH-DSA-SHA2-192f", "seal", "00000009000000", "out.draws has 7 bytes, not 8 for each draw"),
+            ("SLH-DSA-SHA2-192f", "seal", "0000000000000018", "out.draws has the draw 0 of 24 bytes"), ("SLH-DSA-SHA2-192f", "seal", "0000000c00000018", "out.draws has the draw 12 of 24 bytes"),
+            ("SLH-DSA-SHA2-192f", "seal", "00000009ffffffff", "out.draws has the draw 9 of 4294967295 bytes"),
+        ] { assert run_line(draws_line(profile, op, draws))? == (2, "t:1: $message") }
+    }
+}
+
+test "harness.check.draw_codes: a purpose has the code of RFC-0005" {
+    assert PURPOSES.len() == 11
+    assert PURPOSES[0] == .MlKemD && PURPOSES[3] == .MlDsaXi && PURPOSES[5] == .SlhSkSeed && PURPOSES[8] == .SlhAddRnd && PURPOSES[10] == .ShrincsOptRand
+}
+
+test "harness.check.slh_stateless_records: the two SHRINCS names have the sizes of their stateless component" {
+    for (name, len) in [("SHRINCS", 5776u64), ("ShrincsPlusRef", 5024)] { assert slh_params(name) is .Some(p) && sanguine.slhdsa.Params.sig_len(p) == len }
+}

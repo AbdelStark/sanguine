@@ -23,7 +23,8 @@ test "harness.check.detects_flip: one changed digit of an output is found at its
         // Digit 401 is the low half of byte 200.
         let flipped = "${g[..401]}7${g[402..]}"
         std.sys.write_text("t", two(zero, record("ntt", 1, "ntt.3329.forward", "\"f\":\"$f\"", "\"f_hat\":\"$flipped\"")))?
-        let (passed, r) = replay("t --point ntt.3329.forward", kernel_bindings(), [])?
+        let .Check(command) = parse("check t --point ntt.3329.forward".split(" "))? else { fail CannotRun { message: "not a check command" } }
+        let (passed, r) = replay("t --point ntt.3329.forward", bindings(command), [])?
         assert !passed
         assert shown(r, "mismatches")? == r#"[{"file":"t","line":2,"suite":"ntt","case":1,"point":"ntt.3329.forward","kind":"bytes","member":"f_hat","offset":200,"expected_len":512,"actual_len":512,"reproduce":"sanguine-harness check t --case 1 --point ntt.3329.forward"}]"#
         assert execute("check t --point ntt.3329.forward --report r".split(" ")) == 1
