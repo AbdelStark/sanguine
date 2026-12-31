@@ -164,3 +164,17 @@ test "harness.check.draw_codes: a purpose has the code of RFC-0005" {
 test "harness.check.slh_stateless_records: the two SHRINCS names have the sizes of their stateless component" {
     for (name, len) in [("SHRINCS", 5776u64), ("ShrincsPlusRef", 5024)] { assert slh_params(name) is .Some(p) && sanguine.slhdsa.Params.sig_len(p) == len }
 }
+
+test "slhdsa.toy.records: the six test-only records have the values of RFC-0016 and no profile" {
+    for family in ["SHA2", "SHAKE"] {
+        for (n, len, sig) in [(16u64, 35u64, 1552u64), (24, 51, 3096), (32, 67, 5152)] {
+            let name = "TOY-SLH-$family-$n"
+            let .Some(p) = slh_params(name) else { assert false; continue }
+            assert (sanguine.slhdsa.Params.family(p) == .Sha2) == (family == "SHA2") && sanguine.slhdsa.Params.n(p) == n
+            assert sanguine.slhdsa.Params.h(p) == 6 && sanguine.slhdsa.Params.d(p) == 2 && sanguine.slhdsa.Params.hp(p) == 3 && sanguine.slhdsa.Params.a(p) == 4
+            assert sanguine.slhdsa.Params.k(p) == 4 && sanguine.slhdsa.Params.lg_w(p) == 4 && sanguine.slhdsa.Params.m(p) == 4
+            assert sanguine.slhdsa.Params.len(p) == len && sanguine.slhdsa.Params.sig_len(p) == sig
+            assert ask_signature_facade(name, .Accepts { pk: [], sig: [] }).is_none()
+        }
+    }
+}
