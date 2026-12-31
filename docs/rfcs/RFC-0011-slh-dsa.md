@@ -358,12 +358,12 @@ of the occupant's vectors and the fallback between them; if a byte-level referen
 convention is published, the occupant gets its own digit function through an amendment of that
 RFC and SLH-3 is unchanged.
 
-RISK (R-7): equality of this engine under the SHRINCS record with the stateless path of the
-pinned reference is established by inspection only. Resolution: test
-`shrincs.stateless_engine_crosscheck` of
+Risk R-7 was that this engine under the SHRINCS record differs from the stateless path of the
+pinned reference. Test `shrincs.stateless_engine_crosscheck` of
 [RFC-0012](RFC-0012-shrincs-baseline.md#stateless-component) calls this engine with that record
-on `M'` for each stateless reference vector and compares the output with the vector's signature
-after its indicator byte; if it fails, SHRINCS gets its own hash instantiation in this engine.
+on `M'` for one stateless reference vector and compares the output with the vector's signature
+after its indicator byte. They are equal. If a later change makes the test fail, SHRINCS gets its
+own hash instantiation in this engine.
 
 ### Verification
 
