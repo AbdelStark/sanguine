@@ -54,16 +54,24 @@ priv fn mapping_of(set: LockEntry) -> Option<Mapping> {
 
 pub fn kat(a: Kat) -> Checked needs { std.sys.Fs, std.sys.Stdio } fails { CannotRun } {
     require_path(a.dir)?
+    if last_part(a.dir) == .Some("shrincs") { return kat_vein(a)? }
     let set = LockEntry.read(a)?
     let .Some(mapping) = mapping_of(set) else { fail CannotRun { message: "${set.name} has no mapping in this build" } }
     run_kat(a, set, mapping)?
 }
 
-// An entry of the lock file.
+priv fn last_part(dir: str) -> Option<str> {
+    let parts = dir.split("/").filter { part => !part.is_empty() }
+    if parts.is_empty() { .None } else { .Some(parts[parts.len() - 1].clone()) }
+}
+
+// The member `source` of the report. The SHRINCS manifest gives its own.
+pub enum Source { Release { tag: str, commit: str }, Manifest { value: std.json.Value } }
+
+// An entry of the lock file, or the SHRINCS manifest as one.
 pub struct LockEntry {
     name: str
-    tag: str
-    commit: str
+    source: Source
     algorithm: str
     mode: Option<str>
     revision: str
@@ -76,8 +84,7 @@ pub struct Expected { parameter_set: str, in_scope: u64, skipped: [u64; 4] }
 
 pub fn LockEntry.read(a: Kat) -> LockEntry needs { std.sys.Fs, std.sys.Stdio } fails { CannotRun } {
     let path = a.lock ?? "vectors/acvp.lock.json"
-    let parts = a.dir.split("/").filter { part => !part.is_empty() }
-    let name = parts.get(parts.len() - 1) ?? fail CannotRun { message: "${a.dir}: not a vector directory" }
+    let name = last_part(a.dir) ?? fail CannotRun { message: "${a.dir}: not a vector directory" }
     let lock = read_json(path)?
     let entry = try { lock_entry(lock, name)? } catch {
         MissingField { member } => fail CannotRun { message: "$path: the entry $name has no usable member $member" },
@@ -105,8 +112,7 @@ priv fn lock_entry(lock: std.json.Value, name: str) -> Option<LockEntry> fails {
         }
         return .Some(LockEntry {
             name: name.clone()
-            tag: text_of(source, "tag")?
-            commit: text_of(source, "commit")?
+            source: .Release { tag: text_of(source, "tag")?, commit: text_of(source, "commit")? }
             algorithm: text_of(entry, "algorithm")?
             mode: if entry.get_view("mode").is_some() { .Some(text_of(entry, "mode")?) } else { .None }
             revision: text_of(entry, "revision")?
@@ -146,7 +152,8 @@ priv struct Failure {
     refused_draw: Option<str> = .None
 }
 
-priv struct FailedCase { tg_id: u64, tc_id: u64, parameter_set: str, failure: Failure }
+// A case of a trace file has no group.
+priv struct FailedCase { tg_id: Option<u64>, tc_id: u64, parameter_set: str, failure: Failure }
 
 pub fn run_kat(a: Kat, set: LockEntry, mapping: Mapping) -> Checked needs { std.sys.Fs, std.sys.Stdio } fails { CannotRun } {
     let run = select(a, set)?
@@ -157,9 +164,14 @@ pub fn run_kat(a: Kat, set: LockEntry, mapping: Mapping) -> Checked needs { std.
     }
     if a.case is .Some(id) { if run.tallies.is_empty() { fail CannotRun { message: "--case $id: no such case in ${a.dir}" } } }
 
-    let counts_match = a.case.is_some() || run.tallies.all { t => t.matches(set) }
+    conclude(a, set, run, true, true)
+}
+
+// The verdict of a run. `files_match` and `complete` are what the directory adds to KG-2 and KG-3.
+priv fn conclude(a: Kat, set: LockEntry, run: Run, files_match: bool, complete: bool) -> Checked needs { std.sys.Stdio } {
+    let counts_match = a.case.is_some() || (files_match && run.tallies.all { t => t.matches(set) })
     // KG-3: a full run covers every parameter set of the lock entry, and none of them is without cases.
-    let covered = !a.full || a.is_partial() || set.expected.all { e => e.in_scope > 0 }
+    let covered = !a.full || a.is_partial() || (complete && set.expected.all { e => e.in_scope > 0 })
     let passed = run.failures.is_empty() && counts_match && covered
     let report = report(a, set, run, counts_match, passed)
     std.sys.Stdio.eprintln("sanguine-harness: ${set.name}: passed ${run.totals().passed}, failed ${run.totals().failed}, skipped ${run.totals().skipped}, result ${if passed { "pass" } else { "fail" }}")
@@ -169,7 +181,7 @@ pub fn run_kat(a: Kat, set: LockEntry, mapping: Mapping) -> Checked needs { std.
 priv struct Run { tallies: Vec<Tally>, failures: Vec<FailedCase> = [] }
 
 // The index of the counts of a parameter set, added if there are none.
-priv fn Run.tally(mut run: Run, name: str) -> u64 {
+priv fn tally(mut run: Run, name: str) -> u64 {
     if (run.tallies.find_index { t => t.parameter_set == name }) is .Some(i) { return i }
     run.tallies.push(Tally { parameter_set: name.clone() })
     run.tallies.len() - 1
@@ -223,7 +235,7 @@ priv fn run_groups(a: Kat, set: LockEntry, mapping: Mapping, prompt: std.json.Va
         for i in 0..tests.len() {
             let tc_id = number_of(tests[i], "tcId")?
             if a.case is .Some(id) { if id != "$tg_id/$tc_id" { continue } }
-            let at = run.tally(name)
+            let at = tally(mut run, name)
             let result = if differs is .Some(member) {
                 CaseEnd.Failed(Failure { reason: "missing_field", member: .Some(member.clone()) })
             } else {
@@ -237,7 +249,7 @@ priv fn run_groups(a: Kat, set: LockEntry, mapping: Mapping, prompt: std.json.Va
                 .Skipped(reason) => { run.tallies[at].skipped[reason] += 1 }
                 .Failed(failure) => {
                     run.tallies[at].failed += 1
-                    run.failures.push(FailedCase { tg_id, tc_id, parameter_set: name.clone(), failure })
+                    run.failures.push(FailedCase { tg_id: .Some(tg_id), tc_id, parameter_set: name.clone(), failure })
                 }
             }
         }
@@ -332,11 +344,16 @@ priv fn report(a: Kat, set: LockEntry, run: Run, counts_match: bool, passed: boo
     w.field_str("schema", "sanguine.kat-report/v1")
     w.field_str("implementation", "blood-native")
     w.field_str("set", set.name)
-    w.key("source")
-    w.begin_object()
-    w.field_str("tag", set.tag)
-    w.field_str("commit", set.commit)
-    w.end_object()
+    match set.source {
+        .Release { tag, commit } => {
+            w.key("source")
+            w.begin_object()
+            w.field_str("tag", tag)
+            w.field_str("commit", commit)
+            w.end_object()
+        }
+        .Manifest { value } => w.field("source", value)
+    }
     w.field_str("subset", if a.full { "full" } else { "pr" })
     w.field_bool("partial", a.is_partial())
     w.key("totals")
@@ -368,8 +385,10 @@ priv fn report(a: Kat, set: LockEntry, run: Run, counts_match: bool, passed: boo
     w.begin_array()
     for f in run.failures {
         w.begin_object()
-        w.field_u64("tg_id", f.tg_id)
-        w.field_u64("tc_id", f.tc_id)
+        if f.tg_id is .Some(tg_id) {
+            w.field_u64("tg_id", tg_id)
+            w.field_u64("tc_id", f.tc_id)
+        } else { w.field_u64("case", f.tc_id) }
         w.field_str("parameter_set", f.parameter_set)
         w.field_str("reason", f.failure.reason)
         if f.failure.member is .Some(member) { w.field_str("member", member) }
@@ -404,10 +423,10 @@ priv fn write_skips(mut w: std.json.Writer, counts: [u64; 4]) {
 }
 
 // The command line that runs one case again (OB-5).
-priv fn Kat.reproduce(a: Kat, tg_id: u64, tc_id: u64) -> str {
+priv fn Kat.reproduce(a: Kat, tg_id: Option<u64>, tc_id: u64) -> str {
     let line = "sanguine-harness kat ${a.dir}"
     if a.lock is .Some(lock) { line.push(" --lock $lock") }
     if a.full { line.push(" --subset full") }
-    line.push(" --case $tg_id/$tc_id")
+    line.push(if tg_id is .Some(group) { " --case $group/$tc_id" } else { " --case $tc_id" })
     line
 }

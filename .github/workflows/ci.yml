@@ -248,6 +248,7 @@ jobs:
           for set in $sets; do
             ./sanguine-harness kat "vectors/cache/$set" --subset "$SUBSET" --report "reports/$set.json" || status=1
           done
+          ./sanguine-harness kat vectors/shrincs --subset "$SUBSET" --report reports/shrincs.json || status=1
           exit $status
       - name: Checker of the shrincspl.us contract
         if: ${{ !cancelled() }}

@@ -113,8 +113,8 @@ test "harness.check.sign_positions: the counter of a record decides the path, th
 
 test "harness.check.shrincs_refusals: the constructors give the reason of a refused input" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
-        for (pk, ctx, sig, expect) in [(47u64, 0u64, 548u64, "PublicKeyLength"), (48, 256, 548, "ContextLength"), (48, 0, 547, "SignatureLength"), (48, 0, 5778, "SignatureLength"), (48, 0, 548, "false")] {
-            let input = [("pk", zeros(pk)), ("msg", "00"), ("ctx", zeros(ctx)), ("sig", "fe${zeros(sig - 1)}")]
+        for (pk, ctx, sig, expect) in [(47u64, 0u64, 548u64, "PublicKeyLength"), (49, 0, 548, "PublicKeyLength"), (48, 0, 0, "SignatureLength"), (48, 256, 548, "ContextLength"), (48, 0, 547, "SignatureLength"), (48, 0, 5778, "SignatureLength"), (48, 0, 548, "false")] {
+            let input = [("pk", zeros(pk)), ("msg", "00"), ("ctx", zeros(ctx)), ("sig", if sig == 0 { "" } else { "fe${zeros(sig - 1)}" })]
             assert run_line(point_line("shrincs.verify", "SHRINCS", input, "\"expect\":\"$expect\",\"out\":{}"))?.0 == 0
             assert run_line(point_line("shrincs.verify", "SHRINCS", input, "\"expect\":\"StructureDepth\",\"out\":{}"))?.0 == 1
         }
