@@ -2,6 +2,7 @@
 # that the caller chooses. One full name per line. An engine adds its names together with the functions.
 sanguine.shrincs.prf
 sanguine.shrincs.prf_msg_sf
+sanguine.shrincs.fxmss_sign
 sanguine.shrincs.sign_leaf
 sanguine.shrincs.wotsc_sign
 sanguine.shrincs.sign_stateful

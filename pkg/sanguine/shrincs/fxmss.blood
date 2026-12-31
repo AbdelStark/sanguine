@@ -1,0 +1,108 @@
+namespace sanguine.shrincs
+
+// FXMSS, BIP-363 section "FXMSS": the tree over the WOTS+C keys, without recursion (ST-1). The root has the height
+// `tree_height`, so a tree of depth `d` fills the levels from `tree_height - d` up. The functions below the public ones use
+// the cells of one workspace and allocate nothing.
+
+/// `fxmss_node`: the node at `index` and `height` of the tree with this shape and depth. The result is public.
+pub fn fxmss_node(params: Params, sk_seed: [u8], index: u32, height: u8, pk_seed: [u8], shape: u8, depth: u8, mut node: [u8])
+    requires sk_seed.len() == HASH_BYTES && pk_seed.len() == HASH_BYTES && node.len() == HASH_BYTES && is_node(params, shape, depth, Leaf { index, height })
+{
+    let w = new_workspace(params, pk_seed)
+    defer { destroy(move w) }
+    fxmss_node_core(params, sk_seed, Leaf { index, height }, shape, depth, mut w, mut node)
+}
+
+/// `fxmss_pubkey_from_sig`: the root that follows from a signature. False if its counter is not valid for `digest`. Then
+/// `root` stays as it was. All operands are public, and every index is permitted.
+pub fn fxmss_pk_from_sig(params: Params, leaf: Leaf, sig: [u8], digest: [u8], pk_seed: [u8], mut root: [u8]) -> bool
+    requires leaf.height < params.tree_height && sig.len() == fxmss_sig_len(params, leaf) && digest.len() == 32 && pk_seed.len() == HASH_BYTES && root.len() == HASH_BYTES
+{
+    let w = new_workspace(params, pk_seed)
+    defer { destroy(move w) }
+    fxmss_pk_from_sig_core(params, leaf, sig, digest, mut w, mut root)
+}
+
+// The one-time signature and one node for each level below the root.
+priv fn fxmss_sig_len(params: Params, leaf: Leaf) -> u64 { wotsc_sig_len(params) + HASH_BYTES * (params.tree_height - leaf.height).to_u64() }
+
+// Whether the tree has a node at this position. The unbalanced one has only the left spine and its right children.
+priv fn is_node(params: Params, shape: u8, depth: u8, node: Leaf) -> bool {
+    if leaf_count(params, shape, depth) == 0 || node.height > params.tree_height { return false }
+    let level = params.tree_height - node.height
+    level <= depth && (level >= 32 || node.index.to_u64() < 1u64 << level.to_u64()) && (shape == SHAPE_BALANCED || node.index <= 1)
+}
+
+// Whether a node of the tree is a leaf: on the last level, or a right child of the unbalanced spine.
+priv fn is_leaf(params: Params, shape: u8, depth: u8, node: Leaf) -> bool {
+    is_node(params, shape, depth, node) && (params.tree_height - node.height == depth || (shape == SHAPE_UNBALANCED && node.index == 1))
+}
+
+priv fn parent(node: Leaf) -> Leaf { Leaf { index: node.index >> 1, height: node.height + 1 } }
+
+// The leaves below the node come from left to right. The stack holds the roots of the full subtrees that wait for their
+// right neighbour.
+priv fn fxmss_node_core(params: Params, sk_seed: [u8], root: Leaf, shape: u8, depth: u8, mut w: Workspace, mut node: [u8]) {
+    let bottom = params.tree_height - depth
+    let levels = if is_leaf(params, shape, depth, root) { 0 } else { (root.height - bottom).to_u64() }
+    let (count, top) = (if shape == SHAPE_BALANCED { 1u64 << levels } else { levels + 1 }, 0u64)
+    for t in 0..count {
+        let at = if levels == 0 { root }
+            else if shape == SHAPE_BALANCED { Leaf { index: ((root.index.to_u64() << levels) + t).to_u32(), height: bottom } }
+            else if t == 0 { Leaf { index: 0, height: bottom } }
+            else { Leaf { index: 1, height: bottom + t.to_u8() - 1 } }
+        wotsc_pk_gen(params, w.seeded, sk_seed, at, shape, depth, mut w.chains, mut w.scratch, mut w.stack[HASH_BYTES * top..HASH_BYTES * (top + 1)])
+        top = top + 1
+        for _ in 0..merges(shape, t) {
+            top = top - 1
+            at = parent(at)
+            let to = HASH_BYTES * (top - 1)
+            for j in 0..2 * HASH_BYTES { w.scratch[j] = w.stack[to + j] }
+            h(w.seeded, node_address(at, FXMSS_TREE), w.scratch[..2 * HASH_BYTES], mut w.stack[to..to + HASH_BYTES])
+        }
+    }
+    for j in 0..HASH_BYTES { node[j] = w.stack[j] }
+}
+
+// The number of nodes that the leaf `t` of a subtree completes. In the unbalanced shape each leaf but the first is the
+// right child of one. In the balanced shape a node is a right child as long as the bits of `t` are ones.
+priv fn merges(shape: u8, t: u64) -> u64 {
+    if shape == SHAPE_UNBALANCED { return if t == 0 { 0 } else { 1 } }
+    let count = 0u64
+    while (t >> count) & 1 == 1 { count = count + 1 }
+    count
+}
+
+// `fxmss_sign`: the one-time signature at `leaf`, then the authentication path. It signs at the leaf of its caller, so it
+// is private (OT-1). Nothing is written after a fault.
+priv fn fxmss_sign(params: Params, digest: [u8], sk_seed: [u8], leaf: Leaf, shape: u8, depth: u8, mut w: Workspace, mut sig: [u8]) fails { sanguine.Fault }
+    requires is_leaf(params, shape, depth, leaf) && leaf.height < params.tree_height && sig.len() == fxmss_sig_len(params, leaf)
+{
+    let split = wotsc_sig_len(params)
+    wotsc_sign(params, w.seeded, digest, sk_seed, leaf, shape, depth, mut w.indexes, mut w.chains, mut w.scratch, mut sig[..split])?
+    let at = leaf
+    for level in 0..(params.tree_height - leaf.height).to_u64() {
+        let to = split + HASH_BYTES * level
+        fxmss_node_core(params, sk_seed, Leaf { index: at.index ^ 1, height: at.height }, shape, depth, mut w, mut sig[to..to + HASH_BYTES])
+        at = parent(at)
+    }
+}
+
+priv fn fxmss_pk_from_sig_core(params: Params, leaf: Leaf, sig: [u8], digest: [u8], mut w: Workspace, mut root: [u8]) -> bool {
+    let split = wotsc_sig_len(params)
+    if !wotsc_pk_from_sig_core(params, w.seeded, sig[..split], digest, leaf, mut w.indexes, mut w.chains, mut w.scratch, mut w.stack[..HASH_BYTES]) { return false }
+    let at = leaf
+    for level in 0..(params.tree_height - leaf.height).to_u64() {
+        // An even node is the left child.
+        let (left, sibling) = (at.index & 1 == 0, split + HASH_BYTES * level)
+        for j in 0..HASH_BYTES {
+            let (a, b) = (w.stack[j], sig[sibling + j])
+            w.scratch[j] = if left { a } else { b }
+            w.scratch[HASH_BYTES + j] = if left { b } else { a }
+        }
+        at = parent(at)
+        h(w.seeded, node_address(at, FXMSS_TREE), w.scratch[..2 * HASH_BYTES], mut w.stack[..HASH_BYTES])
+    }
+    for j in 0..HASH_BYTES { root[j] = w.stack[j] }
+    true
+}
