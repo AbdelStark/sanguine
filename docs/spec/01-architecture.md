@@ -239,6 +239,7 @@ Every dependency is pinned. "Reason" states why the dependency exists and why th
 | NIST ACVP-Server vectors | tag `v1.1.0.44` (commit `c719d09ba78c58c8a2083f0967c23fafb2e088bc`) | Known-answer tests | Official vectors for FIPS 203, 204, 205 and the hash functions. Fetched, hash-verified, not vendored |
 | BIP-363 draft and reference | `SHRINCS/bips` commit `19e39029f73ff8a1b096ec67798d8d9675955406`, document version 0.2.0 | SHRINCS engine, vectors | Normative definition of SHRINCS; the reference script is vendored for vector generation with its SHA-256 recorded |
 | shrincspl.us contract | `Layr-Labs/shrincs.golf` commit `717265a6f14290c18a60cbd96e591e47cb477032` | Slot occupant parameters, checker constants | Source of the reference parameter set and the verification-cost inequality |
+| ajv | exactly 8.21.0 in `bench/host/package.json`, development only, with a lock file | Benchmark host | Validates `sanguine.bench/v1` documents. It implements JSON Schema draft 2020-12 and needs no install script. Not shipped |
 | Playwright | exact version pinned in `site/package.json`, development only | Browser tests of the playground | Confirms that the Worker and module load in a real browser, that cancellation works and that the accessibility scan passes. Not shipped |
 | GitHub Actions runner | `ubuntu-24.04` | CI | Fixed image label so tool versions change only by an explicit edit |
 
