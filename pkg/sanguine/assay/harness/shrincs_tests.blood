@@ -1,0 +1,196 @@
+namespace sanguine.assay.harness
+
+fn given(members: [(str, str)]) -> str {
+    let out = ""
+    for (name, value) in members {
+        if out != "" { out.push(",") }
+        out.push(if name.ends_with("#") { "\"${name.replace("#", "")}\":$value" } else { "\"$name\":\"$value\"" })
+    }
+    "\"out\":{$out}"
+}
+
+// Case 0 of the point in `vectors/golden/shrincs.ndjson`, from the Lean model.
+test "harness.check.grind_cross: the counter and the digits are those of the model" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let input = [("pk_seed", "01010101010101010101010101010101"), ("digest", "4db1e883028ea8491c78df8fe336d7e19e0c6606f094add97017c2e71e68c81f"), ("index#", "1"), ("height#", "254")]
+        let indexes = "0f0f0a0f060e01020d0d03080604040d020902040a050c060009070a0501040c"
+        for profile in ["SHRINCS", "ShrincsPlusRef"] { assert run_line(point_line("shrincs.wotsc.grind", profile, input, given([("counter#", "12"), ("indexes", indexes.clone())])))?.0 == 0 }
+        for (output, member) in [([("counter#", "13"), ("indexes", indexes.clone())], "counter"), ([("counter#", "12"), ("indexes", "ff${indexes[2..]}")], "indexes")] {
+            let (code, report) = run_line(point_line("shrincs.wotsc.grind", "SHRINCS", input, given(output)))?
+            assert code == 1 && report.contains("\"member\":\"$member\"")
+        }
+    }
+}
+
+test "harness.check.shrincs_ranges: a record outside the contract of its function is malformed" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let (n, d) = (zeros(16), zeros(32))
+        let leaf = [("pk_seed", n.clone()), ("digest", d), ("sig", zeros(514)), ("index#", "0"), ("height#", "254")]
+        // The zero counter is not valid for this digest.
+        assert run_line(point_line("shrincs.wotsc.pk_from_sig", "SHRINCS", leaf, "\"expect\":\"false\",\"out\":{}"))?.0 == 0
+        for (index, value, message) in [
+            (3u64, "4294967296", "in.index is 4294967296, not below 4294967296"), (4, "255", "in.height is 255, not below 255"),
+            (2, zeros(513), "in.sig has 513 bytes, not 514"), (1, zeros(31), "in.digest has 31 bytes, not 32"), (0, zeros(17), "in.pk_seed has 17 bytes, not 16"),
+        ] {
+            let changed = leaf
+            changed[index].1 = value.clone()
+            assert run_line(point_line("shrincs.wotsc.pk_from_sig", "SHRINCS", changed, "\"out\":{\"pk\":\"$n\"}"))? == (2, "t:1: $message")
+        }
+        let path = [("pk_seed", n.clone()), ("digest", zeros(32)), ("sig", zeros(530)), ("index#", "0"), ("height#", "254")]
+        assert run_line(point_line("shrincs.fxmss.pk_from_sig", "SHRINCS", path, "\"expect\":\"false\",\"out\":{}"))?.0 == 0
+        path[4].1 = "253"
+        assert run_line(point_line("shrincs.fxmss.pk_from_sig", "SHRINCS", path, "\"expect\":\"false\",\"out\":{}"))? == (2, "t:1: in.sig has 530 bytes, not 546")
+        for (shape, depth, index, height, message) in [
+            ("2", "1", "0", "255", "in.shape is 2, not below 2"), ("0", "256", "0", "255", "in.depth is 256, not below 256"), ("0", "0", "0", "255", "no structure has the shape 0 and the depth 0"),
+            ("1", "33", "0", "255", "no structure has the shape 1 and the depth 33"), ("1", "2", "0", "252", "in.height is 252, below the leaves"),
+            ("1", "2", "4", "253", "in.index is 4, not below 4"), ("0", "2", "2", "253", "in.index is 2, not below 2"), ("0", "2", "1", "255", "in.index is 1, not below 1"), ("0", "2", "0", "256", "in.height is 256, not below 256"),
+        ] {
+            let input = [("sk_seed", n.clone()), ("pk_seed", n.clone()), ("shape#", shape.clone()), ("depth#", depth.clone()), ("index#", index.clone()), ("height#", height.clone())]
+            assert run_line(point_line("shrincs.fxmss.node", "SHRINCS", input, "\"out\":{\"node\":\"$n\"}"))? == (2, "t:1: $message")
+        }
+        assert run_line(point_line("shrincs.wotsc.pk_from_sig", "ML-DSA-44", leaf, "\"out\":{\"pk\":\"$n\"}"))? == (2, "t:1: shrincs.wotsc.pk_from_sig does not know the profile ML-DSA-44")
+    }
+}
+
+test "harness.check.shrincs_leaf: the selection covers the full range of the counter" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        for (shape, depth, counter, output) in [
+            ("0", "2", "0000000000000000", given([("selected#", "1"), ("index#", "1"), ("height#", "254")])), ("0", "2", "0000000000000002", given([("selected#", "1"), ("index#", "0"), ("height#", "253")])),
+            ("1", "2", "0000000000000003", given([("selected#", "1"), ("index#", "3"), ("height#", "253")])), ("1", "2", "0000000000000004", given([("selected#", "0")])),
+            ("1", "2", "0000000100000000", given([("selected#", "0")])), ("0", "2", "ffffffffffffffff", given([("selected#", "0")])),
+        ] { assert run_line(point_line("shrincs.leaf_select", "SHRINCS", [("shape#", shape.clone()), ("depth#", depth.clone()), ("counter", counter.clone())], output))?.0 == 0 }
+    }
+}
+
+// Three different parts.
+fn small_seed() -> Vec<u8> {
+    let seed = Vec.filled<u8>(48, 9u8)
+    for i in 16..48 { seed[i] = if i < 32 { 10 } else { 11 } }
+    seed
+}
+
+// A key of depth 1, which has two leaves in both shapes.
+fn small_key(params: sanguine.shrincs.Params, shape: u8) -> (Vec<u8>, Vec<u8>) needs { std.test.Asserts } {
+    let (sk, pk) = (Vec.filled<u8>(82, 0u8), Vec.filled<u8>(48, 0u8))
+    assert sanguine.shrincs.derand.keygen(params, small_seed(), shape, 1, mut sk, mut pk)
+    (sk, pk)
+}
+
+fn sign_line(key: str, more: [(str, str)], sig: str, stateful: str) -> str {
+    let input: Vec<(str, str)> = [("sk", key.clone()), ("msg", "0102"), ("ctx", "")]
+    for m in more { input.push(m.clone()) }
+    point_line("shrincs.sign", "SHRINCS", input, given([("sig", sig.clone()), ("stateful#", stateful.clone())]))
+}
+
+@timeout(ms: 180000)
+test "harness.check.sign_positions: the counter of a record decides the path, the reason and the draw" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let (params, message) = (sanguine.shrincs.baseline(), [1u8, 2])
+        let (sk, pk) = small_key(params, 1)
+        let (seeded, random) = (Vec.filled<u8>(5777, 0u8), Vec.filled<u8>(5777, 0u8))
+        let _ = sanguine.shrincs.derand.sign_stateless(params, sk, message, [], sk[32..48], mut seeded)
+        let _ = sanguine.shrincs.derand.sign_stateless(params, sk, message, [], [7u8; 16], mut random)
+        let key = std.enc.hex_str(sk)
+        let (exhausted, missing) = (std.enc.hex_str(seeded), std.enc.hex_str(random))
+        assert run_line(sign_line(key, [("counter#", "2")], exhausted, "0"))?.0 == 0
+        assert run_line(sign_line(key, [], exhausted, "0"))?.0 == 0
+        assert run_line(sign_line(key, [("opt_rand", hex_of(7, 16))], missing, "0"))?.0 == 0
+        assert run_line(sign_line(key, [("opt_rand", hex_of(8, 16))], missing, "0"))?.0 == 1
+        // The signature at a counter has no other source than the facade, so the engine judges the one of the report.
+        let record = parse_record(std.bytes.of_str(sign_line(key, [("counter#", "1")], "", "1").trim_end()))?
+        let .Members { values } = vein_sign_point(record)? else { assert false; return }
+        assert values[0].1 is .Bytes(sig) && sig.len() == 548 && sanguine.shrincs.derand.verify(params, pk, message, [], sig)
+        for (more, stateful, outcome) in [([("counter#", "0")], "0", "stateful"), ([("counter#", "2")], "1", "stateless")] {
+            let (code, report) = run_line(sign_line(key, more, exhausted, stateful))?
+            assert code == 1 && report.contains("\"kind\":\"outcome\",\"outcome\":\"$outcome\"")
+        }
+        // Import checks the roots.
+        let damaged = sign_line(key, [], exhausted, "0").replace(key, "${key[..162]}${if key.ends_with("00") { "01" } else { "00" }}")
+        let (code, report) = run_line(damaged)?
+        assert code == 1 && report.contains("\"outcome\":\"SecretKeyInconsistent\"")
+    }
+}
+
+test "harness.check.shrincs_refusals: the constructors give the reason of a refused input" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        for (pk, ctx, sig, expect) in [(47u64, 0u64, 548u64, "PublicKeyLength"), (48, 256, 548, "ContextLength"), (48, 0, 547, "SignatureLength"), (48, 0, 5778, "SignatureLength"), (48, 0, 548, "false")] {
+            let input = [("pk", zeros(pk)), ("msg", "00"), ("ctx", zeros(ctx)), ("sig", "fe${zeros(sig - 1)}")]
+            assert run_line(point_line("shrincs.verify", "SHRINCS", input, "\"expect\":\"$expect\",\"out\":{}"))?.0 == 0
+            assert run_line(point_line("shrincs.verify", "SHRINCS", input, "\"expect\":\"StructureDepth\",\"out\":{}"))?.0 == 1
+        }
+        for (shape, depth) in [("0", "0"), ("0", "256"), ("0", "257"), ("1", "0"), ("1", "21"), ("1", "33")] {
+            assert run_line(point_line("shrincs.keygen", "SHRINCS", [("seed", zeros(48)), ("shape#", shape.clone()), ("depth#", depth.clone())], "\"expect\":\"StructureDepth\",\"out\":{}"))?.0 == 0
+        }
+    }
+}
+
+test "harness.check.shrincs_keygen: the facade gives the pair of the engine, for both profiles" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        for (profile, params, shape) in [("SHRINCS", sanguine.shrincs.baseline(), 0u8), ("SHRINCS", sanguine.shrincs.baseline(), 1), ("ShrincsPlusRef", sanguine.shrincs.plus_ref(), 1)] {
+            let (sk, pk) = small_key(params, shape)
+            let (sk, pk) = (std.enc.hex_str(sk), std.enc.hex_str(pk))
+            let input = [("seed", std.enc.hex_str(small_seed())), ("shape#", "$shape"), ("depth#", "1")]
+            assert run_line(point_line("shrincs.keygen", profile, input, given([("pk", pk.clone()), ("sk", sk.clone())])))?.0 == 0
+            assert run_line(point_line("shrincs.keygen", profile, input, given([("pk", "00${pk[2..]}"), ("sk", sk)])))?.0 == 1
+        }
+    }
+}
+
+@timeout(ms: 180000)
+test "trace.marrow.draws: each operation makes the draws of its row" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        for (profile, op, draws) in [
+            ("ML-KEM-512", "keygen", "00000001000000200000000200000020"), ("ML-KEM-512", "transfuse", "0000000300000020"), ("ML-KEM-512", "absorb", ""),
+            ("ML-DSA-44", "keygen", "0000000400000020"), ("ML-DSA-44", "seal", "0000000500000020"), ("ML-DSA-44", "seal_deterministic", ""), ("ML-DSA-44", "verify", ""),
+            ("SHRINCS", "keygen_vein", "0000000a00000030"), ("SHRINCS", "seal_vein_stateful", ""), ("SHRINCS", "seal_vein_stateless", "0000000b00000010"),
+            ("ShrincsPlusRef", "keygen_vein", "0000000a00000030"), ("ShrincsPlusRef", "seal_vein_stateful", ""), ("ShrincsPlusRef", "seal_vein_stateless", "0000000b00000010"),
+        ] {
+            assert run_line(draws_line(profile, op, draws))?.0 == 0
+            // One draw more is left in the script.
+            if profile != "ShrincsPlusRef" { assert run_line(draws_line(profile, op, "${draws}0000000b00000001"))?.0 == 1 }
+        }
+    }
+}
+
+fn smallest_members(list: str) -> str {
+    let out = ""
+    for m in members_of(list) {
+        if m.optional { continue }
+        if out != "" { out.push(",") }
+        out.push("\"${m.name}\":${match m.kind { .Integer => "0", .Bytes => "\"\"", .Token { words } => "\"${words[0]}\"" }}")
+    }
+    out
+}
+
+// The record with the smallest members of a point.
+fn smallest(case: u64, point: str, input: str, output: str) -> str {
+    let suite = SUITES.find_index { s => emits(s, point) } ?? 0
+    "{\"v\":1,\"suite\":\"${SUITES[suite]}\",\"case\":$case,\"point\":\"$point\",\"profile\":\"P\",\"in\":{${smallest_members(input)}},\"out\":{${smallest_members(output)}}}\n"
+}
+
+// A stand-in that gives what the record expects.
+fn as_expected(r: Record) -> Result<Found, BadRecord> { .Ok(Found.Members(r.output.clone())) }
+
+test "harness.check.coverage_zero: with coverage all, the one point without a record fails the run" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let bound: Vec<Binding> = []
+        for p in CATALOGUE { bound.push(Binding { point: p.0.clone(), run: .Record(as_expected) }) }
+        for (left_out, missing) in [("", "[]"), ("mlkem.sample_cbd", "[\"mlkem.sample_cbd\"]")] {
+            let text = ""
+            for i in 0..CATALOGUE.len() { if CATALOGUE[i].0 != left_out { text.push(smallest(i, CATALOGUE[i].0, CATALOGUE[i].1, CATALOGUE[i].2)) } }
+            std.sys.write_text("t", text)?
+            let (passed, r) = replay("t --coverage all", bound, [])?
+            assert passed == (left_out == "") && number_of(r, "mismatch_total")? == 0
+            assert shown(r, "coverage")? == "{\"mode\":\"all\",\"missing\":$missing}"
+        }
+    }
+}
+
+test "harness.check.all_bound: every point of the catalogue has one binding, in both modes" {
+    for mode in ["seal", "layer"] {
+        let .Check(a) = parse("check t --signer $mode".split(" "))? else { fail CannotRun { message: "not a check command" } }
+        let bound = bindings(a)
+        assert bound.len() == CATALOGUE.len()
+        for p in CATALOGUE { assert bound.any { b => b.point == p.0 } }
+    }
+}

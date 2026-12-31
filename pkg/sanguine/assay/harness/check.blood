@@ -16,14 +16,14 @@ pub enum Adapter {
 }
 
 // The functions behind the trace points, and the Blood counterparts of the constants of a golden manifest (LM-2).
-// Mode `seal` of the signer scripts has no binding yet, and nothing falls back to mode `layer`.
 priv fn bindings(a: Check) -> Vec<Binding> {
     let out = kernel_bindings()
     out.append_move(mlkem_bindings())
     out.append_move(mldsa_bindings())
     out.append_move(slhdsa_bindings())
     out.push(draws_binding())
-    if a.layer { out.push(layer_binding()) }
+    out.append_move(shrincs_bindings())
+    out.push(if a.layer { layer_binding() } else { seal_binding() })
     out
 }
 
