@@ -7,12 +7,13 @@ import { cpus } from 'node:os'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import { gzipSync } from 'node:zlib'
 import { caseFigures, median, runFigures } from './stats.mjs'
 import { violations } from './validate.mjs'
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url))
 const REPEATS = 5
-const USAGE = 'usage: run.mjs --target native --plan pr|full --out FILE [--bin FILE]'
+const USAGE = 'usage: run.mjs --target native|wasm32 --plan pr|full --out FILE [--bin FILE] [--wasm FILE]'
 
 export const catalogue = JSON.parse(readFileSync(new URL('../cases.json', import.meta.url), 'utf8'))
 
@@ -61,17 +62,17 @@ function runCase(command, item, repeat) {
   return record
 }
 
-function caseEntry({ id, group, profile, class: name, experimental }, records) {
+function caseEntry(target, { id, group, profile, class: name, experimental }, records) {
   const runs = records.map((record) => runFigures(record.samples_ns))
-  const middle = (field) => (records.some((record) => record[field] === null) ? null : median(records.map((record) => record[field])))
+  const figure = (field, of) => (records.some((record) => record[field] === null) ? null : of(records.map((record) => record[field])))
   return {
     id, group, profile, class: name, experimental, ...catalogue.classes[name], ...caseFigures(runs), runs,
     memory: {
-      heap_bytes_per_op: middle('heap_bytes_per_op'),
-      peak_rss_bytes: middle('peak_rss_bytes'),
-      linear_memory_bytes: null,
+      heap_bytes_per_op: figure('heap_bytes_per_op', median),
+      peak_rss_bytes: figure('peak_rss_bytes', median),
+      linear_memory_bytes: figure('linear_memory_bytes', (sizes) => Math.max(...sizes)),
       stack_peak_bytes: null,
-      stack_peak_reason: 'not measured on native',
+      stack_peak_reason: target === 'native' ? 'not measured on native' : 'method pending (OQ-2)',
     },
     sizes: records[0].sizes,
     fixture_digest: createHash('sha256').update(records[0].output_hex).digest('hex'),
@@ -85,13 +86,15 @@ function ask(program, args) {
   return child.stdout.split('\n')[0]
 }
 
-function machine(started) {
+/** The `runner` object. The compiler and the linker belong to the module, so a native document has neither. */
+export function machine(target, started) {
+  const tool = (name) => (target === 'wasm32' && process.env[name]) || null
   return {
     commit: ask('git', ['rev-parse', 'HEAD']),
     blood: ask('blood', ['--version']).split(' ')[1],
     node: process.version,
-    clang: null,
-    wasm_ld: null,
+    clang: tool('BENCH_CLANG'),
+    wasm_ld: tool('BENCH_WASM_LD'),
     os: process.platform,
     arch: process.arch,
     cpu_model: cpus()[0]?.model ?? null,
@@ -100,29 +103,38 @@ function machine(started) {
   }
 }
 
+function moduleFigures(file) {
+  const bytes = readFileSync(file)
+  return { bytes: bytes.length, gzip_bytes: gzipSync(bytes, { level: 9 }).length, sha256: createHash('sha256').update(bytes).digest('hex') }
+}
+
 function options(args) {
   let values
   try {
     const string = { type: 'string' }
-    ;({ values } = parseArgs({ args, options: { target: string, plan: string, out: string, bin: string } }))
+    ;({ values } = parseArgs({ args, options: { target: string, plan: string, out: string, bin: string, wasm: string } }))
   } catch (error) {
     throw new Stop(2, `${error.message}\n${USAGE}`)
   }
-  if (values.target !== 'native' || !['pr', 'full'].includes(values.plan) || !values.out) throw new Stop(2, USAGE)
+  // The file of the other target would have no effect.
+  if (!(values.target === 'native' ? values.wasm === undefined : values.target === 'wasm32' && values.bin === undefined)) throw new Stop(2, USAGE)
+  if (!['pr', 'full'].includes(values.plan) || !values.out) throw new Stop(2, USAGE)
   return values
 }
 
 function run(args) {
-  const { target, plan, out, bin = `${ROOT}sanguine-bench` } = options(args)
+  const { target, plan, out, bin = `${ROOT}sanguine-bench`, wasm = `${ROOT}sanguine.wasm` } = options(args)
   // A run that fails leaves no document of an earlier one behind.
   rmSync(out, { force: true })
-  const runner = machine(new Date())
+  const runner = machine(target, new Date())
+  const module = target === 'wasm32' ? moduleFigures(wasm) : null
+  const command = target === 'wasm32' ? [process.execPath, fileURLToPath(new URL('case.mjs', import.meta.url)), '--wasm', resolve(wasm)] : [resolve(bin)]
   const cases = catalogue.cases.filter((item) => plan === 'full' || item.pr)
   const records = new Map(cases.map((item) => [item.id, []]))
   const failures = new Set()
   for (let repeat = 1; repeat <= REPEATS; repeat += 1) {
     for (const item of cases) {
-      const record = runCase([resolve(bin)], item, repeat)
+      const record = runCase(command, item, repeat)
       const earlier = records.get(item.id)
       for (const line of wrongSizes(item, record.sizes)) failures.add(line)
       if (earlier.length > 0 && earlier[0].output_hex !== record.output_hex) failures.add(`${item.id}: the output of repeat ${repeat} differs from the first`)
@@ -131,7 +143,7 @@ function run(args) {
     console.log(`repeat ${repeat} of ${REPEATS}: ${cases.length} cases`)
   }
   if (failures.size > 0) throw new Stop(1, [...failures].join('\n'))
-  const document = { schema: 'sanguine.bench/v1', target, plan, repeats: REPEATS, runner, module: null, cases: cases.map((item) => caseEntry(item, records.get(item.id))) }
+  const document = { schema: 'sanguine.bench/v1', target, plan, repeats: REPEATS, runner, module, cases: cases.map((item) => caseEntry(target, item, records.get(item.id))) }
   const invalid = violations(document)
   if (invalid.length > 0) throw new Stop(2, `the document is not valid:\n${invalid.join('\n')}`)
   mkdirSync(dirname(resolve(out)), { recursive: true })

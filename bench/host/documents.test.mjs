@@ -1,7 +1,9 @@
 // The checks of the documents that `run.mjs` left in `bench/out/`.
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { test } from 'node:test'
+import { gzipSync } from 'node:zlib'
 import { catalogue, wrongSizes } from './run.mjs'
 import { violations } from './validate.mjs'
 
@@ -21,4 +23,18 @@ test('bench.schema', () => {
 test('bench.sizes', () => {
   assert.notEqual(documents.length, 0, 'bench/out/ has no document; run bench/host/run.mjs first')
   for (const [name, document] of documents) for (const item of document.cases) assert.deepEqual(wrongSizes(item, item.sizes), [], name)
+})
+
+test('a document has the module and the memory figures of its target', () => {
+  const module = readFileSync(new URL('../../sanguine.wasm', import.meta.url))
+  for (const [name, document] of documents) {
+    const native = document.target === 'native'
+    const figures = { bytes: module.length, gzip_bytes: gzipSync(module, { level: 9 }).length, sha256: createHash('sha256').update(module).digest('hex') }
+    assert.deepEqual(document.module, native ? null : figures, name)
+    for (const { id, memory } of document.cases) {
+      const { heap_bytes_per_op: heap, peak_rss_bytes: peak, linear_memory_bytes: linear } = memory
+      assert.deepEqual([heap !== null, linear !== null, peak !== null && !native], [native, !native, false], `${name}: ${id}`)
+      assert.equal(memory.stack_peak_reason, native ? 'not measured on native' : 'method pending (OQ-2)')
+    }
+  }
 })

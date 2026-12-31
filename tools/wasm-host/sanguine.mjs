@@ -77,6 +77,11 @@ export class Sanguine {
     return { publicKey, secretKey, ciphertext, signatureMin, signatureMax, seed };
   }
 
+  /** The size of the linear memory in bytes. It only grows. */
+  get memoryBytes() {
+    return this.#sg.memory.buffer.byteLength;
+  }
+
   sessionNew() {
     const handle = BigInt.asUintN(64, this.#enter("sg_session_new"));
     if (handle === 0n) throw new Error("sg_session_new gave no session");
