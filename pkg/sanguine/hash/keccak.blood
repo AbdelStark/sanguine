@@ -29,9 +29,9 @@ priv const PI_CYCLE: [u64; 24] = [
 
 // Keccak-f[1600] (FIPS 202 section 3.4) in place. Lane `(x, y)` is element `x + 5y`.
 pub fn keccak_f1600(mut state: [u64; 25]) {
+    let c: [u64; 5] = [0; 5]
     for round in 0u64..24 {
         // theta
-        let c: [u64; 5] = [0; 5]
         for x in 0u64..5 { c[x] = state[x] ^ state[x + 5] ^ state[x + 10] ^ state[x + 15] ^ state[x + 20] }
         for x in 0u64..5 {
             let d = c[if x == 0 { 4 } else { x - 1 }] ^ c[if x == 4 { 0 } else { x + 1 }].rotate_left(1)
@@ -59,4 +59,6 @@ pub fn keccak_f1600(mut state: [u64; 25]) {
         // iota
         state[0] ^= KECCAK_RC[round]
     }
+    // The parities of the last round are a linear function of the state before it.
+    sanguine.dialysis.scrub_u64(mut c)
 }

@@ -171,6 +171,7 @@ fn Members.number(m: Members, i: u64) -> u64 {
 
 fn is_polynomial(b: [u8]) -> bool {
     let c = [0i32; 256]
+    defer { sanguine.dialysis.scrub_i32(mut c) }
     read_8380417(b, mut c)
 }
 

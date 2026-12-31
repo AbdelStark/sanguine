@@ -434,6 +434,8 @@ Assumption WA-A1: `VeinState.Volatile` is a deterministic function of its operat
 
 - ML-KEM, ML-DSA and SLH-DSA secret keys, shared secrets and replay segments cross as bytes in
   host-allocated buffers. The module wipes the cells it owns (LN-2); it cannot wipe host buffers.
+  In replay mode `Marrow.KatReplay` copies the script and does not wipe its copy (KR-6 of
+  [RFC-0005](RFC-0005-marrow-entropy-service.md)), so a script must hold test data only.
   The wrapper zero-fills them before `blood_free` (H-5).
 - A copy in a JavaScript typed array is managed by the garbage collector and cannot be wiped
   reliably. A trap skips cleanup (NT-3).
