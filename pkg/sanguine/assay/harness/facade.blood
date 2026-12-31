@@ -17,6 +17,9 @@ priv fn ask_facade(profile: str, question: Question) -> Option<Result<Vec<(sangu
         "ML-KEM-512" => .Some(kem_facade<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.MlKem>>(question)),
         "ML-KEM-768" => .Some(kem_facade<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlKem>>(question)),
         "ML-KEM-1024" => .Some(kem_facade<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.MlKem>>(question)),
+        "ML-DSA-44" => .Some(signature_facade<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(question)),
+        "ML-DSA-65" => .Some(signature_facade<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(question)),
+        "ML-DSA-87" => .Some(signature_facade<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(question)),
         "SLH-DSA-SHA2-128s" => .Some(signature_facade<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S>>(question)),
         "SLH-DSA-SHA2-128f" => .Some(signature_facade<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F>>(question)),
         "SLH-DSA-SHA2-192s" => .Some(signature_facade<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S>>(question)),
@@ -80,7 +83,7 @@ priv fn drained() -> str needs { sanguine.assay.Assay.AuditControl } {
     if log.len() == 1 { "${log[0]}".split(" ")[0].replace("Rejection.", "") } else { "refusals: ${log.len()}" }
 }
 
-// The key, the message and the signature are fillers: SLH-DSA takes any bytes of the right length for them.
+// The secret key comes from the derivation, which draws nothing. The public key and the signature are fillers.
 priv fn signature_draws<P: sanguine.pulse.Encoding + sanguine.pulse.Scheme + sanguine.clot.SigProfile + sanguine.clot.VerifyProfile>(op: str, script: Vec<(sanguine.marrow.Purpose, u64)>) -> Result<Vec<(sanguine.marrow.Purpose, u64)>, str> {
     let s = sanguine.pulse.Encoding.sizes<P>()
     provide { sanguine.marrow.Marrow.KatReplay, sanguine.assay.Assay.Strict } {
@@ -95,7 +98,9 @@ priv fn signature_draws<P: sanguine.pulse.Encoding + sanguine.pulse.Scheme + san
                 let _ = sanguine.clot.verify(pk, [1, 2, 3], sanguine.clot.Context.empty(), sig)
             },
             _ => {
-                let sk = sanguine.pulse.SecretKey.from_bytes<P>(Vec.filled<u8>(s.secret_key, 0x5au8))?
+                let (sk_bytes, pk_bytes) = (Vec.filled<u8>(s.secret_key, 0u8), Vec.filled<u8>(s.public_key, 0u8))
+                sanguine.pulse.Scheme.derive<P>(Vec.filled<u8>(s.seed, 0x5au8), mut sk_bytes, mut pk_bytes)?
+                let sk = sanguine.pulse.SecretKey.from_bytes<P>(sk_bytes)?
                 defer { sanguine.pulse.SecretKey.retire(move sk) }
                 let _ = if op == "seal" { sanguine.clot.seal(sk, [1, 2, 3], sanguine.clot.Context.empty())? } else { sanguine.clot.seal_deterministic(sk, [1, 2, 3], sanguine.clot.Context.empty())? }
             },

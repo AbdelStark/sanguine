@@ -1,0 +1,136 @@
+namespace sanguine.assay.harness
+
+// Adapters of the points `mldsa.*`. Each checks its operands before the call (TP-2). A record that expects a refusal
+// is a question for the constructors of the facade.
+pub fn mldsa_bindings() -> Vec<Binding> {
+    [
+        Binding { point: "mldsa.expand_a", run: .Record({ r => try { expand_a_point(r)? } }) },
+        Binding { point: "mldsa.expand_s", run: .Record({ r => try { expand_s_point(r)? } }) },
+        Binding { point: "mldsa.expand_mask", run: .Record({ r => try { expand_mask_point(r)? } }) },
+        Binding { point: "mldsa.sample_in_ball", run: .Record({ r => try { sample_in_ball_point(r)? } }) },
+        Binding { point: "mldsa.power2round", run: .Record({ r => try { power2round_point(r)? } }) },
+        Binding { point: "mldsa.decompose", run: .Record({ r => try { decompose_point(r)? } }) },
+        Binding { point: "mldsa.make_hint", run: .Record({ r => try { make_hint_point(r)? } }) },
+        Binding { point: "mldsa.use_hint", run: .Record({ r => try { use_hint_point(r)? } }) },
+        Binding { point: "mldsa.keygen", run: .Record({ r => try { mldsa_keygen_point(r)? } }) },
+        Binding { point: "mldsa.sign", run: .Record({ r => try { mldsa_sign_point(r)? } }) },
+        Binding { point: "mldsa.verify", run: .Record({ r => try { mldsa_verify_point(r)? } }) },
+    ]
+}
+
+// A parameter record with the numbers of FIPS 204 Table 1 that size the members. The library keeps its own private.
+@derive(Copy)
+priv struct MlDsaSet { p: sanguine.mldsa.Params, k: u64, l: u64, c_tilde: u64 }
+
+priv fn mldsa_set(r: Record) -> MlDsaSet fails { BadRecord } {
+    let name = profile_of(r)
+    match name {
+        "ML-DSA-44" => MlDsaSet { p: sanguine.mldsa.ml_dsa_44(), k: 4, l: 4, c_tilde: 32 },
+        "ML-DSA-65" => MlDsaSet { p: sanguine.mldsa.ml_dsa_65(), k: 6, l: 5, c_tilde: 48 },
+        "ML-DSA-87" => MlDsaSet { p: sanguine.mldsa.ml_dsa_87(), k: 8, l: 7, c_tilde: 64 },
+        _ => fail BadRecord { message: "${r.point} does not know the profile $name" },
+    }
+}
+
+priv fn polys(n: u64) -> Vec<i32> { Vec.filled<i32>(256 * n, 0i32) }
+
+// One polynomial of canonical residues.
+priv fn poly_8380417(r: Record, name: str) -> Vec<i32> fails { BadRecord } {
+    let (words, p) = (std.bytes.Reader.new(exactly(r, name, 1024)?), polys(1))
+    for i in 0..256 { p[i] = words.i32_le() ?? 0 }
+    if !sanguine.ntt.is_canonical_8380417(p) { fail BadRecord { message: "in.$name has a coefficient outside 0 to 8380416" } }
+    p
+}
+
+// The members, or the name of what no record expects: a fault, or a coefficient that is not canonical.
+priv fn found_polys(fault: bool, members: Vec<(str, Vec<i32>)>) -> Found {
+    if fault { return Found.Outcome("fault") }
+    let out: Vec<(str, Field)> = []
+    for (name, p) in members {
+        let bytes: Vec<u8> = []
+        for x in p {
+            if x < 0 || x > 8380416 { return Found.Outcome("noncanonical") }
+            bytes.push_u32_le(x.to_u32())
+        }
+        out.push((name.clone(), Field.Bytes(bytes)))
+    }
+    Found.Members(out)
+}
+
+priv fn expand_a_point(r: Record) -> Found fails { BadRecord } {
+    let set = mldsa_set(r)?
+    let a_hat = polys(set.k * set.l)
+    let fault = (try sanguine.mldsa.derand.expand_a(set.p, exactly(r, "rho", 32)?, mut a_hat)) is .Err(_)
+    found_polys(fault, [("a_hat", a_hat)])
+}
+
+priv fn expand_s_point(r: Record) -> Found fails { BadRecord } {
+    let set = mldsa_set(r)?
+    let (s1, s2) = (polys(set.l), polys(set.k))
+    let fault = (try sanguine.mldsa.derand.expand_s(set.p, exactly(r, "rho_prime", 64)?, mut s1, mut s2)) is .Err(_)
+    found_polys(fault, [("s1", s1), ("s2", s2)])
+}
+
+priv fn expand_mask_point(r: Record) -> Found fails { BadRecord } {
+    let set = mldsa_set(r)?
+    // The counter of each polynomial has two bytes.
+    let (kappa, y) = (below(r, "kappa", 65537 - set.l)?, polys(set.l))
+    sanguine.mldsa.derand.expand_mask(set.p, exactly(r, "rho_pp", 64)?, kappa, mut y)
+    found_polys(false, [("y", y)])
+}
+
+priv fn sample_in_ball_point(r: Record) -> Found fails { BadRecord } {
+    let (set, c) = (mldsa_set(r)?, polys(1))
+    let fault = (try sanguine.mldsa.derand.sample_in_ball(set.p, exactly(r, "c_tilde", set.c_tilde)?, mut c)) is .Err(_)
+    found_polys(fault, [("c", c)])
+}
+
+priv fn power2round_point(r: Record) -> Found fails { BadRecord } {
+    let (t1, t0) = (polys(1), polys(1))
+    sanguine.mldsa.derand.power2round(poly_8380417(r, "t")?, mut t1, mut t0)
+    found_polys(false, [("t1", t1), ("t0", t0)])
+}
+
+priv fn decompose_point(r: Record) -> Found fails { BadRecord } {
+    let (set, r1, r0) = (mldsa_set(r)?, polys(1), polys(1))
+    sanguine.mldsa.derand.decompose(set.p, poly_8380417(r, "r")?, mut r1, mut r0)
+    found_polys(false, [("r1", r1), ("r0", r0)])
+}
+
+// The number of ones that the function returns has no member in the record.
+priv fn make_hint_point(r: Record) -> Found fails { BadRecord } {
+    let (set, h) = (mldsa_set(r)?, Vec.filled<u8>(256, 0u8))
+    let _ = sanguine.mldsa.derand.make_hint(set.p, poly_8380417(r, "z")?, poly_8380417(r, "r")?, mut h)
+    one_member("h", h)
+}
+
+priv fn use_hint_point(r: Record) -> Found fails { BadRecord } {
+    let (set, h, r1) = (mldsa_set(r)?, exactly(r, "h", 256)?, polys(1))
+    if h.any({ bit => bit > 1 }) { fail BadRecord { message: "in.h has a byte that is not 0 or 1" } }
+    sanguine.mldsa.derand.use_hint(set.p, h, poly_8380417(r, "r")?, mut r1)
+    found_polys(false, [("r1", r1)])
+}
+
+priv fn mldsa_keygen_point(r: Record) -> Found fails { BadRecord } {
+    let p = mldsa_set(r)?.p
+    let (pk, sk) = (Vec.filled<u8>(sanguine.mldsa.Params.pk_len(p), 0u8), Vec.filled<u8>(sanguine.mldsa.Params.sk_len(p), 0u8))
+    let fault = (try sanguine.mldsa.derand.keygen(p, exactly(r, "xi", 32)?, mut pk, mut sk)) is .Err(_)
+    members_unless(fault, [("pk", Field.Bytes(pk)), ("sk", Field.Bytes(sk))])
+}
+
+priv fn mldsa_sign_point(r: Record) -> Found fails { BadRecord } {
+    let p = mldsa_set(r)?.p
+    let (sk, m, rnd) = (exactly(r, "sk", sanguine.mldsa.Params.sk_len(p))?, bytes_at(r, "m")?, exactly(r, "rnd", 32)?)
+    let sig = Vec.filled<u8>(sanguine.mldsa.Params.sig_len(p), 0u8)
+    let fault = (try sanguine.mldsa.derand.sign(p, sk, m, rnd, mut sig)) is .Err(_)
+    members_unless(fault, [("sig", Field.Bytes(sig))])
+}
+
+// The engine is total, so a wrong length gives `false` unless the record expects a refusal.
+priv fn mldsa_verify_point(r: Record) -> Found fails { BadRecord } {
+    let (p, pk, sig) = (mldsa_set(r)?.p, bytes_at(r, "pk")?, bytes_at(r, "sig")?)
+    if expects_refusal(r) {
+        if ask_facade(profile_of(r), .Signature { pk: pk.to_vec(), sig: sig.to_vec() }) is .Some(.Err(name)) { return Found.Outcome(name.clone()) }
+    }
+    valid_or_false(sanguine.mldsa.derand.verify(p, pk, bytes_at(r, "m")?, sig))
+}

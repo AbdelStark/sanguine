@@ -280,7 +280,7 @@ jobs:
       - run: blood --frozen build sanguine.assay.harness.main -o sanguine-harness
       - name: Replay
         run: |
-          time ./sanguine-harness check vectors/golden/{hash,ntt,mlkem,slhdsa}.ndjson traces/{hash,ntt,mlkem,slhdsa}.*.ndjson \
+          time ./sanguine-harness check vectors/golden/{hash,ntt,mlkem,mldsa,slhdsa}.ndjson traces/{hash,ntt,mlkem,mldsa,slhdsa}.*.ndjson \
             --tier "$TIER" --coverage suite --report diff-report.json
       - name: Replay the signer scripts on the state layer
         if: ${{ !cancelled() }}

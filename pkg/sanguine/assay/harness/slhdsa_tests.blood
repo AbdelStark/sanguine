@@ -2,7 +2,7 @@ namespace sanguine.assay.harness
 
 // Members of `in`, by name. An integer is written with `#` after its name.
 fn point_line(point: str, profile: str, input: [(str, str)], more: str) -> str {
-    let suite = if point.starts_with("mlkem.") { "mlkem" } else { "slhdsa" }
+    let suite = if point.starts_with("mlkem.") { "mlkem" } else if point.starts_with("mldsa.") { "mldsa" } else { "slhdsa" }
     let members = ""
     for (name, value) in input {
         if members != "" { members.push(",") }
