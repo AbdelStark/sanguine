@@ -30,6 +30,23 @@ priv fn sign_stateless_core(params: Params, sk: [u8], message: [u8], ctx: [u8], 
     len
 }
 
+// `shrincs_verify`. Every value is public. The test of the length comes first, so every slice after it is in range, and
+// nothing here can trap (SH-15).
+priv fn verify_core(params: Params, pk: [u8], message: [u8], ctx: [u8], sig: [u8]) -> bool {
+    if sig.len() == 0 || pk.len() != 48 || ctx.len() > 255 || signature_len(params, sig[0]) != .Some(sig.len()) { return false }
+    let (indicator, pk_seed, sl_root, sf_root) = (sig[0], pk[..16], pk[16..32], pk[32..])
+    if indicator == params.tree_height { return sanguine.slhdsa.derand.verify(params.stateless, bind_root(ctx, sf_root, message), sig[1..], pk[..32]) }
+    let (at, index, depth) = (1 + HASH_BYTES + index_len(params, indicator), 0u32, params.tree_height - indicator)
+    for b in sig[1 + HASH_BYTES..at] { index = (index << 8) | b.to_u32() }
+    // From `index_bits` on every index is permitted, and the shift would be too wide.
+    if depth < params.index_bits && index >= 1u32 << depth.to_u32() { return false }
+    let (leaf, digest, root) = (Leaf { index, height: indicator }, [0u8; 32], [0u8; 16])
+    h_msg_sf(sig[1..1 + HASH_BYTES], pk_seed, sf_root, leaf, bind_root(ctx, sl_root, message), mut digest)
+    let w = new_workspace(params, pk_seed)
+    defer { destroy(move w) }
+    fxmss_pk_from_sig_core(params, leaf, sig[at..], digest, mut w, mut root) && root == sf_root
+}
+
 namespace sanguine.shrincs.derand
 
 /// `shrincs_keygen` for the seed `sk_seed || sk_prf || pk_seed`. False, with nothing written, for a structure that the
@@ -40,3 +57,7 @@ pub fn keygen(params: sanguine.shrincs.Params, seed: [u8], shape: u8, depth: u8,
 /// reference takes `pk_seed` if it has none. The digest of the message chooses every position, so any number of calls
 /// within the budget of the scheme is safe (SLH-4).
 pub fn sign_stateless(params: sanguine.shrincs.Params, sk: [u8], message: [u8], ctx: [u8], opt_rand: [u8], mut out: [u8]) -> u64 { sanguine.shrincs.sign_stateless_core(params, sk, message, ctx, opt_rand, mut out) }
+
+/// `shrincs_verify`. It is total: for any bytes, of any length, the result is `true` or `false` (SH-15). A stateful
+/// signature is valid at any leaf whose path leads to the root, whatever the structure of the key is.
+pub fn verify(params: sanguine.shrincs.Params, pk: [u8], message: [u8], ctx: [u8], sig: [u8]) -> bool { sanguine.shrincs.verify_core(params, pk, message, ctx, sig) }
