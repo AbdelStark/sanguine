@@ -100,6 +100,48 @@ def slhdsaSlow (_ : Unit) : List Record :=
   let stateless := parallel stateless fun (name, p) => [slhSignature name p (fill p.n 1) (fill p.n 2) (fill p.n 3) (fill 32 4) none]
   number "slhdsa" (small ++ stateless)
 
+/-- Both shapes at depth 1 and at a small depth, with the first and the last counter, then the counter after the last one
+and no counter; the leaf selection at the ends of its range; the negative records, and the draws. -/
+def shrincs (_ : Unit) : Except Fault (List Record) := do
+  let (name, p) := ("SHRINCS", Shrincs.baseline)
+  let (msg, ctx) := ("message".toUTF8, "context".toUTF8)
+  let on (counter : Option Nat) : ShrincsRequest := { msg, ctx, counter }
+  let flows ← [
+    (Shrincs.Structure.unbalanced 1, [on (some 0), on (some 1)]),
+    (.balanced 1, [{ on (some 0) with msg := .empty, ctx := .empty }, on (some 1)]),
+    (.balanced 5, [on (some 31), { on (some 0) with ctx := fill 255 9 }]),
+    (.unbalanced 5, [on (some 0), on (some 5), { on (some 6) with optRand := some (fill 16 8) }, on none])].zipIdx.mapM
+      fun ((s, requests), i) => shrincsFlow name p (fill 48 (i + 1).toUInt8) s requests
+  let selected := ([.unbalanced 1, .unbalanced 255, .balanced 1, .balanced 32] : List Shrincs.Structure).map fun s =>
+    let leaves := Shrincs.capacity s
+    [0, leaves - 1, leaves, 2 ^ 32, 2 ^ 64 - 1].eraseDups.map (shrincsLeafSelect name p s)
+  let s : Shrincs.Structure := .unbalanced 2
+  let (sk, pk) := Shrincs.keygen p (fill 48 9) s
+  let (_, signed) ← shrincsSign name p sk s (on (some 1))
+  let (leaf, sig) := (signed.leaf.getD ⟨0, 0⟩, signed.sig)
+  let (digest, tree) := shrincsOpen p sk (on (some 1)) leaf sig
+  -- The smallest valid counter is not 0 here, so counter 0 is not valid.
+  let tree := (tree.set! 0 0).set! 1 0
+  let refused := [shrincsVerify name p pk msg .empty sig, shrincsVerify name p pk msg ctx (sig.set! 0 255),
+    shrincsVerify name p pk msg ctx (sig.push 0), shrincsVerify name p pk msg ctx (sig.extract 0 547),
+    shrincsVerify name p pk msg ctx (fill 5778 255), shrincsVerify name p (pk.extract 0 47) msg ctx sig,
+    shrincsVerify name p pk msg (fill 256 9) sig,
+    shrincsWotscPkFromSig name p (pk.extract 0 16) digest leaf (tree.extract 0 (2 + p.chainsLen)),
+    shrincsFxmssPkFromSig name p (pk.extract 0 16) digest leaf tree]
+    ++ [(0, 0), (0, 256), (1, 0), (1, 33)].map fun (shape, depth) => shrincsKeygen name p (fill 48 9) shape depth
+  return number "shrincs" (flows ++ selected ++ refused.map (fun r => [r])
+    ++ [[Op.keygenVein, .sealVeinStateful, .sealVeinStateless].flatMap (marrowDraws name)])
+
+/-- The longest signatures, and more stateless ones. -/
+def shrincsSlow (_ : Unit) : Except Fault (List Record) := do
+  let (name, p) := ("SHRINCS", Shrincs.baseline)
+  let requests (counters : List Nat) : List ShrincsRequest :=
+    counters.map (fun c => { msg := fill 32 c.toUInt8, ctx := .empty, counter := some c })
+      ++ [{ msg := fill 10000 7, ctx := fill 255 6, counter := none, optRand := some (fill 16 5) }]
+  let flows := parallel [(Shrincs.Structure.unbalanced 255, requests [0, 127, 254, 255, 256]), (.balanced 9, requests [0, 511, 512])]
+    fun (s, requests) => shrincsFlow name p (fill 48 s.depth.toUInt8) s requests
+  return number "shrincs" (← flows.mapM id)
+
 def signer (_ : Unit) : List Record :=
   let msg := "message".toUTF8
   let on (k : Nat) (actions : List Action) : List (Option (Nat × Action)) := actions.map fun a => some (k, a)
@@ -124,7 +166,9 @@ def signer (_ : Unit) : List Record :=
 /-- A file of the set: its name, its suite, its tier and its records. -/
 def files (_ : Unit) : Except Fault (List (String × String × String × List Record)) := do
   return [("hash.ndjson", "hash", "pr", hash ()), ("mldsa.ndjson", "mldsa", "pr", ← mldsa ()), ("mlkem.ndjson", "mlkem", "pr", ← mlkem ()),
-    ("ntt.ndjson", "ntt", "pr", ntt ()), ("signer.ndjson", "signer", "pr", signer ()),
+    ("ntt.ndjson", "ntt", "pr", ntt ()),
+    ("shrincs-slow.ndjson", "shrincs", "nightly", ← shrincsSlow ()), ("shrincs.ndjson", "shrincs", "pr", ← shrincs ()),
+    ("signer.ndjson", "signer", "pr", signer ()),
     ("slhdsa-slow.ndjson", "slhdsa", "nightly", slhdsaSlow ()), ("slhdsa.ndjson", "slhdsa", "pr", slhdsa ())]
 
 /-- The loop bounds that the harness compares with the constants of the library (rule LM-2 of RFC-0015). -/

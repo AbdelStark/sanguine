@@ -112,6 +112,30 @@ def slhDsaScript (name : String) (p : SlhDsa.Params) (case : Nat) : Draw (List R
     | _ => do take (← below 65)
   return slhFlow name p skSeed skPrf pkSeed m addrnd index mask
 
+/-- One stateful signature. Every fourth case also has a stateless one, in turn without a counter and with the leaf count
+as counter; `opt_rand` changes every eighth case. The last verification has `mask` added to byte `index`. -/
+def shrincsScript (name : String) (p : Shrincs.Params) (case : Nat) : Draw (Except Fault (List Record)) := do
+  let seed ← take 48
+  let shape ← below 2
+  let depth := 1 + (← below 8)
+  let s : Shrincs.Structure := if shape = 0 then .unbalanced depth else .balanced depth
+  let leaves := Shrincs.capacity s
+  let counter ← below leaves
+  let (msg, ctx) := (← take (← below 65), ← take (← below 33))
+  let optRand ← take 16
+  let any ← take 8
+  let index ← below (p.statefulLen (p.treeHeight - ((Shrincs.leafSelect p.toLeafParams s counter).getD ⟨0, 0⟩).height))
+  let mask := (1 + (← below 255)).toUInt8
+  let stateful : ShrincsRequest := { msg, ctx, counter := some counter }
+  let stateless : ShrincsRequest :=
+    { msg, ctx, counter := if case % 8 = 0 then none else some leaves, optRand := if case % 16 < 8 then some optRand else none }
+  return do
+    let records ← shrincsFlow name p seed s (if case % 4 = 0 then [stateful, stateless] else [stateful])
+    let (sk, pk) := Shrincs.keygen p seed s
+    let sig ← Shrincs.sign p msg ctx sk s (some counter) none
+    return records ++ [shrincsVerify name p pk msg ctx (sig.set! index (sig.get! index ^^^ mask))]
+      ++ [counter, leaves, SlhDsa.toInt any].map (shrincsLeafSelect name p s)
+
 private def scriptKey : Draw ScriptKey := do
   let seed ← take 48
   let shape ← below 2
@@ -152,6 +176,7 @@ def script (suite : String) (case : Nat) : Option (Draw (Except Fault (List Reco
   | "mlkem" => mlKemSets[case % 3]?.map mlKemScript
   | "mldsa" => mlDsaSets[case % 3]?.map fun (name, p) => mlDsaScript name p case
   | "slhdsa" => SlhDsa.toySets[case % 6]?.map fun (name, p) => .ok <$> slhDsaScript name p case
+  | "shrincs" => some (shrincsScript "SHRINCS" Shrincs.baseline case)
   | "signer" => some (.ok <$> signerScriptDraw)
   | _ => none
 

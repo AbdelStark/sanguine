@@ -91,17 +91,14 @@ test("the manifest describes the files and holds the five loop bounds", () => {
 
 test("the set covers its points, rejections and signer answers", () => {
   const seen = (values) => [...new Set(values)].filter((value) => value !== undefined).sort();
-  assert.deepEqual(seen(records.map(({ point }) => point)), [
-    "hash.keccak.f1600", "hash.sha256.compress", "hash.sha512.compress", "hash.shake.squeeze", "marrow.draws",
-    "mldsa.decompose", "mldsa.expand_a", "mldsa.expand_mask", "mldsa.expand_s", "mldsa.keygen", "mldsa.make_hint",
-    "mldsa.power2round", "mldsa.sample_in_ball", "mldsa.sign", "mldsa.use_hint", "mldsa.verify",
-    "mlkem.decaps", "mlkem.encaps", "mlkem.keygen", "mlkem.kpke.decrypt", "mlkem.kpke.encrypt", "mlkem.kpke.keygen",
-    "mlkem.sample_cbd", "mlkem.sample_ntt", "ntt.3329.forward", "ntt.3329.inverse", "ntt.3329.multiply",
-    "ntt.8380417.forward", "ntt.8380417.inverse", "shrincs.signer.step", "slh.fors.node",
-    "slh.fors.pk_from_sig", "slh.ht.verify", "slh.keygen", "slh.sign", "slh.verify", "slh.wots.chain", "slh.wots.pk_from_sig",
-    "slh.wots.pkgen", "slh.xmss.node", "slh.xmss.pk_from_sig"]);
+  // CV-1: each point of the catalogue, in a file that every pull request replays.
+  const catalogue = readFileSync(join(root, "spec/Sanguine/Trace/Catalogue.lean"), "utf8").match(/"[a-z]+(\.\w+)+"/g).map((name) => name.slice(1, -1)).sort();
+  assert.equal(catalogue.length, 49);
+  const pr = manifest.files.filter(({ tier }) => tier === "pr").flatMap(({ path }) => lines(path).map((line) => JSON.parse(line).point));
+  assert.deepEqual(seen(pr), catalogue);
   assert.deepEqual(seen(records.map(({ expect }) => expect)),
-    ["CiphertextLength", "DecapsKeyHash", "EncapsKeyModulus", "PublicKeyLength", "SecretKeyLength", "SignatureLength", "false"]);
+    ["CiphertextLength", "ContextLength", "DecapsKeyHash", "EncapsKeyModulus", "PublicKeyLength", "SecretKeyLength",
+      "SignatureLength", "StructureDepth", "false"]);
   const signer = records.filter(({ suite }) => suite === "signer");
   const output = (name) => seen(signer.map(({ out }) => out[name]));
   assert.deepEqual(output("enrollment"), ["enrolled", "known", "refused"]);
@@ -146,4 +143,26 @@ test("the signature files cover their sets, with the sizes of the data model", (
   // Each of the two variants of signing occurs for each family.
   for (const family of ["SHA2", "SHAKE"])
     assert.equal(new Set([...fast, ...slow].filter((r) => r.point === "slh.sign" && r.profile.startsWith(`SLH-DSA-${family}`)).map((r) => "addrnd" in r.in)).size, 2);
+});
+
+test("the SHRINCS files cover both paths, the ends of the counter and each refusal", () => {
+  const all = lines("shrincs.ndjson").map((line) => JSON.parse(line));
+  assert.ok(all.every((r) => r.profile === "SHRINCS"));
+  const at = (point) => all.filter((r) => r.point === point);
+  const signed = at("shrincs.sign");
+  // The paths that a key takes for the counter 0, for the leaf count and without a counter.
+  const paths = at("shrincs.keygen").filter((r) => !r.expect).map(({ in: { shape, depth }, out }) =>
+    [0, shape === 0 ? depth + 1 : 2 ** depth, undefined].map((counter) =>
+      signed.find((r) => r.in.sk === out.sk && r.in.counter === counter)?.out.stateful).join());
+  assert.ok(paths.includes("1,0,0"));
+  const beyond = at("shrincs.leaf_select").filter((r) => r.out.selected === 0).map((r) => r.in.counter);
+  for (const counter of ["0000000000000100", "0000000100000000", "ffffffffffffffff"]) assert.ok(beyond.includes(counter));
+  const refused = (point) => new Set(at(point).filter((r) => r.expect).map((r) => r.expect));
+  assert.deepEqual(refused("shrincs.verify"), new Set(["false", "SignatureLength", "PublicKeyLength", "ContextLength"]));
+  assert.deepEqual(refused("shrincs.keygen"), new Set(["StructureDepth"]));
+  for (const kernel of ["wotsc", "fxmss"]) assert.deepEqual(refused(`shrincs.${kernel}.pk_from_sig`), new Set(["false"]));
+  assert.ok(all.every((r) => !r.expect || Object.keys(r.out).length === 0));
+  const without = signed.filter((r) => r.out.stateful === 0);
+  assert.deepEqual(new Set(without.map((r) => "opt_rand" in r.in)), new Set([true, false]));
+  for (const r of signed) assert.ok(at("shrincs.verify").some((v) => v.in.sig === r.out.sig && v.out.valid === 1));
 });
