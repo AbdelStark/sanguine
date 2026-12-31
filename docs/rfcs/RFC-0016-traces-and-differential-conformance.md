@@ -377,7 +377,7 @@ set is a function of the `spec/` tree. CI regenerates it and compares bytes.
 |---|---|---|
 | `hash.ndjson`, `ntt.ndjson` | `pr` | Boundary inputs (zero state, all-ones block, zero polynomial, all `q − 1`, basis polynomials, squeeze lengths at the rate boundary) and seeded cases |
 | `mlkem.ndjson`, `mldsa.ndjson` | `pr` | Every parameter set end to end; every negative variant listed above; `marrow.draws` for every operation |
-| `slhdsa.ndjson` | `pr` | The six test-only records; the six `f` sets end to end; `marrow.draws` for those profiles |
+| `slhdsa.ndjson` | `pr` | The six test-only records; the six `f` sets end to end; `marrow.draws` for those profiles; the two refused lengths at `slh.verify`, for a profile, because a test-only record has no constructor in the facade |
 | `slhdsa-slow.ndjson` | `nightly` | The six `s` sets end to end, with `marrow.draws` for those profiles; `slh.sign` with the two SHRINCS-family stateless records |
 | `shrincs.ndjson` | `pr` | Profile `SHRINCS`. Both shapes at minimum depth and at small depths; first and last counter, a counter equal to the leaf count and no counter; one stateless signature with and one without `opt_rand`; `marrow.draws` for the three vein operations; records of the five kernel points, with `shrincs.leaf_select` at the leaf count, at `2^32` and at `2^64 − 1`; the negative records listed above |
 | `shrincs-slow.ndjson` | `nightly` | Unbalanced depth 255; further stateless signatures; the same families for `ShrincsPlusRef`, with its `marrow.draws` records |

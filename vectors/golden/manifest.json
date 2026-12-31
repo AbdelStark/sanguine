@@ -16,6 +16,6 @@
     {"path": "ntt.ndjson", "suite": "ntt", "tier": "pr", "records": 40, "bytes": 126696, "sha256": "b63e90daa77844c67dd5c64b903f8024d2b13efee5da56f7184690e20545d927"},
     {"path": "signer.ndjson", "suite": "signer", "tier": "pr", "records": 36, "bytes": 7888, "sha256": "36e3c9b026ad16452762caa4f4730205d01f501b10792ef66132cdf870de9c71"},
     {"path": "slhdsa-slow.ndjson", "suite": "slhdsa", "tier": "nightly", "records": 44, "bytes": 464592, "sha256": "a491cb372f679074b9e9ef609909e4d42ef4dac3f4d1871d84edb1481abf3114"},
-    {"path": "slhdsa.ndjson", "suite": "slhdsa", "tier": "pr", "records": 134, "bytes": 1094602, "sha256": "0f225444a37ca5fe2c4de8e15ffd72cbf67df05734700f622808a6d55a4f1b55"}
+    {"path": "slhdsa.ndjson", "suite": "slhdsa", "tier": "pr", "records": 134, "bytes": 1156750, "sha256": "b9d4f8df81ea7056b178a80d90a3b54d391793852dd1d280a033afed4d3a2e10"}
   ]
 }

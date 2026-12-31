@@ -80,15 +80,13 @@ private def slhSets (offset : Nat) (size : String) : List (List Record) :=
     let m ← take (← below 65)
     return slhEndToEnd name p skSeed skPrf pkSeed m (if (i + i / 2) % 2 = 0 then some addrnd else none)
 
-/-- The test-only records, each with a case after the boundary cases of the suite, then the `f` sets, then two refused
-inputs and the two outputs of a chain without a step and of a whole chain. -/
+/-- The test-only records, each with a case after the boundary cases of the suite, then the `f` sets, then two inputs that
+the facade refuses, so they have the name of a profile, and a chain without a step and a whole chain. -/
 def slhdsa (_ : Unit) : List Record :=
   let toys := (SlhDsa.toySets.zipIdx).map fun ((name, p), i) => runCase "slhdsa" seed i (slhDsaScript name p (24 + i))
   let fast := slhSets toys.length "f"
-  let refused := SlhDsa.toySets.take 1 |>.flatMap fun (name, p) =>
-    let (sk, pk) := SlhDsa.keygenInternal p (fill p.n 1) (fill p.n 2) (fill p.n 3)
-    let m := fill 5 4
-    let sig := SlhDsa.signInternal p m sk none
+  let refused := slhDsaSets.filter (·.1 == "SLH-DSA-SHA2-128f") |>.flatMap fun (name, p) =>
+    let (pk, m, sig) := (fill (2 * p.n) 1, fill 5 4, fill p.sigLen 5)
     [[slhVerify name p (pk.extract 0 (pk.size - 1)) m sig], [slhVerify name p pk m (sig.extract 0 (sig.size - 1))]]
   let chains := SlhDsa.toySets.map fun (name, p) =>
     let adrs : SlhDsa.Address := ({ layer := 1, tree := 5 } : SlhDsa.Address).withKeyPair .wotsHash 6 |>.withChain 7
