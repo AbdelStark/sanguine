@@ -240,4 +240,13 @@ test("the trace files of SHRINCS run by case number, and a full run needs both p
   assert.equal(failed.report.failures[1].reproduce, `sanguine-spec kat --dir ${dir} --case ${valid.case}`);
   assert.equal(go(swapped, {}, "--case", `${valid.case}`).report.totals.failed, 1);
   assert.equal(go(sample, {}, "--case", "999999").status, 2);
+
+  // The overlap table of RFC-0014: under the baseline record a stateful signature of the other profile is valid for the
+  // same public key, and a stateless one is not. The model gives the verdicts.
+  const golden = readFileSync(join(root, "vectors/golden/shrincs-slow.ndjson"), "utf8").split("\n").slice(0, -1).map((line) => JSON.parse(line));
+  const other = golden.filter((r) => r.profile === "ShrincsPlusRef" && r.point === "shrincs.verify");
+  const stateless = (r) => r.in.sig.length === 2 * 5025;
+  assert.deepEqual([other.length, other.filter(stateless).length], [6, 2]);
+  const moved = other.map((r) => ({ ...r, profile: "SHRINCS", ...(stateless(r) ? { out: {}, expect: "false" } : {}) }));
+  assert.deepEqual(go(moved).report.totals, totals(6, 0, 0));
 });

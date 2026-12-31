@@ -132,7 +132,20 @@ def shrincs (_ : Unit) : Except Fault (List Record) := do
   return number "shrincs" (flows ++ selected ++ refused.map (fun r => [r])
     ++ [[Op.keygenVein, .sealVeinStateful, .sealVeinStateless].flatMap (marrowDraws name)])
 
-/-- The longest signatures, and more stateless ones. -/
+/-- `ShrincsPlusRef` at every point of the baseline. The first key has the seed and the structure of the first one in
+`shrincs`, so the two differ in the stateless root alone. -/
+private def shrincsPlusRef (_ : Unit) : Except Fault (List (List Record)) := do
+  let (name, p) := ("ShrincsPlusRef", Shrincs.plusRef)
+  let (msg, ctx) := ("message".toUTF8, "context".toUTF8)
+  let on (counter : Option Nat) : ShrincsRequest := { msg, ctx, counter }
+  let flows := parallel [
+    (Shrincs.Structure.unbalanced 1, 1, [on (some 0), on (some 1), { on (some 2) with optRand := some (fill 16 8) }]),
+    (.balanced 5, 3, [on (some 0), on (some 31), { on none with msg := .empty, ctx := .empty }])]
+    fun (s, byte, requests) => shrincsFlow name p (fill 48 byte) s requests
+  return (← flows.mapM id) ++ [[0, 1, 2].map (shrincsLeafSelect name p (.unbalanced 1)),
+    [Op.keygenVein, .sealVeinStateful, .sealVeinStateless].flatMap (marrowDraws name)]
+
+/-- The longest signatures, and more stateless ones, then the other profile. -/
 def shrincsSlow (_ : Unit) : Except Fault (List Record) := do
   let (name, p) := ("SHRINCS", Shrincs.baseline)
   let requests (counters : List Nat) : List ShrincsRequest :=
@@ -140,7 +153,7 @@ def shrincsSlow (_ : Unit) : Except Fault (List Record) := do
       ++ [{ msg := fill 10000 7, ctx := fill 255 6, counter := none, optRand := some (fill 16 5) }]
   let flows := parallel [(Shrincs.Structure.unbalanced 255, requests [0, 127, 254, 255, 256]), (.balanced 9, requests [0, 511, 512])]
     fun (s, requests) => shrincsFlow name p (fill 48 s.depth.toUInt8) s requests
-  return number "shrincs" (← flows.mapM id)
+  return number "shrincs" ((← flows.mapM id) ++ (← shrincsPlusRef ()))
 
 def signer (_ : Unit) : List Record :=
   let msg := "message".toUTF8

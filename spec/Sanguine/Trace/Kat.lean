@@ -489,7 +489,7 @@ def evaluate (r : Request) (e : Entry) (prompt : Json) (answers : Option Json) :
 
 /-! ## SHRINCS trace files -/
 
-def shrincsSets : List (String × Shrincs.Params) := [("SHRINCS", Shrincs.baseline)]
+def shrincsSets : List (String × Shrincs.Params) := [("SHRINCS", Shrincs.baseline), ("ShrincsPlusRef", Shrincs.plusRef)]
 
 /-- The profiles that a full run needs (KG-3). -/
 def shrincsProfiles : List String := ["SHRINCS", "ShrincsPlusRef"]
