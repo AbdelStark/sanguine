@@ -1,0 +1,21 @@
+name: nightly
+
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Commit to test. Default: the head of main when the run starts"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+    with:
+      plan: nightly
+      # One commit for all jobs, also when main moves during the run.
+      ref: ${{ inputs.ref || github.sha }}
