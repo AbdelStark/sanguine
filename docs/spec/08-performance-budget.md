@@ -48,8 +48,9 @@ dominate the run time.
 | ST-2 | Recursion depth elsewhere is bounded by a constant independent of input. |
 | ST-3 | Large fixed arrays (polynomial vectors and matrices) are heap cells, not stack locals, in engines. |
 
-Peak stack is a reported metric, not an exact budget, because no reliable measurement method has
-been established (OQ-2, risk R-3).
+Peak stack is a reported metric, not an exact budget. On Wasm it is measured with a fill pattern in the
+stack region ([RFC-0019](../rfcs/RFC-0019-benchmark-harness-and-schema.md#stack-peak)). There is no
+native figure in 0.1.
 
 ## Relative budgets
 

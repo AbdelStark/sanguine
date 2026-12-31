@@ -390,15 +390,30 @@ until it follows BL-3. The gate does not forbid growth; it makes growth an expli
 
 ### Stack peak
 
-`memory.stack_peak_bytes` is `null` in every document until the spike decides the method, with
-`stack_peak_reason` set to `"method pending (OQ-2)"` on Wasm and `"not measured on native"` on
-native. The spike (M6) evaluates two methods on the Wasm target. Method A: fill the shadow-stack
-region with a pattern before a case and scan for the deepest overwritten byte afterwards; this
-needs the bounds of the stack region to be visible to the host. Method B: build the module with
-decreasing `--wasm-stack-size` values and report the smallest size at which the case completes;
-this costs one build per probe and is run on the nightly workflow for a fixed case list. The spike
-issue records which method works; this RFC is amended with the method and its error bound. The
-field exists already, so the amendment does not change the schema.
+On Wasm the figure is the depth of the shadow stack, in bytes, and it is measured with a fill pattern (method A of
+the spike):
+
+1. The stack is the lowest region of the linear memory. Its top is the initial value of the stack pointer, which is the
+   only entry of the global section of `sanguine.wasm`: 1,048,576 in the shipped build. The global is not exported. The
+   host reads it from the bytes of the module, so no export is added (WA-1).
+2. Between two calls the whole region is free. The host fills it with one byte value, calls the export, and looks for
+   the lowest byte that changed. The figure is the distance from that byte to the top. A written byte can equal the
+   pattern, so this is done with two values, and the larger distance counts.
+3. The call that is measured is not a call that is timed.
+
+Error bound: the figure is at most 15 bytes below the smallest linked stack with which the operation completes. The
+pattern shows the deepest byte that was written, and the linker takes stack sizes in steps of 16 bytes. The bound was
+checked against method B, which links the module with smaller and smaller values of `--wasm-stack-size`: for nine
+operations of ML-KEM-768, ML-DSA-65 and SLH-DSA-SHA2-128f its result was the figure of method A, rounded up to a
+multiple of 16. With 16 bytes less each operation trapped. The figures were between 2,712 and 4,368 bytes.
+Method B costs one build for each probe and is not used.
+
+The figure leaves out the call stack and the locals that the WebAssembly engine keeps outside the linear memory; no
+interface shows them. `linear_memory_bytes` includes the whole stack region already.
+
+No native figure is reported in 0.1: `stack_peak_bytes` is `null` there, with the reason `"not measured on native"`.
+Until the Wasm runner measures the figure, its documents have `null` with the reason `"method pending (OQ-2)"`. The
+field exists already, so neither step changes the schema.
 
 ### Publication
 
@@ -504,7 +519,7 @@ reduction modulo 256, which is `11 94 17 9a`; `89 + 131·i + 1` gives 90, 221, 9
 
 | Id | Question | Owner | Resolution path |
 |---|---|---|---|
-| OQ-2 | How is peak stack measured on Wasm, and is any native figure reported? | AbdelStark | The stack spike issue in M6 evaluates methods A and B of [Stack peak](#stack-peak); this RFC is amended with the chosen method and its error bound. Until then the field is `null` with a reason |
+| OQ-2 | How is peak stack measured on Wasm, and is any native figure reported? | AbdelStark | Resolved by the stack spike: with a fill pattern, as [Stack peak](#stack-peak) says. No native figure is reported in 0.1 |
 
 ## References
 
