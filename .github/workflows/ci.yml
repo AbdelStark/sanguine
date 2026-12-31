@@ -229,6 +229,9 @@ jobs:
         run: |
           tools/vectors fetch --subset "$SUBSET"
           tools/vectors verify --subset "$SUBSET"
+      - name: Regenerate the SHRINCS vectors
+        # Runs third-party code: isolated mode, no network request, no secret, no write permission (GEN-2 of RFC-0012).
+        run: time python3 -I vectors/shrincs/generate.py --check --tier "$TIER"
       - run: blood --frozen build sanguine.assay.harness.main -o sanguine-harness
       - name: Known answers
         # Every directory runs, so that one failure does not hide another.
