@@ -149,14 +149,19 @@ fn check_length_only(answer: Option<sanguine.assay.Rejected>, right_length: bool
     if answer is .Some(e) { assert !right_length && e.class == .Length } else { assert right_length }
 }
 
-fn check_no_trap<P: sanguine.pulse.Encoding + SigProfile + VerifyProfile>(mut t: std.Tape) needs { std.test.Asserts, sanguine.assay.Assay } {
+// The public key and the signature, for `verify` of the engine.
+fn check_constructors<P: sanguine.pulse.Encoding + SigProfile + VerifyProfile>(mut t: std.Tape) -> (Vec<u8>, Vec<u8>) needs { std.test.Asserts, sanguine.assay.Assay } {
     let s = sanguine.pulse.Encoding.sizes<P>()
     let (pk, sk, sig) = (some_input(mut t, s.public_key), some_input(mut t, s.secret_key), some_input(mut t, s.signature_max))
     check_length_only(public_refusal<P>(pk), pk.len() == s.public_key)
     check_length_only(secret_refusal<P>(sk), sk.len() == s.secret_key)
     check_length_only(signature_refusal<P>(sig), sig.len() == s.signature_max)
-    let bound = some_input(mut t, 40)
-    assert !engine_verdict<P>(pk, bound, sig)
+    (pk, sig)
+}
+
+fn check_no_trap<P: sanguine.pulse.Encoding + SigProfile + VerifyProfile>(mut t: std.Tape) needs { std.test.Asserts, sanguine.assay.Assay } {
+    let (pk, sig) = check_constructors<P>(mut t)
+    assert !engine_verdict<P>(pk, some_input(mut t, 40), sig)
 }
 
 test "mldsa.no_trap: arbitrary bytes are a value or are refused, and no signature verifies" (seed: u64, mut t: std.Tape) {
@@ -189,4 +194,111 @@ test "mldsa.sk.malformed: an arbitrary secret key gives a signature or reaches t
         check_any_key<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>()
         check_any_key<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>()
     }
+}
+
+// The test-only records of RFC-0016: 16, 24 and 32 bytes for each family.
+fn toy_records() -> Vec<sanguine.slhdsa.Params> {
+    let out: Vec<sanguine.slhdsa.Params> = []
+    for family in [sanguine.slhdsa.Family.Sha2, .Shake] { for n in [16u64, 24, 32] { if sanguine.slhdsa.Params.checked(family, n, 2, 3, 4, 4, 4) is .Some(p) { out.push(p) } } }
+    out
+}
+
+// One place in each part of a signature: `R`, a secret value and a path node of the first and the last FORS tree, and the
+// first and the last byte of the WOTS+ part and of the path of every layer.
+fn slhdsa_places(p: sanguine.slhdsa.Params) -> Vec<u64> {
+    let at: Vec<u64> = [0, p.n - 1]
+    for i in [0u64, p.k - 1] {
+        let tree = p.n * (1 + i * (p.a + 1))
+        for place in [tree, tree + p.n, tree + p.n * (p.a + 1) - 1] { at.push(place) }
+    }
+    let len = sanguine.slhdsa.Params.len(p)
+    for j in 0u64..p.d {
+        let layer = p.n * (1 + p.k * (p.a + 1) + j * (p.hp + len))
+        for place in [layer, layer + p.n * len - 1, layer + p.n * len, layer + p.n * (len + p.hp) - 1] { at.push(place) }
+    }
+    at
+}
+
+fn toy_keys(p: sanguine.slhdsa.Params) -> (Vec<u8>, Vec<u8>) {
+    let (sk, pk) = (Vec.filled<u8>(4 * p.n, 0u8), Vec.filled<u8>(2 * p.n, 0u8))
+    sanguine.slhdsa.derand.keygen(p, std.rand.stream_bytes(60, p.n), std.rand.stream_bytes(61, p.n), std.rand.stream_bytes(62, p.n), mut sk, mut pk)
+    (sk, pk)
+}
+
+fn toy_signature(p: sanguine.slhdsa.Params, bound: [u8], sk: [u8]) -> Vec<u8> {
+    let sig = Vec.filled<u8>(sanguine.slhdsa.Params.sig_len(p), 0u8)
+    sanguine.slhdsa.derand.sign(p, bound, sk, .None, mut sig)
+    sig
+}
+
+// A record without a profile has no context. The bytes of `M'` that hold it change instead.
+test "slhdsa.tamper.toy: a change of any part of a signature or of the bound message is not valid" {
+    assert toy_records().len() == 6
+    for p in toy_records() {
+        let ((sk, pk), bound) = (toy_keys(p), [0u8, 2, 7, 8, 50, 51, 52])
+        let (sig, places) = (toy_signature(p, bound, sk), slhdsa_places(p))
+        assert places.len() == 16 && places[15] == sig.len() - 1
+        assert sanguine.slhdsa.derand.verify(p, bound, sig, pk)
+        for i in 0..places.len() { assert !sanguine.slhdsa.derand.verify(p, bound, with_flip(sig, places[i], i % 8), pk) }
+        for at in 0..bound.len() { assert !sanguine.slhdsa.derand.verify(p, with_flip(bound, at, 0), sig, pk) }
+        assert !sanguine.slhdsa.derand.verify(p, [0, 0, 50, 51, 52], sig, pk)
+    }
+}
+
+@timeout(ms: 180000)
+test "slhdsa.tamper.sha2-128f: a change of any part of the signature, of the message or of the context is not valid" {
+    provide { sanguine.assay.Assay.Audit } { check_tamper<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F>>(slhdsa_places(sanguine.slhdsa.slh_dsa_sha2_128f()))? }
+}
+
+@timeout(ms: 180000)
+test "slhdsa.tamper.shake-128f: a change of any part of the signature, of the message or of the context is not valid" {
+    provide { sanguine.assay.Assay.Audit } { check_tamper<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF>>(slhdsa_places(sanguine.slhdsa.slh_dsa_shake_128f()))? }
+}
+
+@timeout(ms: 180000)
+test "slhdsa.lengths: a key or a signature with a byte less or more is refused, and the engine does not accept it" {
+    provide { sanguine.assay.Assay.Audit } {
+        check_wrong_lengths<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F>>()?
+        check_wrong_lengths<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF>>()?
+        assert sanguine.assay.Assay.AuditControl.count() == 2 * 6
+    }
+}
+
+fn check_any_slh_key(p: sanguine.slhdsa.Params, bound: [u8], sk: [u8]) needs { std.test.Asserts } {
+    let sig = toy_signature(p, bound, sk)
+    assert sig.len() == sanguine.slhdsa.Params.sig_len(p) && sig != Vec.filled<u8>(sig.len(), 0u8)
+}
+
+test "slhdsa.sk.arbitrary: arbitrary bytes as a secret key give a signature" {
+    for p in [toy_records()[0], toy_records()[3]] {
+        for i in 0u64..12 {
+            let sk = match i { 0 => Vec.filled<u8>(4 * p.n, 0u8), 1 => Vec.filled<u8>(4 * p.n, 0xffu8), _ => std.rand.stream_bytes(70 + i, 4 * p.n) }
+            check_any_slh_key(p, std.rand.stream_bytes(90 + i, 7 * i), sk)
+        }
+    }
+}
+
+// SHA-2 and trees of height 1, because the interpreter that runs the search is slow. The test above has both families.
+test "slhdsa.sk.arbitrary.search: arbitrary bytes as a secret key give a signature" (seed: u64, mut t: std.Tape) {
+    if sanguine.slhdsa.Params.checked(.Sha2, 16, 2, 1, 1, 1, 4) is .Some(p) {
+        let (sk, bound) = (some_bytes(mut t, 64), some_input(mut t, 40))
+        check_any_slh_key(p, bound, sk)
+    } else { assert false }
+}
+
+// The constructors take bytes for a profile. The engine takes them for a `TOY-` record, because the search is too slow for a
+// whole signature of a profile.
+test "slhdsa.no_trap: arbitrary bytes are a value or are refused, and no signature verifies" (seed: u64, mut t: std.Tape) {
+    provide { sanguine.assay.Assay.Strict } {
+        let _ = match t.pick(4) {
+            0 => check_constructors<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S>>(mut t),
+            1 => check_constructors<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF>>(mut t),
+            2 => check_constructors<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F>>(mut t),
+            _ => check_constructors<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeS>>(mut t),
+        }
+    }
+    let records = toy_records()
+    let p = records[t.pick(6)]
+    let (pk, sig, bound) = (some_input(mut t, 2 * p.n), some_input(mut t, sanguine.slhdsa.Params.sig_len(p)), some_input(mut t, 40))
+    assert !sanguine.slhdsa.derand.verify(p, bound, sig, pk)
 }

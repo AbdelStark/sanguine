@@ -642,8 +642,9 @@ internal path. The Lean model runs the same in-scope cases.
 | `slhdsa.tamper` | Per `TOY-` record and per 128f set: a valid signature with one bit flipped in `R`, in a FORS secret value, in a FORS path node, and in the WOTS+ part and path of each hypertree layer; changed message; changed context | `false` |
 | `slhdsa.lengths` | Signature and public key one byte short and long | `SignatureLength`, `PublicKeyLength` from the constructors; `false` from `derand.verify` |
 | `slhdsa.modes` | `seal_deterministic` twice; `seal` with scripted `addrnd` equal to `PK.seed`; `seal` with another `addrnd` | Identical; identical to the deterministic signature; different `R`; all verify; draw log is `(SlhAddRnd, n)` or empty |
-| `slhdsa.sk.arbitrary` | `blood test --fuzz`: random bytes of length `4n` as secret key for two `TOY-` records | A signature of `sig_len` bytes; no trap |
-| `slhdsa.no_trap` | `blood test --fuzz`: arbitrary bytes to the constructors and to `derand.verify` | No trap (NT-1, SLH-6) |
+| `slhdsa.sk.arbitrary` | Zeros, ones and ten arbitrary keys of length `4n` for two `TOY-` records | A signature of `sig_len` bytes; no trap |
+| `slhdsa.sk.arbitrary.search` | `blood test --fuzz`: the same with arbitrary bytes for a SHA-2 record with two trees of height 1. The interpreter that runs the search has a step limit, which a signature of a `TOY-` record can exceed | As above |
+| `slhdsa.no_trap` | `blood test --fuzz`: arbitrary bytes to the constructors of four profiles, and to `derand.verify` with the `TOY-` records | No trap (NT-1, SLH-6) |
 | `slhdsa.workspace.wiped` | As `mlkem.workspace.wiped`, for the cores of `keygen`, `sign`, `verify` on `TOY-SLH-SHA2-16` | Every element of every field is zero |
 | `slhdsa.sizes` | `Encoding.sizes<P>()` for the twelve profiles | Equal to the parameter table |
 | `slhdsa.nonapproved.roundtrip` (slow) | `shrincs_stateless()` and the contract reference record: key generation, signing, verification | `true`; signature lengths 5,776 and 5,024 |
