@@ -5,16 +5,17 @@ fn is_zero(v: Vec<u8>) -> bool { v == same_bytes(v.len(), 0) }
 // For each field of a workspace, whether it is as empty as after `Sha256.new` or zero. The pattern names every field, so a
 // new one must be added here.
 fn empty_fields(w: Workspace) -> Vec<bool> {
-    let Workspace { seeded: s, chains, stack, scratch } = w
+    let Workspace { seeded: s, indexes, chains, stack, scratch } = w
     let (state, x) = (sanguine.hash.Sha256.fork(s), same_bytes(32, 0))
     sanguine.hash.Sha256.finish_into(mut state, mut x)
-    [x == sha256_of([], 32), is_zero(chains), is_zero(stack), is_zero(scratch)]
+    [x == sha256_of([], 32), is_zero(indexes), is_zero(chains), is_zero(stack), is_zero(scratch)]
 }
 
 test "shrincs.workspace.wipe: the sizes follow the record, and the wipe leaves nothing in any field" {
     for (p, nodes) in [(baseline(), 256u64), (variant(6, 6, 65536) ?? baseline(), 7)] {
         let w = new_workspace(p, random(1, 16))
-        let sizes = (w.chains.len(), w.stack.len(), w.scratch.len())
+        let sizes = (w.indexes.len(), w.chains.len(), w.stack.len(), w.scratch.len())
+        for i in 0..w.indexes.len() { w.indexes[i] = 1 }
         for i in 0..w.chains.len() { w.chains[i] = 1 }
         for i in 0..w.stack.len() { w.stack[i] = 1 }
         for i in 0..w.scratch.len() { w.scratch[i] = 1 }
@@ -22,7 +23,7 @@ test "shrincs.workspace.wipe: the sizes follow the record, and the wipe leaves n
         wipe(mut w)
         let after = empty_fields(w)
         destroy(move w)
-        assert sizes == (512, 16 * nodes, 64)
-        assert before == [false, false, false, false] && after == [true, true, true, true]
+        assert sizes == (32, 512, 16 * nodes, 64)
+        assert before == Vec.filled<bool>(5, false) && after == Vec.filled<bool>(5, true)
     }
 }

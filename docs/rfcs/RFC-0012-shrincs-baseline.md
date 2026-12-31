@@ -478,8 +478,8 @@ cost in the last column.
 ([RFC-0004](RFC-0004-wholeblood-and-dialysis.md#the-linear-set)), in the form that rules SLH-7
 and SLH-10 of [RFC-0011](RFC-0011-slh-dsa.md) give the SLH-DSA workspace. Its fields are separate
 heap cells whose sizes depend on the parameter record only: the chain buffer of
-`chain_count * 16` bytes, the node stack of at most `tree_height + 1` nodes, and hash input
-scratch. One workspace is created by each core of the `derand` functions, by `sign_leaf` and by a
+`chain_count * 16` bytes, the node stack of at most `tree_height + 1` nodes, hash input scratch,
+and two public parts, the digits of a digest and the hash state after the block of `pk_seed`. One workspace is created by each core of the `derand` functions, by `sign_leaf` and by a
 public kernel that is called directly; the functions below them receive its fields and allocate
 nothing. Its sink is registered with `defer` at creation and overwrites every cell with
 `dialysis.scrub_bytes`. The stateless component runs in the workspace of the SLH-DSA engine.
