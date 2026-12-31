@@ -119,9 +119,7 @@ priv const MAX_INTEGER: u64 = 9007199254740991
 
 // One line without its line feed (TR-1, TR-4, TR-5, TR-7).
 pub fn parse_record(line: [u8]) -> Record fails { BadRecord } {
-    if line.is_empty() { fail BadRecord { message: "blank line" } }
-    if line[line.len() - 1] == 13 { fail BadRecord { message: "carriage return at the end of the line" } }
-    let v = try { std.json.Value.parse_bytes(line)? } catch { std.json.Bad { at, .. } => fail BadRecord { message: "malformed JSON at byte $at" } }
+    let v = json_line(line)?
     known_members(v, ["v", "suite", "case", "point", "profile", "in", "out", "expect", "seed"], "the record")?
     if integer_in(v, "v")? != 1 { fail BadRecord { message: "v is not 1" } }
     let suite = text_in(v, "suite")?
@@ -139,6 +137,12 @@ pub fn parse_record(line: [u8]) -> Record fails { BadRecord } {
     Record { suite, case: integer_in(v, "case")?, point, profile, input, output, expect, seed }
 }
 
+priv fn json_line(line: [u8]) -> std.json.Value fails { BadRecord } {
+    if line.is_empty() { fail BadRecord { message: "blank line" } }
+    if line[line.len() - 1] == 13 { fail BadRecord { message: "carriage return at the end of the line" } }
+    try { std.json.Value.parse_bytes(line)? } catch { std.json.Bad { at, .. } => fail BadRecord { message: "malformed JSON at byte $at" } }
+}
+
 priv fn fields(v: std.json.Value, side: str, members: Vec<Member>) -> Vec<(str, Field)> fails { BadRecord } {
     let .Some(object) = v.get_view(side) else { fail BadRecord { message: "no member $side" } }
     let names: Vec<str> = []
@@ -149,12 +153,7 @@ priv fn fields(v: std.json.Value, side: str, members: Vec<Member>) -> Vec<(str, 
         if m.optional && object.get_view(m.name).is_none() { continue }
         let field = match m.kind {
             .Integer => Field.Integer(integer_in(object, m.name)?),
-            .Bytes => {
-                let text = text_in(object, m.name)?
-                if !std.enc.is_lower_hex(text) { fail BadRecord { message: "$side.${m.name} is not lower-case hexadecimal" } }
-                let bytes = try { std.enc.hex_decode_vec(text)? } catch { std.Malformed { .. } => fail BadRecord { message: "$side.${m.name} has an odd number of digits" } }
-                Field.Bytes(bytes)
-            }
+            .Bytes => Field.Bytes(bytes_in(object, m.name, "$side.${m.name}")?),
             .Token { words } => {
                 let text = text_in(object, m.name)?
                 if !words.contains(text) { fail BadRecord { message: "$side.${m.name}: unknown word $text" } }
@@ -177,6 +176,13 @@ priv fn known_members(v: std.json.Value, names: Vec<str>, what: str) fails { Bad
 
 priv fn text_in(v: std.json.Value, member: str) -> str fails { BadRecord } {
     try { text_of(v, member)? } catch { MissingField { .. } => fail BadRecord { message: "no text member $member" } }
+}
+
+// `place` names the member in a message.
+priv fn bytes_in(v: std.json.Value, member: str, place: str) -> Vec<u8> fails { BadRecord } {
+    let text = text_in(v, member)?
+    if !std.enc.is_lower_hex(text) { fail BadRecord { message: "$place is not lower-case hexadecimal" } }
+    try { std.enc.hex_decode_vec(text)? } catch { std.Malformed { .. } => fail BadRecord { message: "$place has an odd number of digits" } }
 }
 
 priv fn integer_in(v: std.json.Value, member: str) -> u64 fails { BadRecord } {

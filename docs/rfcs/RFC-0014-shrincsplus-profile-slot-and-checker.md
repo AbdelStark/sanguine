@@ -324,7 +324,7 @@ the table, no insignificant whitespace, line feed endings.
 | `pk`, `msg`, `ctx`, `sig` | lower-case hexadecimal | Inputs of the source record |
 | `reference` | integer 0 or 1 | Verdict recorded in the vector file: 1 for `out.valid`, 0 for `expect` `false` |
 | `model` | integer 0 or 1 | Verdict of the Lean model |
-| `compressions` | integer | Count under the cost convention, CM-4 included |
+| `compressions` | integer, at most 4,294,967,295 | Count under the cost convention, CM-4 included. The limit keeps the products of GF-4 and of `margin` below `2^63` |
 
 ```json
 {"schema":"sanguine.golf-input/v1","index":0,"case":0,"profile":"SHRINCS","pk":"<96 hex digits>","msg":"<64 hex digits>","ctx":"","sig":"<1096 hex digits>","reference":1,"model":1,"compressions":255}
@@ -374,7 +374,7 @@ input of verification is public.
 | `schema` | string | `sanguine.golf-report/v1` |
 | `contract` | object | `commit` (40 hexadecimal digits), `numerator`, `denominator`, `max_signature_bytes` |
 | `input` | object | `file` (name without directory), `sha256`, `records` |
-| `cells` | array of 4 | Per profile and path: `profile`, `path` (`stateful` or `stateless`), `enforced` (boolean), `records`, `in_scope`, `within`, `exceeds_ceiling`, `min_compressions`, `max_compressions` |
+| `cells` | array of 4 | Per profile and path: `profile`, `path` (`stateful` or `stateless`), `enforced` (boolean), `records`, `in_scope`, `within`, `exceeds_ceiling`, `min_compressions`, `max_compressions`. The last two are over the records in scope with `reference` 1, and 0 without one |
 | `vectors` | array | Per input line, in input order: `index`, `case`, `profile`, `path` (`stateful`, `stateless` or `none`), `signature_bytes`, `valid` (`blood`, `model`, `reference`, each 0 or 1), `in_scope` (boolean), `compressions`, `failed` (identifiers of failed checks; empty on success). For records in scope also `allowance`, `margin` and `inequality` (`within` or `exceeds_ceiling`) |
 | `missing_cells` | array of strings | Present when GF-5 fails |
 | `result` | string | `pass` or `fail` |

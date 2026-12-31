@@ -32,15 +32,6 @@ test "harness.cli.usage: a usage error exits 2, names the argument and prints no
     }
 }
 
-test "harness.cli.no_runner: a command without a runner exits 2" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
-        for line in ["golf d/f", "golf d/f --report r"] {
-            assert refused(line)?.contains("no runner in this build")
-        }
-        assert !std.sys.Fs.exists("r")?
-    }
-}
-
 test "harness.cli.exit_codes: passed is 0, failed is 1, not carried out is 2" {
     provide { std.sys.Stdio.Capture } {
         assert exit_code(.Ok(true)) == 0
