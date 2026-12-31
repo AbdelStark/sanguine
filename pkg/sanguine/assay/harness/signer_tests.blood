@@ -4,9 +4,10 @@ fn event(case: u64, input: str, output: str) -> str {
     "{\"v\":1,\"suite\":\"signer\",\"case\":$case,\"point\":\"shrincs.signer.step\",\"profile\":\"SHRINCS\",\"in\":{$input},\"out\":{$output}}\n"
 }
 
-fn enrolment(case: u64, key: u64, output: str) -> str { event(case, "\"capacity\":3,\"depth\":2,\"event\":\"enroll\",\"key\":$key,\"seed\":\"01\",\"shape\":0", output) }
+// Each key has a seed of its own.
+fn enrolment(case: u64, key: u64, output: str) -> str { event(case, "\"capacity\":3,\"depth\":2,\"event\":\"enroll\",\"key\":$key,\"seed\":\"${hex_of((key % 251).to_u8(), 48)}\",\"shape\":0", output) }
 
-fn on_key(case: u64, name: str, key: u64, output: str) -> str { event(case, "\"event\":\"$name\",\"key\":$key", output) }
+fn on_key(case: u64, name: str, key: u64, output: str) -> str { event(case, "\"event\":\"$name\",\"key\":$key${if name == "request" { ",\"msg\":\"0102\"" } else { "" }}", output) }
 
 fn joined(lines: Vec<str>) -> str {
     let all = ""
@@ -70,19 +71,58 @@ test "harness.check.signer_scripts: the state layer answers a script as the mode
 test "harness.check.signer_known_degraded: a second enrolment of an exhausted key is known, and has no next counter" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         let script = joined([enrolment(5, 0, "\"enrollment\":\"enrolled\",\"peek\":0"), on_key(5, "exhaust", 0, ""), enrolment(5, 0, "\"enrollment\":\"known\"")])
-        assert outcome_of(script, " --signer layer")?.0 == 0
+        for mode in ["layer", "seal"] { assert outcome_of(script, " --signer $mode")?.0 == 0 }
         let (code, report) = outcome_of(script.replace("known", "refused"), " --signer layer")?
         assert code == 1 && report.contains("\"mismatch_total\":1,")
         assert report.contains(r#""line":3,"suite":"signer","case":5,"point":"shrincs.signer.step","profile":"SHRINCS","kind":"value","member":"enrollment","reproduce":"sanguine-harness check t --case 5 --point shrincs.signer.step --signer layer""#)
     }
 }
 
-test "harness.check.signer_unbound: without the option the scripts have no binding" {
+@tag("slow")
+@timeout(ms: 180000)
+test "harness.check.signer_scripts: mode seal gives the same answers with real keys, for both profiles" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
-        for options in ["", " --signer seal"] {
-            let (code, report) = outcome_of(full_script(0), options)?
-            assert code == 1 && report.contains("\"mismatch_total\":19,") && report.contains("\"kind\":\"unbound\"")
+        let script = full_script(0)
+        for text in [script.clone(), script.replace("\"SHRINCS\"", "\"ShrincsPlusRef\"")] { assert outcome_of(text, "")?.0 == 0 }
+    }
+}
+
+@timeout(ms: 180000)
+test "harness.check.signer_path: mode seal finds another path, reason, counter or answer at its record" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let script = joined([
+            enrolment(0, 1, "\"enrollment\":\"enrolled\",\"peek\":0"), on_key(0, "request", 1, "\"counter\":0,\"path\":\"stateful\",\"peek\":1,\"reservation\":\"reserved\""),
+            on_key(0, "lose", 1, ""), on_key(0, "request", 1, "\"path\":\"stateless\",\"reason\":\"missing\",\"reservation\":\"missing\""),
+        ])
+        for (from, to, line, difference) in [
+            ("\"path\":\"stateless\",\"reason\":\"missing\"", "\"counter\":1,\"path\":\"stateful\"", 4u64, "\"kind\":\"outcome\",\"outcome\":\"stateless\""),
+            ("\"counter\":0,\"path\":\"stateful\"", "\"path\":\"stateless\",\"reason\":\"missing\"", 2, "\"kind\":\"outcome\",\"outcome\":\"stateful\""),
+            ("\"reason\":\"missing\"", "\"reason\":\"uncertain\"", 4, "\"kind\":\"value\",\"member\":\"reason\""),
+        ] {
+            let changed = script.replace(from, to)
+            assert changed != script
+            let (code, report) = outcome_of(changed, "")?
+            assert code == 1 && report.contains("\"mismatch_total\":1,") && report.contains("\"line\":$line,") && report.contains(difference)
         }
+        // Mode `layer` does not see the path, and `seal` never falls back to it.
+        assert outcome_of(script.replace("\"reason\":\"missing\"", "\"reason\":\"uncertain\""), " --signer layer")?.0 == 0
+    }
+}
+
+test "harness.check.signer_seal_malformed: a script that mode seal cannot replay ends the run at its line" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let first = enrolment(0, 1, "\"enrollment\":\"enrolled\",\"peek\":0")
+        for (second, message) in [
+            (on_key(0, "request", 2, ""), "t:2: in.key: request before the enroll of key 2"),
+            (enrolment(0, 2, "").replace(hex_of(2, 48), hex_of(2, 47)), "t:2: in.seed has 47 bytes, not 48"),
+            (enrolment(0, 2, "").replace("\"depth\":2", "\"depth\":0"), "t:2: no structure has the shape 0 and the depth 0"),
+            (enrolment(0, 2, "").replace("\"SHRINCS\"", "\"ShrincsPlusRef\""), "t:2: two profiles in one script"),
+        ] {
+            let (code, text) = outcome_of(joined([first.clone(), second.clone()]), "")?
+            assert code == 2 && text.contains(message)
+        }
+        let (code, text) = outcome_of(first.replace("\"SHRINCS\"", "\"ML-DSA-44\""), "")?
+        assert code == 2 && text.contains("t:1: shrincs.signer.step does not know the profile ML-DSA-44")
     }
 }
 
@@ -107,6 +147,21 @@ test "harness.check.signer_repeat: a counter that was given before is a mismatch
         provide { sanguine.clot.VeinState.Volatile } {
             let _ = layer_step(enroll, mut given)?
             assert (layer_step(request, mut given)? is .Outcome { name: "repeated_counter" }) == repeats
+        }
+    }
+}
+
+test "harness.check.signer_seal_repeat: mode seal refuses a second signature at one counter" {
+    let enroll = parse_record(std.bytes.of_str(enrolment(0, 0, "").trim_end()))?
+    let request = parse_record(std.bytes.of_str(on_key(0, "request", 0, "").trim_end()))?
+    let signers: Signers<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>> = Signers { names: [], publics: [], given: [] }
+    let secrets = Vec.new_linear<sanguine.pulse.SecretKey<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>>>()
+    defer { Vec.drain_with(move secrets) { move sk => sanguine.pulse.SecretKey.retire(move sk) } }
+    // The second store has forgotten the first.
+    for repeats in [false, true] {
+        provide { sanguine.clot.VeinState.Volatile, sanguine.assay.Assay.Audit } {
+            let _ = seal_step(enroll, mut signers, mut secrets)?
+            assert (seal_step(request, mut signers, mut secrets)? is .Outcome { name: "repeated_counter" }) == repeats
         }
     }
 }

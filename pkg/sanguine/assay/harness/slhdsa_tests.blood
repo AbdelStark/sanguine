@@ -2,7 +2,7 @@ namespace sanguine.assay.harness
 
 // Members of `in`, by name. An integer is written with `#` after its name.
 fn point_line(point: str, profile: str, input: [(str, str)], more: str) -> str {
-    let suite = if point.starts_with("mlkem.") { "mlkem" } else if point.starts_with("mldsa.") { "mldsa" } else { "slhdsa" }
+    let suite = if point.starts_with("mlkem.") { "mlkem" } else if point.starts_with("mldsa.") { "mldsa" } else if point.starts_with("shrincs.") { "shrincs" } else { "slhdsa" }
     let members = ""
     for (name, value) in input {
         if members != "" { members.push(",") }
@@ -149,7 +149,7 @@ test "harness.check.draws: an operation makes the draws of its row, and no other
             assert code == 1 && report.contains("\"outcome\":\"draws: ") && report.contains(outcome)
         }
         for (profile, op, draws, message) in [
-            ("SLH-DSA-SHA2-192f", "transfuse", "", "SLH-DSA-SHA2-192f has no operation transfuse"), ("SHRINCS", "keygen", keygen.clone(), "marrow.draws does not know the profile SHRINCS"),
+            ("SLH-DSA-SHA2-192f", "transfuse", "", "SLH-DSA-SHA2-192f has no operation transfuse"), ("SHRINCS", "keygen", keygen.clone(), "SHRINCS has no operation keygen"), ("SLH-DSA-SHA2-192f", "keygen_vein", "", "SLH-DSA-SHA2-192f has no operation keygen_vein"), ("TOY", "keygen", "", "marrow.draws does not know the profile TOY"),
             ("SLH-DSA-SHA2-192f", "seal", "00000009000000", "out.draws has 7 bytes, not 8 for each draw"),
             ("SLH-DSA-SHA2-192f", "seal", "0000000000000018", "out.draws has the draw 0 of 24 bytes"), ("SLH-DSA-SHA2-192f", "seal", "0000000c00000018", "out.draws has the draw 12 of 24 bytes"),
             ("SLH-DSA-SHA2-192f", "seal", "00000009ffffffff", "out.draws has the draw 9 of 4294967295 bytes"),

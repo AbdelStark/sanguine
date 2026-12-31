@@ -250,7 +250,9 @@ is used when the model's validation refuses an input: `PublicKeyLength`, `Encaps
 `SignatureLength`, `PublicKeyLength` at `mldsa.verify`, `slh.verify` and `shrincs.verify`;
 `ContextLength` at `shrincs.verify`; `StructureDepth` at `shrincs.keygen`. No record expects
 `StructureShape`: `shape` selects one of the two `Structure` constructors, and only secret-key
-import raises that variant ([RFC-0006](RFC-0006-assay-rejection-service.md)).
+import raises that variant ([RFC-0006](RFC-0006-assay-rejection-service.md)). A record with a
+`depth` above 255 expects `StructureDepth` too. The constructors take a `u8`, so their type stops
+such a value, and the harness gives the refusal itself.
 No record expects a `Fault`. `GrindExhausted` needs a digest for which no counter below
 `grind_range` qualifies; no such input is known for the two profile records, and the
 single-attempt record that makes the case reachable is not a trace profile: test
@@ -367,7 +369,8 @@ issue of each milestone records measured times and adjusts the plan file; counts
 part of this RFC's contract. Measured for generation of the seven suites with the fixed seeds
 on macOS arm64: 31 s of processor time and 29 MB for `pr`, 358 s and 449 MB for `nightly`. The suite
 `shrincs` takes 9 s for the 4 cases of one seed and 75 s for 32. The golden set takes 74 s of
-processor time. The time of a replay is still unknown.
+processor time. The replay of the two `signer` files of tier `pr`, 532 records in mode `seal`, took
+99 s and 130 s in two runs on an Apple M4 Max; the two `shrincs` files, 92 records, took 3 s.
 
 ### Golden set
 
@@ -417,18 +420,17 @@ Every record with a `key` carries `out.peek` (integer) when the model's `peek` f
 value after the event, and omits it otherwise. After each such event the harness calls
 `VolatileControl.peek(key_id)` and requires `.Some` of that value, or `.None`.
 
-The harness replays a script inside one
-`provide { Marrow.KatReplay, VeinState.Volatile, Assay.Audit }` block, so the store starts empty
-and ends with the case. There are two replay modes:
+The harness replays a script inside one `provide { VeinState.Volatile, Assay.Audit }` block, so the
+store starts empty and ends with the case. Each `request` in mode `seal` has a `Marrow.KatReplay` of its own, so a
+wrong path at one record leaves no draw for the next. There are two replay modes:
 
 | Mode | `enroll` | `request` | Compared | Needs |
 |---|---|---|---|---|
 | `seal` (default) | As in the table above | `clot.seal_vein` | `enrollment`; `Sealed.path` against `path`, `counter` and `reason`; `moved`; `peek`. Every signature is verified with `clot.verify`. Over the script no stateful `(key, counter)` pair may repeat | The SHRINCS engine (M5) |
 | `layer` (`--signer layer`) | `VeinState.enroll(key_id, capacity)`, where `key_id` is `key` as 16 bytes big-endian; no key pair | `VeinState.reserve(key_id)` | `enrollment`, `reservation`, `counter`, `moved`, `peek`. A `reserved` answer that repeats a `(key, counter)` pair of the script is a mismatch of kind `outcome` with the outcome `repeated_counter`, whatever the record expects | The state layer only (M3) |
 
-Before M5 mode `seal` has no binding. A run without `--signer layer` then reports
-`shrincs.signer.step` as `unbound` under rule CK-2 and exits 1; it does not fall back to mode
-`layer`.
+Mode `seal` never falls back to mode `layer`. A script that it cannot replay, such as one with an
+event before the first `enroll` of its key, is malformed input.
 
 The enrolment answer is taken where it can be observed. `marrow.keygen_vein` does not return it
 and `peek` cannot stand in for it, because `peek` is `.None` for a refused enrolment and for a

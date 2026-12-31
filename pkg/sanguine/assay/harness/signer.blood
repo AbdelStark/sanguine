@@ -27,25 +27,31 @@ priv fn layer_step(r: Record, mut given: Vec<(u64, u64)>) -> Found needs { sangu
     }
     let key = integer_at(r, "key")?
     let id = key_id(key)
+    if event == "request" {
+        let answer = match sanguine.clot.VeinState.reserve(id) {
+            .Reserved { counter } => {
+                // No two signatures at one counter, whatever the record expects (SC-6).
+                if given.contains((key, counter)) { return .Outcome("repeated_counter") }
+                given.push((key, counter))
+                out.push(("counter", Field.Integer(counter)))
+                "reserved"
+            },
+            .Missing => "missing",
+            .Uncertain => "uncertain",
+            .Exhausted => "exhausted",
+        }
+        out.push(("reservation", Field.Token(answer.clone())))
+    } else { store_event(r, event, id, mut out)? }
+    push_peek(id, mut out)
+    .Members(out)
+}
+
+// The events that both modes pass to the store in the same way.
+priv fn store_event(r: Record, event: str, id: sanguine.clot.KeyId, mut out: Vec<(str, Field)>) needs { sanguine.clot.VeinState, sanguine.clot.VeinState.VolatileControl } fails { BadRecord } {
     match event {
         "enroll" => {
             let answer = match sanguine.clot.VeinState.enroll(id, integer_at(r, "capacity")?) { .Enrolled => "enrolled", .Known => "known", .Refused => "refused" }
             out.push(("enrollment", Field.Token(answer.clone())))
-        },
-        "request" => {
-            let answer = match sanguine.clot.VeinState.reserve(id) {
-                .Reserved { counter } => {
-                    // No two signatures at one counter, whatever the record expects (SC-6).
-                    if given.contains((key, counter)) { return .Outcome("repeated_counter") }
-                    given.push((key, counter))
-                    out.push(("counter", Field.Integer(counter)))
-                    "reserved"
-                },
-                .Missing => "missing",
-                .Uncertain => "uncertain",
-                .Exhausted => "exhausted",
-            }
-            out.push(("reservation", Field.Token(answer.clone())))
         },
         "seek" => out.push(("moved", Field.Integer(if sanguine.clot.VeinState.VolatileControl.seek(id, integer_at(r, "counter")?) { 1 } else { 0 }))),
         "lose" => sanguine.clot.VeinState.VolatileControl.lose(id),
@@ -53,8 +59,10 @@ priv fn layer_step(r: Record, mut given: Vec<(u64, u64)>) -> Found needs { sangu
         "exhaust" => sanguine.clot.VeinState.VolatileControl.exhaust(id),
         _ => fail BadRecord { message: "in.event: no action for $event" },
     }
+}
+
+priv fn push_peek(id: sanguine.clot.KeyId, mut out: Vec<(str, Field)>) needs { sanguine.clot.VeinState.VolatileControl } {
     if sanguine.clot.VeinState.VolatileControl.peek(id) is .Some(next) { out.push(("peek", Field.Integer(next))) }
-    .Members(out)
 }
 
 // The integer that names a key in a script, as 16 bytes big-endian.
@@ -68,3 +76,159 @@ priv fn token_at(r: Record, name: str) -> str fails { BadRecord } {
     for m in r.input { if m.0 == name { if m.1 is .Token(t) { return t.clone() } } }
     fail BadRecord { message: "no input $name" }
 }
+
+// The replay in mode `seal`: every request is a signature of a real key, and every signature is verified.
+pub fn seal_binding() -> Binding { Binding { point: STEP, run: .Script(seal_script) } }
+
+priv fn seal_script(script: Vec<Record>) -> Vec<Result<Found, BadRecord>> {
+    match profile_of(script[0]) {
+        "SHRINCS" => seal_steps<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>>(script),
+        "ShrincsPlusRef" => seal_steps<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.ShrincsPlusRef>>(script),
+        _ => {
+            let out: Vec<Result<Found, BadRecord>> = []
+            for r in script { out.push(.Err(unknown_profile(r))) }
+            out
+        },
+    }
+}
+
+// The key pairs of a script by their number. `given` has the key and the counter of every stateful signature so far.
+priv struct Signers<P> { names: Vec<u64>, publics: Vec<sanguine.pulse.PublicKey<P>>, given: Vec<(sanguine.clot.KeyId, u64)> }
+
+priv fn seal_steps<P: sanguine.pulse.Encoding + sanguine.clot.VeinProfile + sanguine.clot.VerifyProfile>(script: Vec<Record>) -> Vec<Result<Found, BadRecord>> {
+    let out: Vec<Result<Found, BadRecord>> = []
+    let signers: Signers<P> = Signers { names: [], publics: [], given: [] }
+    let secrets = Vec.new_linear<sanguine.pulse.SecretKey<P>>()
+    provide { sanguine.clot.VeinState.Volatile, sanguine.assay.Assay.Audit } {
+        for r in script {
+            out.push(if r.profile == script[0].profile { try seal_step<P>(r, mut signers, mut secrets) } else { .Err(BadRecord { message: "two profiles in one script" }) })
+        }
+    }
+    Vec.drain_with(move secrets) { move sk => sanguine.pulse.SecretKey.retire(move sk) }
+    out
+}
+
+priv fn seal_step<P: sanguine.pulse.Encoding + sanguine.clot.VeinProfile + sanguine.clot.VerifyProfile>(r: Record, mut signers: Signers<P>, mut secrets: Vec<sanguine.pulse.SecretKey<P>>) -> Found
+    needs { sanguine.clot.VeinState, sanguine.clot.VeinState.VolatileControl, sanguine.assay.Assay, sanguine.assay.Assay.AuditControl } fails { BadRecord } {
+    let event = token_at(r, "event")?
+    let out: Vec<(str, Field)> = []
+    // `seal_vein` gives the path and the reason, not the answer of the store. Mode `layer` compares that one.
+    for m in r.output { if m.0 == "reservation" { out.push(m.clone()) } }
+    if event == "fail_next_write" {
+        sanguine.clot.VeinState.VolatileControl.fail_next_write()
+        return .Members(out)
+    }
+    let name = integer_at(r, "key")?
+    let at = match signers.names.find_index({ n => n == name }) {
+        .Some(i) => i,
+        .None => {
+            if event != "enroll" { fail BadRecord { message: "in.key: $event before the enroll of key $name" } }
+            let (sk, pk) = scripted_pair<P>(r)?
+            secrets.push_linear(move sk)
+            signers.names.push(name)
+            signers.publics.push(pk)
+            signers.names.len() - 1
+        },
+    }
+    let id = stateful_root(sanguine.pulse.PublicKey.as_bytes(signers.publics[at])[32..48])
+    if event == "request" {
+        let message = bytes_at(r, "msg")?
+        let expects_stateless = r.output.any { m => m.0 == "path" && m.1 == Field.Token("stateless") }
+        let sealed = match seal_once<P>(secrets[at], message, sanguine.clot.Context.empty(), if expects_stateless { Vec.filled<u8>(16, 0x5au8) } else { [] }) {
+            .Ok(s) => s,
+            .Err(outcome) => return .Outcome(outcome.clone()),
+        }
+        if !sanguine.clot.verify(signers.publics[at], message, sanguine.clot.Context.empty(), sealed.signature) { return .Outcome("false") }
+        match sealed.path {
+            .Stateful { counter } => {
+                // No two signatures at one counter, whatever the record expects (SC-6).
+                if signers.given.contains((id, counter)) { return .Outcome("repeated_counter") }
+                signers.given.push((id, counter))
+                out.push(("counter", Field.Integer(counter)))
+                out.push(("path", Field.Token("stateful")))
+            },
+            .Stateless { reason } => {
+                let word = match reason { .Missing => "missing", .Uncertain => "uncertain", .Exhausted => "exhausted", .OutOfRange => "out_of_range" }
+                out.push(("path", Field.Token("stateless")))
+                out.push(("reason", Field.Token(word.clone())))
+            },
+        }
+    } else { store_event(r, event, id, mut out)? }
+    push_peek(id, mut out)
+    .Members(out)
+}
+
+// The derivation and the import. Neither enrols the key.
+priv fn scripted_pair<P: sanguine.pulse.Encoding + sanguine.clot.VeinProfile>(r: Record) -> (sanguine.pulse.SecretKey<P>, sanguine.pulse.PublicKey<P>) needs { sanguine.assay.Assay, sanguine.assay.Assay.AuditControl } fails { BadRecord } {
+    let (seed, shape, depth) = (exactly(r, "seed", 48)?, below(r, "shape", 2)?.to_u8(), below(r, "depth", 256)?.to_u8())
+    let (sk, pk) = (Vec.filled<u8>(82, 0u8), Vec.filled<u8>(48, 0u8))
+    if !sanguine.shrincs.derand.keygen(sanguine.clot.VeinProfile.vein<P>(), seed, shape, depth, mut sk, mut pk) { fail BadRecord { message: "no structure has the shape $shape and the depth $depth" } }
+    try {
+        let public = sanguine.pulse.PublicKey.from_bytes<P>(pk)?
+        (sanguine.pulse.SecretKey.from_bytes<P>(sk)?, public)
+    } catch { sanguine.assay.Rejected { .. } => fail BadRecord { message: "the key of in.seed: ${drained()}" } }
+}
+
+priv fn stateful_root(bytes: [u8]) -> sanguine.clot.KeyId {
+    let raw = [0u8; 16]
+    for i in 0u64..16 { raw[i] = bytes[i] }
+    sanguine.clot.KeyId { raw }
+}
+
+// One call of `seal_vein`. `draw` is the draw of the stateless path, and is empty if the record expects the other path. A
+// path that the record does not expect is the error, by its name.
+priv fn seal_once<P: sanguine.pulse.Encoding + sanguine.clot.VeinProfile>(sk: sanguine.pulse.SecretKey<P>, message: [u8], ctx: sanguine.clot.Context, draw: Vec<u8>) -> Result<sanguine.clot.Sealed<P>, str> needs { sanguine.clot.VeinState } {
+    provide { sanguine.marrow.Marrow.KatReplay } {
+        if !draw.is_empty() { sanguine.marrow.Marrow.ReplayControl.feed(.ShrincsOptRand, draw) }
+        let sealed = try { sanguine.clot.seal_vein(sk, message, ctx)? } catch {
+            sanguine.marrow.Error.Exhausted { wanted, left } => return .Err(if draw.is_empty() { "stateless" } else { "draws: $wanted bytes wanted, $left left" }),
+            sanguine.marrow.Error.Mismatch { wanted, scripted } => return .Err("draws: $wanted wanted, $scripted scripted"),
+            sanguine.marrow.Error.Unavailable { .. } => return .Err("draws: no entropy"),
+            sanguine.Fault.LoopBound { .. } => return .Err("fault"),
+            sanguine.Fault.GrindExhausted => return .Err("fault"),
+        }
+        if sealed.path is .Stateful { .. } && !draw.is_empty() { return .Err("stateful") }
+        let left = sanguine.marrow.Marrow.ReplayControl.remaining()
+        if left != 0 { return .Err("draws: $left bytes are left") }
+        .Ok(sealed)
+    }
+}
+
+priv fn vein_sign_point(r: Record) -> Found fails { BadRecord } {
+    match profile_of(r) {
+        "SHRINCS" => vein_sign<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>>(r)?,
+        "ShrincsPlusRef" => vein_sign<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.ShrincsPlusRef>>(r)?,
+        _ => fail unknown_profile(r),
+    }
+}
+
+// No public function signs at a counter that the caller names (OT-1). So the key is enrolled here, and the store moves
+// forward to the counter. Without a counter the store has no record of the key.
+priv fn vein_sign<P: sanguine.pulse.Encoding + sanguine.clot.VeinProfile>(r: Record) -> Found fails { BadRecord } {
+    let (raw, message, ctx) = (exactly(r, "sk", 82)?, bytes_at(r, "msg")?, bytes_at(r, "ctx")?)
+    let expects_stateful = r.output.any { m => m.0 == "stateful" && m.1 == Field.Integer(1) }
+    let counter: Option<u64> = if has_input(r, "counter") { .Some(integer_at(r, "counter")?) } else { .None }
+    // The reference takes `pk_seed` if it has no random bytes.
+    let draw: Vec<u8> = if expects_stateful { [] } else if has_input(r, "opt_rand") { exactly(r, "opt_rand", 16)?.to_vec() } else { raw[32..48].to_vec() }
+    provide { sanguine.clot.VeinState.Volatile, sanguine.assay.Assay.Audit } {
+        try {
+            let sk = sanguine.pulse.SecretKey.from_bytes<P>(raw)?
+            defer { sanguine.pulse.SecretKey.retire(move sk) }
+            let context = sanguine.clot.Context.from_bytes(ctx)?
+            if counter is .Some(n) {
+                let id = stateful_root(raw[66..82])
+                if sanguine.clot.VeinState.enroll(id, sanguine.clot.Structure.capacity(structure_of(raw[64], raw[65])?)) != .Enrolled { return Found.Outcome("not enrolled") }
+                if !sanguine.clot.VeinState.VolatileControl.seek(id, n) { return Found.Outcome("not moved") }
+            }
+            let sealed = match seal_once<P>(sk, message, context, draw) {
+                .Ok(s) => s,
+                .Err(outcome) => return Found.Outcome(outcome.clone()),
+            }
+            let expected: sanguine.clot.Path = if expects_stateful { .Stateful { counter: counter ?? 0 } } else { .Stateless { reason: if counter.is_some() { .Exhausted } else { .Missing } } }
+            if sealed.path != expected { return Found.Outcome("${sealed.path}") }
+            Found.Members([("sig", Field.Bytes(sanguine.clot.Signature.to_bytes(sealed.signature))), ("stateful", Field.Integer(if expects_stateful { 1 } else { 0 }))])
+        } catch { sanguine.assay.Rejected { .. } => Found.Outcome(drained()) }
+    }
+}
+
+priv fn has_input(r: Record, name: str) -> bool { r.input.any { m => m.0 == name } }

@@ -5,6 +5,7 @@ namespace sanguine.assay.harness
 priv enum Question {
     // Whether the constructors accept these inputs. The name of a refusal is that of its variant.
     Signature { pk: Vec<u8>, sig: Vec<u8> }
+    VeinSignature { pk: Vec<u8>, ctx: Vec<u8>, sig: Vec<u8> }
     EncapsulationKey { ek: Vec<u8> }
     Decapsulation { dk: Vec<u8>, c: Vec<u8> }
     // One operation under a script.
@@ -32,6 +33,8 @@ priv fn ask_facade(profile: str, question: Question) -> Option<Result<Vec<(sangu
         "SLH-DSA-SHAKE-192f" => .Some(signature_facade<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF>>(question)),
         "SLH-DSA-SHAKE-256s" => .Some(signature_facade<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeS>>(question)),
         "SLH-DSA-SHAKE-256f" => .Some(signature_facade<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF>>(question)),
+        "SHRINCS" => .Some(vein_facade<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>>(question)),
+        "ShrincsPlusRef" => .Some(vein_facade<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.ShrincsPlusRef>>(question)),
         _ => .None,
     }
 }
@@ -43,6 +46,23 @@ priv fn signature_facade<P: sanguine.pulse.Encoding + sanguine.pulse.Scheme + sa
     match question {
         .Signature { pk, sig } => signature_refusal<P>(pk, sig),
         .Draws { op, script } => signature_draws<P>(op, script),
+        .VeinSignature { .. } => .Err(OTHER_FAMILY),
+        .EncapsulationKey { .. } => .Err(OTHER_FAMILY),
+        .Decapsulation { .. } => .Err(OTHER_FAMILY),
+    }
+}
+
+priv fn vein_facade<P: sanguine.pulse.Encoding + sanguine.clot.VeinProfile + sanguine.clot.VerifyProfile>(question: Question) -> Result<Vec<(sanguine.marrow.Purpose, u64)>, str> {
+    match question {
+        // The stateless component alone has no constructor, so nothing is refused.
+        .Signature { .. } => .Ok([]),
+        .VeinSignature { pk, ctx, sig } => provide { sanguine.assay.Assay.Audit } {
+            try {
+                let _ = sanguine.clot.Context.from_bytes(ctx)?
+                signature_refusal<P>(pk, sig)
+            } catch { sanguine.assay.Rejected { .. } => .Err(drained()) }
+        },
+        .Draws { op, script } => vein_draws<P>(op, script),
         .EncapsulationKey { .. } => .Err(OTHER_FAMILY),
         .Decapsulation { .. } => .Err(OTHER_FAMILY),
     }
@@ -58,6 +78,7 @@ priv fn kem_facade<P: sanguine.pulse.Encoding + sanguine.pulse.Scheme + sanguine
             },
             .Draws { op, script } => return kem_draws<P>(op, script),
             .Signature { .. } => return .Err(OTHER_FAMILY),
+            .VeinSignature { .. } => return .Err(OTHER_FAMILY),
         } } catch { sanguine.assay.Rejected { .. } => return .Err(drained()) }
         .Ok([])
     }
@@ -165,6 +186,37 @@ priv fn kem_draws<P: sanguine.pulse.Encoding + sanguine.pulse.Scheme + sanguine.
     }
 }
 
+// The key of a signing operation comes from `keygen_vein` under a script of its own. It enrols the key, and the layer
+// decides the path: `Absent` has no record of any key.
+priv fn vein_draws<P: sanguine.pulse.Encoding + sanguine.clot.VeinProfile>(op: str, script: Vec<(sanguine.marrow.Purpose, u64)>) -> Result<Vec<(sanguine.marrow.Purpose, u64)>, str> {
+    if op == "seal_vein_stateless" { provide { sanguine.clot.VeinState.Absent } { vein_operation<P>(op, script) } }
+    else { provide { sanguine.clot.VeinState.Volatile } { vein_operation<P>(op, script) } }
+}
+
+priv fn vein_operation<P: sanguine.pulse.Encoding + sanguine.clot.VeinProfile>(op: str, script: Vec<(sanguine.marrow.Purpose, u64)>) -> Result<Vec<(sanguine.marrow.Purpose, u64)>, str> needs { sanguine.clot.VeinState } {
+    provide { sanguine.marrow.Marrow.KatReplay, sanguine.assay.Assay.Strict } {
+        feed(if op == "keygen_vein" { script.clone() } else { [(.ShrincsSeed, 48)] })
+        try {
+            let (sk, _) = sanguine.marrow.keygen_vein<P>(sanguine.clot.Structure.balanced(1)?)?
+            defer { sanguine.pulse.SecretKey.retire(move sk) }
+            if op == "keygen_vein" { return logged() }
+            provide { sanguine.marrow.Marrow.KatReplay } {
+                feed(script)
+                let sealed = sanguine.clot.seal_vein(sk, [1, 2, 3], sanguine.clot.Context.empty())?
+                if (sealed.path is .Stateful { .. }) != (op == "seal_vein_stateful") { return .Err("the other signing path") }
+                logged()
+            }
+        } catch {
+            sanguine.marrow.Error.Exhausted { wanted, left } => .Err("draws: $wanted bytes wanted, $left left"),
+            sanguine.marrow.Error.Mismatch { wanted, scripted } => .Err("draws: $wanted wanted, $scripted scripted"),
+            sanguine.marrow.Error.Unavailable { .. } => .Err("draws: no entropy"),
+            sanguine.Fault.LoopBound { .. } => .Err("fault"),
+            sanguine.Fault.GrindExhausted => .Err("fault"),
+            sanguine.assay.Rejected { .. } => .Err("refused"),
+        }
+    }
+}
+
 pub fn draws_binding() -> Binding { Binding { point: "marrow.draws", run: .Record({ r => try { draws_point(r)? } }) } }
 
 // The codes of RFC-0005, from 1.
@@ -173,7 +225,7 @@ priv const PURPOSES: [sanguine.marrow.Purpose; 11] = [.MlKemD, .MlKemZ, .MlKemM,
 // The script comes from the draws that the record expects.
 priv fn draws_point(r: Record) -> Found fails { BadRecord } {
     let (name, op) = (profile_of(r), token_at(r, "op")?)
-    let operations: Vec<str> = if name.starts_with("ML-KEM-") { ["keygen", "transfuse", "absorb"] } else { ["keygen", "seal", "seal_deterministic", "verify"] }
+    let operations: Vec<str> = if name.starts_with("ML-KEM-") { ["keygen", "transfuse", "absorb"] } else if name.starts_with("SHRINCS") || name.starts_with("Shrincs") { ["keygen_vein", "seal_vein_stateful", "seal_vein_stateless"] } else { ["keygen", "seal", "seal_deterministic", "verify"] }
     if !operations.any({ known => known == op }) { fail BadRecord { message: "$name has no operation $op" } }
     let script: Vec<(sanguine.marrow.Purpose, u64)> = []
     for m in r.output { if m.1 is .Bytes(bytes) {

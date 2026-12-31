@@ -261,8 +261,7 @@ jobs:
             done
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
-  # The records of the Lean model on the library (RFC-0016). Only suites whose points are all bound are named:
-  # a record without a binding is a mismatch.
+  # The records of the Lean model on the library (RFC-0016). A record without a binding is a mismatch.
   differential:
     needs: lean
     # A skipped job would count as a passed check. Without traces this job fails.
@@ -285,7 +284,7 @@ jobs:
       - run: blood --frozen build sanguine.assay.harness.main -o sanguine-harness
       - name: Replay
         run: |
-          time ./sanguine-harness check vectors/golden/{hash,ntt,mlkem,mldsa,slhdsa}.ndjson traces/{hash,ntt,mlkem,mldsa,slhdsa}.*.ndjson \
+          time ./sanguine-harness check vectors/golden/{hash,ntt,mlkem,mldsa,slhdsa,shrincs,signer}.ndjson traces/*.ndjson \
             --tier "$TIER" --coverage suite --report diff-report.json
       - name: Replay the signer scripts on the state layer
         if: ${{ !cancelled() }}

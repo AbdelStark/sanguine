@@ -1,0 +1,120 @@
+namespace sanguine.assay.harness
+
+// Adapters of the points `shrincs.*`, but for `shrincs.sign` and the scripts, which enrol keys and stand in `signer.blood`.
+pub fn shrincs_bindings() -> Vec<Binding> {
+    [
+        Binding { point: "shrincs.wotsc.grind", run: .Record({ r => try { grind_point(r)? } }) },
+        Binding { point: "shrincs.wotsc.pk_from_sig", run: .Record({ r => try { wotsc_key_point(r)? } }) },
+        Binding { point: "shrincs.fxmss.node", run: .Record({ r => try { fxmss_node_point(r)? } }) },
+        Binding { point: "shrincs.fxmss.pk_from_sig", run: .Record({ r => try { fxmss_root_point(r)? } }) },
+        Binding { point: "shrincs.leaf_select", run: .Record({ r => try { leaf_point(r)? } }) },
+        Binding { point: "shrincs.keygen", run: .Record({ r => try { vein_keygen_point(r)? } }) },
+        Binding { point: "shrincs.sign", run: .Record({ r => try { vein_sign_point(r)? } }) },
+        Binding { point: "shrincs.verify", run: .Record({ r => try { vein_verify_point(r)? } }) },
+    ]
+}
+
+// Values of both records, whose fields are private to the engine: the height of the root and the bytes of a WOTS+C signature.
+priv const TREE_HEIGHT: u64 = 255
+priv const WOTSC_SIGNATURE: u64 = 514
+
+priv fn unknown_profile(r: Record) -> BadRecord { BadRecord { message: "${r.point} does not know the profile ${profile_of(r)}" } }
+
+priv fn vein_record(r: Record) -> sanguine.shrincs.Params fails { BadRecord } {
+    match profile_of(r) {
+        "SHRINCS" => sanguine.shrincs.baseline(),
+        "ShrincsPlusRef" => sanguine.shrincs.plus_ref(),
+        _ => fail unknown_profile(r),
+    }
+}
+
+// A position below the root.
+priv fn leaf_at(r: Record) -> sanguine.shrincs.Leaf fails { BadRecord } {
+    sanguine.shrincs.Leaf { index: below(r, "index", 1u64 << 32)?.to_u32(), height: below(r, "height", TREE_HEIGHT)?.to_u8() }
+}
+
+priv fn grind_point(r: Record) -> Found fails { BadRecord } {
+    let (p, leaf, pk_seed, digest) = (vein_record(r)?, leaf_at(r)?, exactly(r, "pk_seed", 16)?, exactly(r, "digest", 32)?)
+    let (indexes, mapped) = (Vec.filled<u8>(32, 0u8), Vec.filled<u8>(32, 0u8))
+    let counter = try { sanguine.shrincs.wotsc_grind(p, pk_seed, digest, leaf, mut indexes)? } catch {
+        sanguine.Fault.LoopBound { .. } => return Found.Outcome("fault"),
+        sanguine.Fault.GrindExhausted => return Found.Outcome("fault"),
+    }
+    // The two kernels must agree on the digits.
+    if !sanguine.shrincs.wotsc_map_digest(p, pk_seed, digest, leaf, counter, mut mapped) || mapped != indexes { return Found.Outcome("map_digest") }
+    Found.Members([("counter", Field.Integer(counter.to_u64())), ("indexes", Field.Bytes(indexes))])
+}
+
+priv fn wotsc_key_point(r: Record) -> Found fails { BadRecord } {
+    let (p, leaf, out) = (vein_record(r)?, leaf_at(r)?, Vec.filled<u8>(16, 0u8))
+    if !sanguine.shrincs.wotsc_pk_from_sig(p, exactly(r, "sig", WOTSC_SIGNATURE)?, exactly(r, "digest", 32)?, exactly(r, "pk_seed", 16)?, leaf, mut out) { return Found.Outcome("false") }
+    one_member("pk", out)
+}
+
+priv fn fxmss_node_point(r: Record) -> Found fails { BadRecord } {
+    let (p, shape, depth, height) = (vein_record(r)?, below(r, "shape", 2)?.to_u8(), below(r, "depth", 256)?, below(r, "height", TREE_HEIGHT + 1)?)
+    if sanguine.shrincs.leaf_count(p, shape, depth.to_u8()) == 0 { fail BadRecord { message: "no structure has the shape $shape and the depth $depth" } }
+    let level = TREE_HEIGHT - height
+    if level > depth { fail BadRecord { message: "in.height is $height, below the leaves" } }
+    // The unbalanced tree has two nodes on each level below the root.
+    let width = if level == 0 { 1u64 } else if shape == sanguine.shrincs.SHAPE_UNBALANCED { 2 } else { 1u64 << level }
+    let (index, out) = (below(r, "index", width)?.to_u32(), Vec.filled<u8>(16, 0u8))
+    sanguine.shrincs.fxmss_node(p, exactly(r, "sk_seed", 16)?, index, height.to_u8(), exactly(r, "pk_seed", 16)?, shape, depth.to_u8(), mut out)
+    one_member("node", out)
+}
+
+priv fn fxmss_root_point(r: Record) -> Found fails { BadRecord } {
+    let (p, leaf, out) = (vein_record(r)?, leaf_at(r)?, Vec.filled<u8>(16, 0u8))
+    let sig = exactly(r, "sig", WOTSC_SIGNATURE + 16 * (TREE_HEIGHT - leaf.height.to_u64()))?
+    if !sanguine.shrincs.fxmss_pk_from_sig(p, leaf, sig, exactly(r, "digest", 32)?, exactly(r, "pk_seed", 16)?, mut out) { return Found.Outcome("false") }
+    one_member("root", out)
+}
+
+priv fn leaf_point(r: Record) -> Found fails { BadRecord } {
+    let counter = std.bytes.Reader.new(exactly(r, "counter", 8)?)
+    match sanguine.shrincs.leaf_select(vein_record(r)?, below(r, "shape", 256)?.to_u8(), below(r, "depth", 256)?.to_u8(), counter.u64_be() ?? 0) {
+        .Some(leaf) => Found.Members([("selected", Field.Integer(1)), ("index", Field.Integer(leaf.index.to_u64())), ("height", Field.Integer(leaf.height.to_u64()))]),
+        .None => Found.Members([("selected", Field.Integer(0))]),
+    }
+}
+
+// The engine is total. A record that expects a refusal is a question for the facade.
+priv fn vein_verify_point(r: Record) -> Found fails { BadRecord } {
+    let (p, pk, ctx, sig) = (vein_record(r)?, bytes_at(r, "pk")?, bytes_at(r, "ctx")?, bytes_at(r, "sig")?)
+    if expects_refusal(r) {
+        if ask_facade(profile_of(r), .VeinSignature { pk: pk.to_vec(), ctx: ctx.to_vec(), sig: sig.to_vec() }) is .Some(.Err(name)) { return Found.Outcome(name.clone()) }
+    }
+    valid_or_false(sanguine.shrincs.derand.verify(p, pk, bytes_at(r, "msg")?, ctx, sig))
+}
+
+priv fn vein_keygen_point(r: Record) -> Found fails { BadRecord } {
+    match profile_of(r) {
+        "SHRINCS" => vein_keygen<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>>(r)?,
+        "ShrincsPlusRef" => vein_keygen<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.ShrincsPlusRef>>(r)?,
+        _ => fail unknown_profile(r),
+    }
+}
+
+priv fn vein_keygen<P: sanguine.pulse.Encoding + sanguine.clot.VeinProfile>(r: Record) -> Found fails { BadRecord } {
+    let (seed, shape, depth) = (exactly(r, "seed", 48)?, below(r, "shape", 2)?, integer_at(r, "depth")?)
+    // The constructors take a `u8`, so their type refuses a larger depth before the call.
+    if depth > 255 { return Found.Outcome("StructureDepth") }
+    provide { sanguine.marrow.Marrow.KatReplay, sanguine.clot.VeinState.Volatile, sanguine.assay.Assay.Audit } {
+        sanguine.marrow.Marrow.ReplayControl.feed(.ShrincsSeed, seed)
+        try {
+            let (sk, pk) = sanguine.marrow.keygen_vein<P>(structure_of(shape.to_u8(), depth.to_u8())?)?
+            defer { sanguine.pulse.SecretKey.retire(move sk) }
+            if sanguine.marrow.Marrow.ReplayControl.remaining() != 0 { return Found.Outcome("draws: bytes are left") }
+            Found.Members([("pk", Field.Bytes(sanguine.pulse.PublicKey.to_bytes(pk))), ("sk", Field.Bytes(sanguine.pulse.SecretKey.expose(sk).to_vec()))])
+        } catch {
+            sanguine.assay.Rejected { .. } => Found.Outcome(drained()),
+            sanguine.marrow.Error.Exhausted { wanted, left } => Found.Outcome("draws: $wanted bytes wanted, $left left"),
+            sanguine.marrow.Error.Mismatch { wanted, scripted } => Found.Outcome("draws: $wanted wanted, $scripted scripted"),
+            sanguine.marrow.Error.Unavailable { .. } => Found.Outcome("draws: no entropy"),
+        }
+    }
+}
+
+priv fn structure_of(shape: u8, depth: u8) -> sanguine.clot.Structure needs { sanguine.assay.Assay } fails { sanguine.assay.Rejected } {
+    if shape == sanguine.shrincs.SHAPE_BALANCED { sanguine.clot.Structure.balanced(depth)? } else { sanguine.clot.Structure.unbalanced(depth)? }
+}
