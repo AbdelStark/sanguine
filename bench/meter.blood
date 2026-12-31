@@ -1,0 +1,76 @@
+namespace sanguine.bench
+
+struct Sizes { public_key: Option<u64>, secret_key: Option<u64>, ciphertext: Option<u64>, shared_secret: Option<u64>, signature: Option<u64> }
+
+fn Sizes.none() -> Sizes { Sizes { public_key: .None, secret_key: .None, ciphertext: .None, shared_secret: .None, signature: .None } }
+
+/// The clock of one case. `start` and `stop` stand directly around the timed unit: `batch` operations.
+struct Meter {
+    warmup: u64
+    iterations: u64
+    batch: u64
+    stopped: u64
+    began: u64
+    heap: u64
+    heap_bytes_per_op: u64
+    samples: Vec<f64>
+    output: Vec<u8>
+    sizes: Sizes
+}
+
+/// Both counts are multiples of `batch`.
+fn Meter.new(warmup: u64, iterations: u64, batch: u64) -> Meter {
+    // The room for the samples is taken here, so that no measured unit pays for it.
+    Meter { warmup, iterations, batch, stopped: 0, began: 0, heap: 0, heap_bytes_per_op: 0, samples: Vec.with_capacity<f64>(iterations / batch), output: [], sizes: Sizes.none() }
+}
+
+/// The timed units, warmup included.
+fn Meter.units(m: Meter) -> u64 { (m.warmup + m.iterations) / m.batch }
+
+fn Meter.start(mut m: Meter) {
+    m.heap = std.perf.heap_bytes()
+    m.began = std.perf.now_ns()
+}
+
+/// `true` after the first measured unit. The caller then sets `output` and `sizes`.
+fn Meter.stop(mut m: Meter) -> bool {
+    let ns = std.perf.now_ns() - m.began
+    let heap = std.perf.heap_bytes() - m.heap
+    let first = m.stopped * m.batch == m.warmup
+    if first { m.heap_bytes_per_op = heap / m.batch }
+    if m.stopped * m.batch >= m.warmup { m.samples.push(ns.to_f64() / m.batch.to_f64()) }
+    m.stopped = m.stopped + 1
+    first
+}
+
+priv fn write_size(mut w: std.json.Writer, name: str, size: Option<u64>) {
+    if size is .Some(n) { w.field_u64(name, n) } else { w.field_null(name) }
+}
+
+/// The run record of RFC-0019, one line.
+fn Meter.record(m: Meter, id: str) -> str {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("case", id)
+    w.field_u64("warmup", m.warmup)
+    w.field_u64("iterations", m.iterations)
+    w.field_u64("batch", m.batch)
+    w.key("samples_ns")
+    w.begin_array()
+    for ns in m.samples { w.f64(ns) }
+    w.end_array()
+    w.field_str("output_hex", std.enc.hex_str(m.output))
+    w.key("sizes")
+    w.begin_object()
+    write_size(mut w, "public_key", m.sizes.public_key)
+    write_size(mut w, "secret_key", m.sizes.secret_key)
+    write_size(mut w, "ciphertext", m.sizes.ciphertext)
+    write_size(mut w, "shared_secret", m.sizes.shared_secret)
+    write_size(mut w, "signature", m.sizes.signature)
+    w.end_object()
+    w.field_u64("heap_bytes_per_op", m.heap_bytes_per_op)
+    write_size(mut w, "peak_rss_bytes", std.perf.peak_rss_bytes())
+    w.field_null("linear_memory_bytes")
+    w.end_object()
+    w.finish()
+}

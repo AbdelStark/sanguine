@@ -1,0 +1,55 @@
+namespace sanguine.bench
+
+// The `hash` and `ntt` cases. Each operation of a batch has the same input.
+
+priv const HASHES: [str; 6] = ["sha256", "sha512", "sha3_256", "sha3_512", "shake128", "shake256"]
+
+priv fn hash_case(name: str, mut m: Meter) {
+    let (algorithm, input) = (HASHES.find_index { h => h == name } ?? 0, message(0))
+    let out = Vec.filled<u8>(if name == "sha512" || name == "sha3_512" || name == "shake256" { 64 } else { 32 }, 0u8)
+    for _ in 0..m.units() {
+        m.start()
+        for _ in 0..m.batch { digest(algorithm, input, mut out) }
+        if m.stop() { m.output = out.clone() }
+    }
+}
+
+priv fn digest(algorithm: u64, input: [u8], mut out: [u8]) {
+    match algorithm {
+        0 => sanguine.hash.sha256_into(input, mut out),
+        1 => sanguine.hash.sha512_into(input, mut out),
+        2 => sanguine.hash.sha3_256_into(input, mut out),
+        3 => sanguine.hash.sha3_512_into(input, mut out),
+        4 => sanguine.hash.shake128(input, mut out),
+        _ => sanguine.hash.shake256(input, mut out),
+    }
+}
+
+// A transform works in place, so each operation of a batch gets a copy of the input, made before the clock starts.
+priv fn ntt_3329_case(forward: bool, mut m: Meter) {
+    let input = Vec.filled<u16>(256, 0u16)
+    for i in 0..input.len() { input[i] = coefficient(3329, i).to_u16() }
+    let copies = Vec.new<Vec<u16>>()
+    for _ in 0..m.batch { copies.push(input.clone()) }
+    for _ in 0..m.units() {
+        for i in 0..m.batch { for j in 0..input.len() { copies[i][j] = input[j] } }
+        m.start()
+        if forward { for i in 0..m.batch { sanguine.ntt.forward_3329(mut copies[i]) } }
+        else { for i in 0..m.batch { sanguine.ntt.inverse_3329(mut copies[i]) } }
+        if m.stop() { for c in copies[0] { m.output.push_u16_le(c) } }
+    }
+}
+
+priv fn ntt_8380417_case(forward: bool, mut m: Meter) {
+    let input = Vec.filled<i32>(256, 0i32)
+    for i in 0..input.len() { input[i] = coefficient(8380417, i).to_i32() }
+    let copies = Vec.new<Vec<i32>>()
+    for _ in 0..m.batch { copies.push(input.clone()) }
+    for _ in 0..m.units() {
+        for i in 0..m.batch { for j in 0..input.len() { copies[i][j] = input[j] } }
+        m.start()
+        if forward { for i in 0..m.batch { sanguine.ntt.forward_8380417(mut copies[i]) } }
+        else { for i in 0..m.batch { sanguine.ntt.inverse_8380417(mut copies[i]) } }
+        if m.stop() { for c in copies[0] { m.output.push_u32_le(c.to_u32()) } }
+    }
+}

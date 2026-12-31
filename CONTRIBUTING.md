@@ -25,7 +25,9 @@ blood build sanguine.assay.harness.main -o sanguine-harness
 ./sanguine-harness golf vectors/shrincs/golf.ndjson && node --test tests/golf/golf.test.mjs
 blood build sanguine.wasm --target wasm32-unknown-unknown --emit cdylib --release --wasm-stack-size 1048576 -o sanguine.wasm   # needs clang and wasm-ld: BLOOD_CC, BLOOD_WASM_LD
 node --test 'tools/wasm-host/*.test.mjs'        # needs sanguine.wasm and the vectors
-(cd bench/host && npm ci --ignore-scripts && node --test)   # benchmark schema and statistics
+blood build sanguine.bench.main -o sanguine-bench && (cd bench/host && npm ci --ignore-scripts)
+node bench/host/run.mjs --target native --plan pr --out bench/out/bench-native.json
+(cd bench/host && node --test)                  # needs sanguine-bench and a document in bench/out/
 PATH="$PWD/spec/.lake/build/bin:$PATH" tools/vectors lock --tag TAG   # change of the ACVP pin; needs the Lean build
 ```
 

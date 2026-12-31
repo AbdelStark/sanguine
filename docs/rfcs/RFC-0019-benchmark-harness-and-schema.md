@@ -82,6 +82,7 @@ catalogue order, starts one child process that runs that case once. The child pr
 record. `run.mjs` aggregates the five records of each case, applies the gates, validates the
 document and writes it. `compare.mjs` then reads a document and its baseline. Repeats are the
 outer loop, so a slow drift of the machine spreads over all cases instead of landing on one.
+`run.mjs` removes an older file at `--out` first and writes a document only when it exits 0.
 
 | Program | Command line | Standard output | Exit codes |
 |---|---|---|---|
@@ -179,7 +180,7 @@ shared file and without a hash function. Randomness is scripted through `Marrow.
 | Keys | Generated during setup by key generation under `Marrow.KatReplay` |
 | Ciphertext and signature fixtures | Produced during setup from the fixture key and message 0 |
 | Hash input | Message 0. Outputs: 32, 64, 32, 64 bytes for the fixed digests, 32 for SHAKE128, 64 for SHAKE256. Each operation is one compression or one permutation |
-| Transform input | Coefficient `i` is `(131·i + 1) mod q` |
+| Transform input | Coefficient `i` is `(131·i + 1) mod q`. A transform works in place, so each operation of a batch has its own copy, made before the clock starts |
 | SHRINCS key | `Structure.balanced(8)`: 256 leaves, enough for the 220 signatures of a `fast` run. Every stateful signature is at depth 8 and is 660 bytes long by the formula in [03 — Data model](../spec/03-data-model.md#shrincs-encodings) |
 
 The fixed message set matters for ML-DSA: the number of rejection-loop rounds depends on the
@@ -200,7 +201,7 @@ script is setup and is not timed.
 | `memory.peak_rss_bytes` | Native: `std.perf.peak_rss_bytes()` at the end of the process, median of five; `null` if the platform reports none, and on Wasm |
 | `memory.linear_memory_bytes` | Wasm: `memory.buffer.byteLength` after the last iteration, maximum of five. The instance is fresh, so this is the high-water mark for the case, including static data and the shadow stack. `null` on native |
 | `memory.stack_peak_bytes`, `memory.stack_peak_reason` | See [Stack peak](#stack-peak) |
-| `fixture_digest` | SHA-256, computed by `run.mjs`, of `output_hex` of the first measured iteration |
+| `fixture_digest` | SHA-256, computed by `run.mjs`, of the text `output_hex` of the first measured iteration |
 | `module` | Wasm only: file size, size after `zlib.gzipSync` at level 9, SHA-256 |
 
 Quantiles use the nearest-rank rule on the sorted samples: the `q` quantile of `n` values is the

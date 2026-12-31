@@ -1,0 +1,53 @@
+namespace sanguine.bench
+
+priv const SLH_DSA: [str; 12] = [
+    "sha2-128s", "sha2-128f", "sha2-192s", "sha2-192f", "sha2-256s", "sha2-256f",
+    "shake-128s", "shake-128f", "shake-192s", "shake-192f", "shake-256s", "shake-256f",
+]
+
+/// The ids of the native runner. `bench/cases.json` holds the same ones, and a test compares the two.
+priv fn case_ids() -> Vec<str> {
+    let out: Vec<str> = []
+    for h in HASHES { out.push("hash.$h") }
+    for ring in ["3329", "8380417"] { for op in ["forward", "inverse"] { out.push("ntt.$ring.$op") } }
+    for set in ["512", "768", "1024"] { for op in ["keygen", "transfuse", "absorb"] { out.push("mlkem.$set.$op") } }
+    for set in ["44", "65", "87"] { for op in ["keygen", "seal", "verify"] { out.push("mldsa.$set.$op") } }
+    for set in SLH_DSA { for op in ["keygen", "seal", "verify"] { out.push("slhdsa.$set.$op") } }
+    for op in ["keygen", "seal.stateful", "seal.stateless", "verify.stateful", "verify.stateless"] { out.push("shrincs.$op") }
+    for op in ["keygen", "seal.stateless", "verify.stateless"] { out.push("shrincsplusref.$op") }
+    out
+}
+
+/// Runs one of `case_ids`.
+priv fn run_case(id: str, mut m: Meter) fails { sanguine.marrow.Error, sanguine.Fault, sanguine.assay.Rejected, OperationFailed } {
+    let parts = id.split(".")
+    let (group, set) = (parts[0].clone(), parts[1].clone())
+    let op = if parts.len() > 2 { parts[2].clone() } else { "" }
+    match group {
+        "hash" => hash_case(set, mut m),
+        "ntt" => if set == "3329" { ntt_3329_case(op == "forward", mut m) } else { ntt_8380417_case(op == "forward", mut m) },
+        "shrincs" => vein_case<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>>(id.replace("shrincs.", ""), mut m)?,
+        "shrincsplusref" => vein_case<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.ShrincsPlusRef>>(id.replace("shrincsplusref.", ""), mut m)?,
+        _ => match set {
+            "512" => kem_case<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.MlKem>>(op, mut m)?,
+            "768" => kem_case<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlKem>>(op, mut m)?,
+            "1024" => kem_case<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.MlKem>>(op, mut m)?,
+            "44" => signature_case<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(group, op, mut m)?,
+            "65" => signature_case<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(group, op, mut m)?,
+            "87" => signature_case<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(group, op, mut m)?,
+            "sha2-128s" => signature_case<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S>>(group, op, mut m)?,
+            "sha2-128f" => signature_case<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F>>(group, op, mut m)?,
+            "sha2-192s" => signature_case<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S>>(group, op, mut m)?,
+            "sha2-192f" => signature_case<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F>>(group, op, mut m)?,
+            "sha2-256s" => signature_case<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S>>(group, op, mut m)?,
+            "sha2-256f" => signature_case<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F>>(group, op, mut m)?,
+            "shake-128s" => signature_case<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeS>>(group, op, mut m)?,
+            "shake-128f" => signature_case<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF>>(group, op, mut m)?,
+            "shake-192s" => signature_case<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeS>>(group, op, mut m)?,
+            "shake-192f" => signature_case<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF>>(group, op, mut m)?,
+            "shake-256s" => signature_case<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeS>>(group, op, mut m)?,
+            "shake-256f" => signature_case<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF>>(group, op, mut m)?,
+            _ => fail OperationFailed { message: "the registry has no profile for this id" },
+        },
+    }
+}
