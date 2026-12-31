@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "sanguine.bench/v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "target", "plan", "repeats", "runner", "module", "cases"],
+  "properties": {
+    "schema": { "const": "sanguine.bench/v1" },
+    "target": { "enum": ["native", "wasm32"] },
+    "plan": { "enum": ["pr", "full"] },
+    "repeats": { "const": 5 },
+    "runner": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["commit", "blood", "node", "clang", "wasm_ld", "os", "arch", "cpu_model", "label", "started_at"],
+      "properties": {
+        "commit": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+        "blood": { "type": "string" }, "node": { "type": "string" }, "os": { "type": "string" },
+        "arch": { "type": "string" }, "label": { "type": "string" },
+        "clang": { "type": ["string", "null"] }, "wasm_ld": { "type": ["string", "null"] },
+        "cpu_model": { "type": ["string", "null"] },
+        "started_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "module": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["bytes", "gzip_bytes", "sha256"],
+      "properties": {
+        "bytes": { "type": "integer", "minimum": 0 },
+        "gzip_bytes": { "type": "integer", "minimum": 0 },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "cases": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/case" } }
+  },
+  "$defs": {
+    "ns": { "type": "number", "minimum": 0 },
+    "ns_or_null": { "type": ["number", "null"], "minimum": 0 },
+    "bytes_or_null": { "type": ["integer", "null"], "minimum": 0 },
+    "case": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "group", "profile", "class", "experimental", "warmup", "iterations", "batch", "ops_per_sec", "median_ns", "p95_ns", "iqr_ns", "runs", "memory", "sizes", "fixture_digest"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9_.-]+$" },
+        "group": { "enum": ["hash", "ntt", "mlkem", "mldsa", "slhdsa", "shrincs", "shrincsplusref"] },
+        "profile": { "type": ["string", "null"] }, "experimental": { "type": "boolean" },
+        "class": { "enum": ["kernel", "fast", "slow", "very_slow"] },
+        "warmup": { "type": "integer" }, "iterations": { "type": "integer" }, "batch": { "type": "integer" },
+        "ops_per_sec": { "$ref": "#/$defs/ns" }, "median_ns": { "$ref": "#/$defs/ns" },
+        "p95_ns": { "$ref": "#/$defs/ns_or_null" }, "iqr_ns": { "$ref": "#/$defs/ns" },
+        "runs": {
+          "type": "array", "minItems": 5, "maxItems": 5,
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["median_ns", "p95_ns"],
+            "properties": { "median_ns": { "$ref": "#/$defs/ns" }, "p95_ns": { "$ref": "#/$defs/ns_or_null" } }
+          }
+        },
+        "memory": {
+          "type": "object", "additionalProperties": false,
+          "required": ["heap_bytes_per_op", "peak_rss_bytes", "linear_memory_bytes", "stack_peak_bytes", "stack_peak_reason"],
+          "properties": {
+            "heap_bytes_per_op": { "$ref": "#/$defs/bytes_or_null" }, "peak_rss_bytes": { "$ref": "#/$defs/bytes_or_null" },
+            "linear_memory_bytes": { "$ref": "#/$defs/bytes_or_null" }, "stack_peak_bytes": { "$ref": "#/$defs/bytes_or_null" },
+            "stack_peak_reason": { "type": ["string", "null"] }
+          }
+        },
+        "sizes": {
+          "type": "object", "additionalProperties": false,
+          "required": ["public_key", "secret_key", "ciphertext", "shared_secret", "signature"],
+          "properties": {
+            "public_key": { "$ref": "#/$defs/bytes_or_null" }, "secret_key": { "$ref": "#/$defs/bytes_or_null" },
+            "ciphertext": { "$ref": "#/$defs/bytes_or_null" }, "shared_secret": { "$ref": "#/$defs/bytes_or_null" },
+            "signature": { "$ref": "#/$defs/bytes_or_null" }
+          }
+        },
+        "fixture_digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      },
+      "allOf": [
+        { "if": { "properties": { "class": { "const": "kernel" } } }, "then": { "properties": { "warmup": { "const": 1000 }, "iterations": { "const": 10000 }, "batch": { "const": 100 } } } },
+        { "if": { "properties": { "class": { "const": "fast" } } }, "then": { "properties": { "warmup": { "const": 20 }, "iterations": { "const": 200 }, "batch": { "const": 1 } } } },
+        { "if": { "properties": { "class": { "const": "slow" } } }, "then": { "properties": { "warmup": { "const": 1 }, "iterations": { "const": 5 }, "batch": { "const": 1 } } } },
+        { "if": { "properties": { "class": { "const": "very_slow" } } }, "then": { "properties": { "warmup": { "const": 0 }, "iterations": { "const": 2 }, "batch": { "const": 1 } } } }
+      ]
+    }
+  }
+}

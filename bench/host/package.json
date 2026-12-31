@@ -1,0 +1,7 @@
+{
+  "name": "sanguine-bench-host",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "devDependencies": { "ajv": "8.21.0" }
+}

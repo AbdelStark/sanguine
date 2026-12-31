@@ -55,13 +55,14 @@ must be comparable from run to run, which requires that every run performs exact
 | `bench/host/run.mjs` | Node 24 ES module | Orchestrator for both targets: spawns case processes, aggregates, validates, applies the gates, writes the document |
 | `bench/host/case.mjs` | Node 24 ES module | Wasm case runner; uses `tools/wasm-host/sanguine.mjs` ([RFC-0018](RFC-0018-wasm-abi-and-build.md)) |
 | `bench/host/stats.mjs` | Node 24 ES module | Quantiles and aggregation; the only statistics code |
+| `bench/host/validate.mjs` | Node 24 ES module | The violations of a document against the schema |
 | `bench/host/compare.mjs` | Node 24 ES module | Baseline comparison, module-size gate, cross-target check, summary table |
 | `bench/schema/sanguine.bench.v1.schema.json` | JSON Schema | The schema below |
 | `bench/baselines/native.json`, `bench/baselines/wasm32.json` | Committed documents | Reference for the module-size gate and the timing warnings |
 | `bench/out/` | Ignored directory | Output of local and CI runs |
 
-Schema validation uses one development dependency, a JSON Schema validator pinned to an exact
-version with a lock file in `bench/host/`. It is never shipped.
+Schema validation uses one development dependency, the JSON Schema validator `ajv`, pinned to an
+exact version with a lock file in `bench/host/`. It is never shipped.
 
 ### Why not `blood bench`
 
