@@ -5,7 +5,7 @@ import { CannotRun, main, readInput } from "./cli.mjs";
 
 const IMPORTS = ["function env.sg_host_entropy"];
 const RUNTIME = ["memory memory", "function __wasm_call_ctors", "function blood_alloc", "function blood_free", "function __blood_last_trap_ptr"];
-// Until all 22 exist, an export of this table may be missing.
+// The interface of ABI version 1, complete: a change of this table is a change of the version.
 const EXPORTS = [
   "sg_abi_version", "sg_profile_sizes", "sg_session_new", "sg_session_free", "sg_marrow_mode", "sg_marrow_feed", "sg_marrow_log",
   "sg_assay_mode", "sg_assay_drain", "sg_vein_fault", "sg_vein_peek",
@@ -30,7 +30,7 @@ main("surface", (args) => {
     ...imports.filter((i) => !IMPORTS.includes(i)).map((i) => `unexpected import ${i}`),
     ...IMPORTS.filter((i) => !imports.includes(i)).map((i) => `missing import ${i}`),
     ...exports.filter((e) => !RUNTIME.includes(e) && !EXPORTS.includes(e)).map((e) => `unexpected export ${e}`),
-    ...RUNTIME.filter((e) => !exports.includes(e)).map((e) => `missing export ${e}`),
+    ...[...RUNTIME, ...EXPORTS].filter((e) => !exports.includes(e)).map((e) => `missing export ${e}`),
   ];
   for (const d of differences) console.error(`surface: ${d}`);
   return differences.length === 0;

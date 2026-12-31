@@ -9,6 +9,7 @@ pub const MAX_SEGMENTS: u64 = 64
 pub const MAX_SCRIPT_BYTES: u64 = 4096
 pub const MAX_AUDIT: u64 = 256
 pub const MAX_EVENTS: u64 = 4096
+pub const MAX_HELD: u64 = 16
 
 /// `script` holds the bytes of the pending segments one after the other. It never grows past the capacity that it
 /// starts with, so no copy of a seed stays behind.
@@ -20,17 +21,19 @@ pub linear struct Session {
     priv assay: AssayMode
     priv audit: Vec<sanguine.assay.Rejection>
     priv events: Vec<Event>
+    priv held: Vec<Held>
 }
 
 /// Live entropy, strict rejections and an empty counter store.
 pub fn new_session() -> Session {
-    Session { marrow: .Live, segments: [], script: Vec.with_capacity<u8>(MAX_SCRIPT_BYTES), draws: [], assay: .Strict, audit: [], events: [] }
+    Session { marrow: .Live, segments: [], script: Vec.with_capacity<u8>(MAX_SCRIPT_BYTES), draws: [], assay: .Strict, audit: [], events: [], held: Vec.new_linear<Held>() }
 }
 
-/// Ends a session and wipes its script.
+/// Ends a session: wipes its script and its keys.
 pub fn retire_session(move s: Session) {
-    let Session { script, .. } = move s
+    let Session { script, held, .. } = move s
     sanguine.dialysis.scrub_bytes(mut script)
+    Vec.drain_with(move held) { move key => retire_held(move key) }
 }
 
 /// `sg_marrow_mode`: selects the entropy layer, wipes the pending script and clears the draw log.

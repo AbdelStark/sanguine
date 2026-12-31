@@ -216,7 +216,7 @@ fn seal_deterministic_as<P: sanguine.pulse.Encoding + sanguine.clot.SigProfile>(
     status
 }
 
-/// `sg_verify`, for the same profiles. A rejected input gives the status of its class, and a signature that is well
+/// `sg_verify`, for the same profiles and the two of the SHRINCS family. A rejected input gives the status of its class, and a signature that is well
 /// formed and wrong gives `INVALID_SIGNATURE`.
 pub fn verify(profile: u32, public: [u8], context: [u8], message: [u8], signature: [u8]) -> i32 needs { sanguine.assay.Assay } {
     match profile {
@@ -235,6 +235,8 @@ pub fn verify(profile: u32, public: [u8], context: [u8], message: [u8], signatur
         0x030a => verify_as<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeS>>(public, context, message, signature),
         0x030b => verify_as<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F>>(public, context, message, signature),
         0x030c => verify_as<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF>>(public, context, message, signature),
+        0x0401 => verify_as<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>>(public, context, message, signature),
+        0x04f1 => verify_as<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.ShrincsPlusRef>>(public, context, message, signature),
         _ => UNKNOWN_PROFILE,
     }
 }

@@ -165,7 +165,7 @@ test "abi.operations.profiles: an export serves the profiles of its row and no o
             assert seal(code, [], [], [], mut a, mut written) == (if signs { SHORT_BUFFER } else { UNKNOWN_PROFILE })
             assert seal_deterministic(code, [], [], [], mut a, mut written) == (if signs { SHORT_BUFFER } else { UNKNOWN_PROFILE })
             assert (written == 77) == !signs
-            assert verify(code, [], [], [], []) == (if signs { REJECTED_LENGTH } else { UNKNOWN_PROFILE })
+            assert verify(code, [], [], [], []) == (if signs || i == 18 || i == 19 { REJECTED_LENGTH } else { UNKNOWN_PROFILE })
             assert untouched(a) && untouched(b)
         }
     }

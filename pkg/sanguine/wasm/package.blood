@@ -4,7 +4,7 @@ Package {
     caps: []
     deps: [Dep { name: "sanguine" }, Dep { name: "sanguine.wasm.abi" }]
     ffi: Ffi {
-        symbols: ["sg_abi_version", "sg_session_new", "sg_session_free", "sg_marrow_mode", "sg_marrow_feed", "sg_marrow_log", "sg_assay_mode", "sg_assay_drain", "sg_vein_fault", "sg_vein_peek", "sg_profile_sizes", "sg_keygen", "sg_transfuse", "sg_absorb", "sg_seal", "sg_seal_deterministic", "sg_verify", "sg_hash", "sg_ntt", "sg_trace_point", "sg_host_entropy"]
+        symbols: ["sg_abi_version", "sg_profile_sizes", "sg_session_new", "sg_session_free", "sg_marrow_mode", "sg_marrow_feed", "sg_marrow_log", "sg_assay_mode", "sg_assay_drain", "sg_vein_fault", "sg_vein_peek", "sg_keygen", "sg_transfuse", "sg_absorb", "sg_seal", "sg_seal_deterministic", "sg_keygen_vein", "sg_seal_vein", "sg_verify", "sg_hash", "sg_ntt", "sg_trace_point", "sg_host_entropy"]
         common: Link { ld_flags: ["--allow-undefined"] }
     }
 }

@@ -155,6 +155,18 @@ export class Sanguine {
     return u32(written);
   }
 
+  /** Makes a SHRINCS key pair, which the session keeps. Its name for `sealVein` goes to `key`. */
+  keygenVein(h, profile, shape, depth, publicKey, secretKey, key) {
+    this.#call("sg_keygen_vein", [h, profile, shape, depth, { out: publicKey }, { out: secretKey }, { out: key }]);
+  }
+
+  /** Returns the number of bytes written to `signature`, the path (0 stateful, else a reason) and the counter as a BigInt. */
+  sealVein(h, profile, key, context, message, signature) {
+    const [written, path, counter] = [new Uint8Array(4), new Uint8Array(4), new Uint8Array(8)];
+    this.#call("sg_seal_vein", [h, profile, key, context, message, { out: signature }, { scalar: written }, { scalar: path }, { scalar: counter }], written);
+    return { written: u32(written), path: u32(path), counter: new DataView(counter.buffer).getBigUint64(0, true) };
+  }
+
   /** Returns whether the signature is valid. An input that is not well formed is an error. */
   verify(h, profile, publicKey, context, message, signature) {
     return this.#call("sg_verify", [h, profile, publicKey, context, message, signature]) === 0;

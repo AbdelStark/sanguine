@@ -269,8 +269,8 @@ fn check_slhdsa_sizes(code: u32, p: sanguine.slhdsa.Params) needs { std.test.Ass
 
 test "abi.points.profiles: a point knows the records of its scheme and no other" {
     let codes: [u32; 26] = [0x0101, 0x0102, 0x0103, 0x0201, 0x0202, 0x0203, 0x0301, 0x0302, 0x0303, 0x0304, 0x0305, 0x0306, 0x0307, 0x0308, 0x0309, 0x030a, 0x030b, 0x030c, 0x10001, 0x10002, 0x10003, 0x10004, 0x10005, 0x10006, 0x0401, 0x04f1]
-    for point in 300u32..520 {
-        let scheme: (u64, u64) = if point >= 303 && point <= 308 { (0, 3) } else if point >= 401 && point <= 411 { (3, 6) } else if point >= 501 && point <= 511 { (6, 24) } else { (0, 0) }
+    for point in 300u32..620 {
+        let scheme: (u64, u64) = if point >= 303 && point <= 308 { (0, 3) } else if point >= 401 && point <= 411 { (3, 6) } else if point >= 501 && point <= 511 { (6, 26) } else if point >= 601 && point <= 606 { (24, 26) } else { (0, 0) }
         for i in 0u64..26 {
             let known = i >= scheme.0 && i < scheme.1
             assert answer(point, codes[i], [], 0).0 == (if known { INVALID_ARGUMENT } else { UNKNOWN_PROFILE })
@@ -289,5 +289,64 @@ test "abi.points.sizes: the sizes of a point are those of its profile" {
         let r = std.bytes.Reader.new(out[16..])
         assert r.u32_le() == .Some(sanguine.slhdsa.Params.sig_len(p).to_u32()) && sanguine.slhdsa.Params.sig_len(p) == [7856u64, 17088, 16224, 35664, 29792, 49856][index]
         assert (sanguine.slhdsa.Params.family(p) == .Shake) == (code % 2 == 0)
+    }
+}
+
+test "abi.points.shrincs: the ids 601 to 606 give the outputs of the bound functions" {
+    for (code, p) in [(0x0401u32, sanguine.shrincs.baseline()), (0x04f1, sanguine.shrincs.plus_ref())] {
+        let (digest, pk_seed, sk_seed, at) = (some(1, 32), some(2, 16), some(3, 16), sanguine.shrincs.Leaf { index: 1, height: 253 })
+        let (indexes, node) = (zeros(32), zeros(16))
+        let counter = sanguine.shrincs.wotsc_grind(p, pk_seed, digest, at, mut indexes)?
+        check_point(601, code, [digest, le(253, 8), le(1, 8), pk_seed], [le(counter.to_u64(), 8), indexes], [])
+        for (height, index) in [(255u64, 0u64), (253, 0x100000000)] { check_refused(601, code, [digest, le(height, 8), le(index, 8), pk_seed]) }
+
+        // Any chain values give a key, if the counter is valid.
+        let sig = [(counter >> 8).to_u8(), counter.to_u8()].to_vec()
+        sig.push_bytes(some(4, 512))
+        assert sanguine.shrincs.wotsc_pk_from_sig(p, sig, digest, pk_seed, at, mut node)
+        check_point(602, code, [digest, le(253, 8), le(1, 8), pk_seed, sig], [node], [])
+        let path = sig.clone()
+        path.push_bytes(some(5, 32))
+        assert sanguine.shrincs.fxmss_pk_from_sig(p, at, path, digest, pk_seed, mut node)
+        check_point(604, code, [digest, le(253, 8), le(1, 8), pk_seed, path], [node], [])
+        check_refused(604, code, [digest, le(254, 8), le(1, 8), pk_seed, path])
+        // Another counter gives no output, and that is no error.
+        for (point, bytes) in [(602u32, sig), (604, path)] {
+            let wrong = bytes.clone()
+            wrong[0] = wrong[0] ^ 0x80
+            let (status, out, written) = answer(point, code, frame([digest, le(253, 8), le(1, 8), pk_seed, wrong]), 20)
+            assert status == OK && written == 0 && out == Vec.filled<u8>(20, 0xeeu8)
+        }
+
+        for (shape, depth, height, index) in [(0u8, 2u8, 255u8, 0u32), (0, 2, 253, 1), (1, 2, 254, 1), (1, 2, 253, 3)] {
+            sanguine.shrincs.fxmss_node(p, sk_seed, index, height, pk_seed, shape, depth, mut node)
+            check_point(603, code, [le(depth.to_u64(), 8), le(height.to_u64(), 8), le(index.to_u64(), 8), pk_seed, le(shape.to_u64(), 8), sk_seed], [node], [])
+        }
+        for (depth, height, index, shape) in [(0u64, 255u64, 0u64, 0u64), (256, 255, 0, 0), (33, 255, 0, 1), (2, 256, 0, 0), (2, 252, 0, 1), (2, 255, 1, 0), (2, 253, 2, 0), (2, 253, 4, 1), (2, 255, 0, 2)] {
+            check_refused(603, code, [le(depth, 8), le(height, 8), le(index, 8), pk_seed, le(shape, 8), sk_seed])
+        }
+
+        // `counter` is big-endian and covers 64 bits.
+        let (second, far) = (zeros(8), zeros(8))
+        second[7] = 1
+        far[3] = 1
+        check_point(605, code, [second, le(2, 8), le(1, 8)], [le(253, 8), le(1, 8), le(1, 8)], [])
+        check_point(605, code, [second, le(2, 8), le(0, 8)], [le(253, 8), le(1, 8), le(1, 8)], [])
+        check_point(605, code, [far, le(2, 8), le(1, 8)], [le(0, 8)], [])
+        for (depth, shape) in [(256u64, 0u64), (2, 256)] { check_refused(605, code, [second, le(depth, 8), le(shape, 8)]) }
+    }
+}
+
+test "abi.points.shrincs: id 606 takes members of any length" {
+    for (code, p) in [(0x0401u32, sanguine.shrincs.baseline()), (0x04f1, sanguine.shrincs.plus_ref())] {
+        let (sk, pk) = (zeros(82), zeros(48))
+        assert sanguine.shrincs.derand.keygen(p, some(1, 48), 1, 1, mut sk, mut pk)
+        let (ctx, message, sig) = (some(2, 7), some(3, 20), zeros(5777))
+        let len = sanguine.shrincs.derand.sign_stateless(p, sk, message, ctx, some(4, 16), mut sig)
+        check_point(606, code, [ctx, message, pk, sig[..len]], [le(1, 8)], [0, 1, 2, 3])
+        check_point(606, code, [ctx[1..], message, pk, sig[..len]], [le(0, 8)], [0, 1, 2, 3])
+        check_point(606, code, [ctx, message[1..], pk, sig[..len]], [le(0, 8)], [0, 1, 2, 3])
+        check_point(606, code, [ctx, message, pk[1..], sig[..len]], [le(0, 8)], [0, 1, 2, 3])
+        check_point(606, code, [ctx, message, pk, sig[1..len]], [le(0, 8)], [0, 1, 2, 3])
     }
 }

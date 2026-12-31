@@ -1,6 +1,6 @@
 namespace sanguine.wasm.abi
 
-// The points of ML-KEM, ML-DSA and SLH-DSA behind `sg_trace_point`, bound as RFC-0016 lists them. The functions trap on
+// The points of ML-KEM, ML-DSA, SLH-DSA and SHRINCS behind `sg_trace_point`, bound as RFC-0016 lists them. The functions trap on
 // a violated precondition, so each one is checked before the call. All members stand in ascending order of their names.
 
 @derive(Copy)
@@ -9,6 +9,7 @@ enum Engine {
     MlKem { params: sanguine.mlkem.Params }
     MlDsa { params: sanguine.mldsa.Params, k: u64, l: u64, c_tilde: u64 }
     SlhDsa { params: sanguine.slhdsa.Params }
+    Shrincs { params: sanguine.shrincs.Params }
 }
 
 /// The parameter record that a profile code selects at a point. The two samplers take no profile. The codes from 0x10001
@@ -24,6 +25,8 @@ fn engine_of(point: u32, profile: u32) -> Option<Engine> {
         (4, 0x0202) => .Some(.MlDsa { params: sanguine.mldsa.ml_dsa_65(), k: 6, l: 5, c_tilde: 48 }),
         (4, 0x0203) => .Some(.MlDsa { params: sanguine.mldsa.ml_dsa_87(), k: 8, l: 7, c_tilde: 64 }),
         (5, _) => if slhdsa_params(profile) is .Some(params) { .Some(.SlhDsa { params }) } else { .None },
+        (6, 0x0401) => .Some(.Shrincs { params: sanguine.shrincs.baseline() }),
+        (6, 0x04f1) => .Some(.Shrincs { params: sanguine.shrincs.plus_ref() }),
         _ => .None,
     }
 }
@@ -44,6 +47,9 @@ fn slhdsa_params(profile: u32) -> Option<sanguine.slhdsa.Params> {
         0x030a => .Some(sanguine.slhdsa.slh_dsa_shake_256s()),
         0x030b => .Some(sanguine.slhdsa.slh_dsa_sha2_256f()),
         0x030c => .Some(sanguine.slhdsa.slh_dsa_shake_256f()),
+        // The stateless component of the two SHRINCS profiles.
+        0x0401 => .Some(sanguine.slhdsa.shrincs_stateless()),
+        0x04f1 => sanguine.slhdsa.Params.checked(.Sha2, 16, 5, 8, 16, 9, 6),
         0x10001 => toy(.Sha2, 16),
         0x10002 => toy(.Sha2, 24),
         0x10003 => toy(.Sha2, 32),
@@ -60,6 +66,11 @@ fn toy(family: sanguine.slhdsa.Family, n: u64) -> Option<sanguine.slhdsa.Params>
 const ANY: u64 = 0xffffffffffffffff
 
 const POLY: u64 = 1024
+
+/// Values of both SHRINCS records, whose fields are private to the engine: the height of the root and the bytes of a
+/// WOTS+C signature.
+const TREE_HEIGHT: u64 = 255
+const WOTSC_SIGNATURE: u64 = 514
 
 /// The lengths of the `in` members and of the `out` members. `.None` if the engine has no such point.
 fn shape_of(point: u32, engine: Engine) -> Option<(Vec<u64>, Vec<u64>)> {
@@ -118,6 +129,16 @@ fn shape_of(point: u32, engine: Engine) -> Option<(Vec<u64>, Vec<u64>)> {
                 _ => .None,
             }
         }
+        .Shrincs { .. } => match point {
+            601 => .Some(([32, 8, 8, 16], [8, 32])),
+            602 => .Some(([32, 8, 8, 16, WOTSC_SIGNATURE], [16])),
+            603 => .Some(([8, 8, 8, 16, 8, 16], [16])),
+            604 => .Some(([32, 8, 8, 16, ANY], [16])),
+            // The two other outputs exist only for a selected leaf.
+            605 => .Some(([8, 8, 8], [8])),
+            606 => .Some(([ANY, ANY, ANY, ANY], [8])),
+            _ => .None,
+        },
     }
 }
 
@@ -183,7 +204,37 @@ fn allows(point: u32, engine: Engine, m: Members) -> bool {
                 _ => true,
             }
         }
+        .Shrincs { params } => match point {
+            603 => is_tree_node(params, m.number(4), m.number(0), m.number(1), m.number(2)),
+            605 => m.number(1) <= 255 && m.number(2) <= 255,
+            606 => true,
+            _ => m.number(1) < TREE_HEIGHT && m.number(2) <= 0xffffffff && (point != 604 || m.get(4).len() == WOTSC_SIGNATURE + 16 * (TREE_HEIGHT - m.number(1))),
+        },
     }
+}
+
+/// Whether a tree of the stateful part has a node at this position. The unbalanced one has two on each level below the root.
+fn is_tree_node(params: sanguine.shrincs.Params, shape: u64, depth: u64, height: u64, index: u64) -> bool {
+    if shape > 1 || depth > 255 || height > TREE_HEIGHT || TREE_HEIGHT - height > depth { return false }
+    if sanguine.shrincs.leaf_count(params, shape.to_u8(), depth.to_u8()) == 0 { return false }
+    let level = TREE_HEIGHT - height
+    index < (if level == 0 { 1u64 } else if shape == 0 { 2 } else { 1u64 << level })
+}
+
+/// `shrincs.leaf_select`, whose number of outputs depends on the answer.
+fn leaf_point(params: sanguine.shrincs.Params, m: Members, mut out: [u8], mut written: u32) -> i32 {
+    let counter = std.bytes.Reader.new(m.get(0))
+    let leaf = sanguine.shrincs.leaf_select(params, m.number(2).to_u8(), m.number(1).to_u8(), counter.u64_be() ?? 0)
+    // In ascending order of the names: `height`, `index`, `selected`.
+    let values: Vec<u64> = match leaf { .Some(l) => [l.height.to_u64(), l.index.to_u64(), 1], .None => [0] }
+    let short = misuse(Arguments { capacity: out.len(), required: 12 * values.len() }, mut written)
+    if short != OK { return short }
+    for i in 0..values.len() {
+        put_u32_le(mut out, 12 * i, 8)
+        put_u64_le(mut out, 12 * i + 4, values[i])
+    }
+    written = (12 * values.len()).to_u32()
+    OK
 }
 
 /// Runs a point of a scheme. The bound function is called once every check has passed.
@@ -193,23 +244,27 @@ fn scheme_point(point: u32, profile: u32, input: [u8], mut out: [u8], mut writte
     let .Some(places) = split_members(point, input, lengths) else { return INVALID_ARGUMENT }
     let m = Members { input, places }
     if !allows(point, engine, m) { return INVALID_ARGUMENT }
+    if point == 605 { if engine is .Shrincs { params } { return leaf_point(params, m, mut out, mut written) } }
     let second = if sizes.len() == 2 { sizes[1] } else { 0 }
     let required = 4 * sizes.len() + sizes[0] + second
     let short = misuse(Arguments { capacity: out.len(), required }, mut written)
     if short != OK { return short }
     let (a, b) = (Vec.filled<u8>(sizes[0], 0u8), Vec.filled<u8>(second, 0u8))
+    // False at the two points that give a key or a root only for a valid counter.
+    let found = true
     let result = try { match engine {
         .Sampler => run_sampler(point, m, mut a)?,
         .MlKem { params } => run_mlkem(point, params, m, mut a, mut b)?,
         .MlDsa { params, .. } => run_mldsa(point, params, m, mut a, mut b)?,
         .SlhDsa { params } => run_slhdsa(point, params, m, mut a, mut b),
+        .Shrincs { params } => { found = run_shrincs(point, params, m, mut a, mut b)? },
     } }
     let status = match result {
         .Ok(_) => OK,
         .Err(.LoopBound { .. }) => LOOP_BOUND,
         .Err(.GrindExhausted) => GRIND_EXHAUSTED,
     }
-    if status == OK {
+    if status == OK && found {
         put_u32_le(mut out, 0, sizes[0].to_u32())
         write_output(mut out[4..], a)
         if sizes.len() == 2 {
@@ -218,7 +273,7 @@ fn scheme_point(point: u32, profile: u32, input: [u8], mut out: [u8], mut writte
         }
     }
     clear_output(status, mut out, required)
-    written = scalar_output(status, required).to_u32()
+    written = scalar_output(status, if found { required } else { 0 }).to_u32()
     // Some of these members are keys and shared secrets.
     sanguine.dialysis.scrub_bytes(mut a)
     sanguine.dialysis.scrub_bytes(mut b)
@@ -312,5 +367,27 @@ fn run_slhdsa(point: u32, params: sanguine.slhdsa.Params, m: Members, mut a: [u8
         510 => sanguine.slhdsa.derand.sign(params, m.get(1), m.get(2), if m.get(0).len() == 0 { .None } else { .Some(m.get(0)) }, mut a),
         511 => if sanguine.slhdsa.derand.verify(params, m.get(0), m.get(2), m.get(1)) { a[0] = 1 },
         _ => {},
+    }
+}
+
+fn run_shrincs(point: u32, params: sanguine.shrincs.Params, m: Members, mut a: [u8], mut b: [u8]) -> bool fails { sanguine.Fault } {
+    if point == 603 {
+        sanguine.shrincs.fxmss_node(params, m.get(5), m.number(2).to_u32(), m.number(1).to_u8(), m.get(3), m.number(4).to_u8(), m.number(0).to_u8(), mut a)
+        return true
+    }
+    if point == 606 {
+        if sanguine.shrincs.derand.verify(params, m.get(2), m.get(1), m.get(0), m.get(3)) { a[0] = 1 }
+        return true
+    }
+    let leaf = sanguine.shrincs.Leaf { index: m.number(2).to_u32(), height: m.number(1).to_u8() }
+    match point {
+        601 => {
+            let counter = sanguine.shrincs.wotsc_grind(params, m.get(3), m.get(0), leaf, mut b)?
+            put_u64_le(mut a, 0, counter.to_u64())
+            // As in the native harness, the digits are those of the second kernel.
+            sanguine.shrincs.wotsc_map_digest(params, m.get(3), m.get(0), leaf, counter, mut b)
+        },
+        602 => sanguine.shrincs.wotsc_pk_from_sig(params, m.get(4), m.get(0), m.get(3), leaf, mut a),
+        _ => sanguine.shrincs.fxmss_pk_from_sig(params, leaf, m.get(4), m.get(0), m.get(3), mut a),
     }
 }

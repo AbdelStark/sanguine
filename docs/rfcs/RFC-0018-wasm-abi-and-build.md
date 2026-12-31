@@ -354,9 +354,10 @@ generation-tagged `u64`, and `0` is never valid.
 | Held keys | Linear SHRINCS secret keys with their profile code and Key id | 16 keys |
 
 An operation that would exceed a limit returns `-67` and changes nothing. A session that reaches
-the journal limit is replaced by a new session. `sg_keygen_vein` for a Key id that the session
-already holds replaces the held key, which is the same key because the id is derived from it,
-and does not count against the limit; the store answers that second enrolment with `Known`
+the journal limit is replaced by a new session. `sg_keygen_vein` for a `(profile, key)` pair that
+the session already holds replaces the held key and does not count against the limit. The one-time
+keys are the same, because the id is derived from them. `sk_prf` has no part in the id, so it can
+differ. The store answers that second enrolment with `Known`
 (VS-6 of [RFC-0013](RFC-0013-veinstate-and-safe-fallback.md)).
 
 Every export that takes `h` removes the record from its box, works on it and puts it back before
@@ -551,8 +552,8 @@ wrapper accepts exactly one version, the one committed with it.
    interface package. M2 brings the calling convention, `sg_abi_version`, `sg_hash`, `sg_ntt` and
    `sg_trace_point` with the hash and NTT points; M4 `sg_profile_sizes`, whose table arrives in
    M3, the session exports and the operations of the three FIPS schemes with their points; M5
-   the SHRINCS operations and their points. Until all 22 exports exist, `surface.mjs` accepts a
-   subset of the table and still rejects a name outside it.
+   the SHRINCS operations and their points. Before all 22 exports existed, `surface.mjs` accepted a
+   subset of the table and rejected a name outside it.
 4. **Freeze (end of M5).** With all 22 exports present, `surface.mjs` compares against the full table and
    the version stays 1 until a change under [ABI versioning](#abi-versioning).
 
