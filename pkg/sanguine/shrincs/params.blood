@@ -44,6 +44,17 @@ pub fn baseline() -> Params {
     }
 }
 
+/// The record of the experimental profile `ShrincsPlusRef`: the baseline with the stateless set of the shrincspl.us
+/// contract. No security category is claimed for it (XP-4).
+pub fn plus_ref() -> Params {
+    let params = baseline()
+    match sanguine.slhdsa.Params.checked(.Sha2, 16, 5, 8, 16, 9, 6) {
+        .Some(stateless) => { params.stateless = stateless },
+        .None => { assert false },
+    }
+    params
+}
+
 /// `.None` unless the values form a sound record (SH-4). It is the only way to a record that has no name.
 pub fn Params.checked(stateless: sanguine.slhdsa.Params, chain_bits: u8, chain_count: u8, constant_sum: u16, tree_height: u8, index_bits: u8, balanced_max_depth: u8, grind_range: u32) -> Option<Params> {
     if sanguine.slhdsa.Params.family(stateless) != .Sha2 || sanguine.slhdsa.Params.n(stateless) != HASH_BYTES { return .None }

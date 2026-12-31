@@ -93,8 +93,7 @@ jobs:
             echo "kat: $1: $result in $SECONDS s" | tee -a kat.log
           }
           for set in $sets; do kat "$set" --dir "vectors/cache/$set" --lock vectors/acvp.lock.json; done
-          # The manifest has no records of ShrincsPlusRef yet, so a full run over both profiles would fail (KG-3).
-          kat shrincs --dir vectors/shrincs --parameter-set SHRINCS
+          kat shrincs --dir vectors/shrincs
           exit $status
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

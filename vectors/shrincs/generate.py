@@ -16,6 +16,7 @@ same text with "/1", "/2" and so on follow. New cases go to the end of a file, s
 import argparse
 import hashlib
 import json
+import re
 import sys
 import types
 from functools import lru_cache
@@ -24,21 +25,34 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 UNBALANCED, BALANCED = 0, 1
 
+# The constant overlay for ShrincsPlusRef (GEN-5; the values are those of RFC-0014, section Vector sources): the old and the
+# new value of each replaced constant, then the constants that must follow from them.
+REPLACED = {"WOTS_TW_CHAIN_BITS": (4, 6), "SPHX_XMSS_HEIGHT": (9, 8), "SPHX_FORS_HEIGHT": (13, 16), "SPHX_FORS_COUNT": (10, 9)}
+DERIVED = {"WOTS_TW_CHAIN_COUNT": 24, "FORS_DIGEST_SIZE": 18, "SPHX_DIGEST_TREE_INDEX_SIZE": 4, "SPHX_DIGEST_LEAF_INDEX_SIZE": 1,
+           "SPHX_SIGNATURE_SIZE": 5024, "SHRINCS_SL_SIGNATURE_SIZE": 5025}
+
 
 class Unusable(Exception):
     """Ends the run with exit code 2."""
 
 
-def load_reference():
-    """GEN-1: the bytes that are run are the bytes that were hashed."""
+def load_reference(overlay=False):
+    """GEN-1: the bytes that are run are the bytes that were hashed. GEN-5: the overlay changes the text in memory only."""
     pinned = json.loads((HERE / "manifest.json").read_text())["source"]["reference"]["sha256"]
     path = HERE / "reference" / "shrincs.py"
     source = path.read_bytes()
     if hashlib.sha256(source).hexdigest() != pinned:
         raise Unusable(f"{path.name}: the SHA-256 is not that of the manifest")
-    module = types.ModuleType("shrincs_reference")
+    for name, (old, new) in REPLACED.items() if overlay else ():
+        source, count = re.subn(rb"(?m)^(%s\s*=\s*)%d$" % (name.encode(), old), rb"\g<1>%d" % new, source)
+        if count != 1:
+            raise Unusable(f"{path.name}: {name} = {old} occurs {count} times")
+    module = types.ModuleType("shrincs_overlay" if overlay else "shrincs_reference")
     sys.modules[module.__name__] = module  # `dataclass` looks its module up
     exec(compile(source, str(path), "exec"), module.__dict__)
+    for name, value in DERIVED.items() if overlay else ():
+        if getattr(module, name, None) != value:
+            raise Unusable(f"{path.name}: with the overlay {name} is not {value}")
     # The reference computes a tree again for each signature. The functions stay its own, and only their results are kept.
     module.fxmss_node = lru_cache(maxsize=None)(module.fxmss_node)
     module.xmss_node = lru_cache(maxsize=None)(module.xmss_node)
@@ -53,8 +67,8 @@ def flip(data, at):
 class Vectors:
     """The records of one file. Each record is a case of its own."""
 
-    def __init__(self, ref, name, first_case):
-        self.ref, self.name, self.case, self.lines = ref, name, first_case, []
+    def __init__(self, ref, name, first_case, profile="SHRINCS"):
+        self.ref, self.name, self.case, self.lines, self.profile = ref, name, first_case, [], profile
 
     def derive(self, field, length):
         label = f"sanguine/shrincs/v1/{self.name}/{self.case}/{field}"
@@ -68,7 +82,7 @@ class Vectors:
         def members(values):
             return {k: v.hex() if isinstance(v, bytes) else v for k, v in sorted(values.items()) if v is not None}
 
-        record = {"v": 1, "suite": "shrincs", "case": self.case, "point": point, "profile": "SHRINCS"}
+        record = {"v": 1, "suite": "shrincs", "case": self.case, "point": point, "profile": self.profile}
         record |= {"in": members(inputs), "out": members(outputs)}
         if expect:
             record["expect"] = expect
@@ -144,7 +158,7 @@ class Vectors:
             self.verify(pk, msg, ctx, flip(sig, len(head) - 1), False)
 
 
-def baseline(ref):
+def baseline(ref, _overlay):
     v = Vectors(ref, "baseline", 0)
     keys = {(shape, depth): v.keygen(shape, depth) for shape, depth in [(UNBALANCED, 1), (UNBALANCED, 2), (UNBALANCED, 31), (BALANCED, 1), (BALANCED, 5)]}
     for shape, depth in [(UNBALANCED, 0), (BALANCED, 0), (BALANCED, 33)]:
@@ -186,7 +200,7 @@ def baseline(ref):
     return v
 
 
-def baseline_slow(ref):
+def baseline_slow(ref, _overlay):
     v = Vectors(ref, "baseline-slow", 1000)
     lengths = [(ctx, msg) for ctx in (0, 1, 255) for msg in (0, 1, 32, 1000)]
 
@@ -207,7 +221,55 @@ def baseline_slow(ref):
     return v
 
 
-FILES = {"pr": [baseline], "nightly": [baseline, baseline_slow]}
+def plusref(ref, overlay):
+    v = Vectors(overlay, "plusref", 2000, "ShrincsPlusRef")
+    keys = [v.keygen(shape, depth) for shape, depth in [(UNBALANCED, 1), (UNBALANCED, 3), (BALANCED, 5)]]
+
+    def refused(signed, stateful):
+        """The parts are the randomizer, the grind counter, which follows an index of one byte, and the last byte."""
+        pk, msg, ctx, sig = signed
+        for at in ([1, 1 + 16 + 1 + 1] if stateful else [1]) + [len(sig) - 1]:
+            v.verify(pk, msg, ctx, flip(sig, at), False)
+
+    signed = []
+    for key, counter, ctx_len, msg_len in [(0, 0, 0, 0), (0, 1, 1, 32), (1, 0, 255, 1000), (1, 3, 0, 32), (2, 0, 1, 0), (2, 31, 255, 32)]:
+        signed.append(v.sign(keys[key], counter, ctx_len, msg_len))
+        refused(signed[-1], True)
+    # A counter equal to the capacity, and no counter.
+    for key, counter, ctx_len, msg_len, explicit in [(0, 2, 1, 32, False), (1, None, 0, 0, True), (2, None, 255, 1000, True), (2, 32, 0, 32, False)]:
+        signed.append(v.sign(keys[key], counter, ctx_len, msg_len, explicit))
+        refused(signed[-1], False)
+    for pk, msg, ctx, sig in (signed[1], signed[6]):  # one of each path
+        v.verify(pk, flip(msg, 0), ctx, sig, False)
+        v.verify(pk, msg, flip(ctx, 0), sig, False)
+    pk, msg, ctx, sig = signed[6]
+    v.verify(pk, msg, ctx, sig[:-1], False)
+    v.verify(pk, msg, ctx, sig + b"\0", False)
+    # The baseline key of the same seed and structure signs the same input.
+    sk = keys[0][0]
+    v.verify(pk, msg, ctx, ref.shrincs_sign(msg, ctx, ref.shrincs_keygen(sk[:48], sk[64:66])[0], None, None), False)
+    return v
+
+
+def checker(ref, overlay):
+    """The input of the cost check: verification alone, with messages of 32 bytes and no context."""
+    v = Vectors(ref, "checker", 3000)
+    for module, profile, depth, counters in [(ref, "SHRINCS", 255, [0, 1, 7, 8, 15, 16, 23, 24, 31, 32, 253, 254]), (overlay, "ShrincsPlusRef", 3, [0, 1, 2])]:
+        v.ref, v.profile = module, profile
+        sk, pk = module.shrincs_keygen(v.derive("seed", 48), bytes([UNBALANCED, depth]))
+        for counter in counters + [None] * 16:
+            msg = v.derive("msg", 32)
+            sig = module.shrincs_sign(msg, b"", sk, counter, None)
+            v.verify(pk, msg, b"", sig, True)
+            if counter == 0:
+                stateful = msg, sig
+        # The last signature, which is stateless, with another last byte, and the first one with another grind counter.
+        v.verify(pk, msg, b"", flip(sig, len(sig) - 1), False)
+        v.verify(pk, stateful[0], b"", flip(stateful[1], 1 + 16 + 1 + 1), False)
+    return v
+
+
+FILES = {"pr": [baseline], "nightly": [baseline, baseline_slow, plusref, checker]}
 
 
 def main():
@@ -215,10 +277,11 @@ def main():
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--tier", choices=FILES)
     args = parser.parse_args()
-    ref = load_reference()
+    tier = args.tier or ("pr" if args.check else "nightly")
+    ref, overlay = load_reference(), load_reference(overlay=True) if tier == "nightly" else None
     status = 0
-    for build in FILES[args.tier or ("pr" if args.check else "nightly")]:
-        vectors = build(ref)
+    for build in FILES[tier]:
+        vectors = build(ref, overlay)
         path, data = HERE / f"{vectors.name}.ndjson", "".join(vectors.lines).encode()
         if not args.check:
             path.write_bytes(data)

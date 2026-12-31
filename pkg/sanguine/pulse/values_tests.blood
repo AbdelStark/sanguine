@@ -58,6 +58,14 @@ fn check_generated<P: Encoding + Scheme>() needs { std.test.Asserts, sanguine.as
     assert secret<P>(secret_key).is_none()
 }
 
+// A SHRINCS secret key must be an output of key generation. A public key is any 48 bytes.
+fn check_vein_keys<P: Encoding>(params: sanguine.shrincs.Params) needs { std.test.Asserts, sanguine.assay.Assay } {
+    check_lengths<P>()
+    let sk = shrincs_key(params, 0, 1)
+    assert secret<P>(sk).is_none()
+    assert public<P>(sk[..48]).is_none()
+}
+
 fn check_ciphertext<P: Encoding + KemProfile>() needs { std.test.Asserts, sanguine.assay.Assay } {
     let want = Encoding.sizes<P>().ciphertext
     let bytes = std.rand.stream_bytes(71, want + 1)
@@ -85,12 +93,8 @@ test "dispatch.lengths: each profile refuses a value one byte short or long and 
         check_keys<Profile<TypeAB, RhNeg, SlhShakeS>>()
         check_keys<Profile<TypeAB, RhNeg, SlhSha2F>>()
         check_keys<Profile<TypeAB, RhNeg, SlhShakeF>>()
-        check_lengths<Profile<TypeO, RhNeg, Shrincs>>()
-        // The secret key must be an output of key generation.
-        let sk = shrincs_key(sanguine.shrincs.baseline(), 0, 1)
-        assert secret<Profile<TypeO, RhNeg, Shrincs>>(sk).is_none()
-        assert public<Profile<TypeO, RhNeg, Shrincs>>(sk[..48]).is_none()
-        check_keys<Profile<TypeO, RhNeg, ShrincsPlusRef>>()
+        check_vein_keys<Profile<TypeO, RhNeg, Shrincs>>(sanguine.shrincs.baseline())
+        check_vein_keys<Profile<TypeO, RhNeg, ShrincsPlusRef>>(sanguine.shrincs.plus_ref())
         check_ciphertext<Profile<TypeO, RhNeg, MlKem>>()
         check_ciphertext<Profile<TypeA, RhNeg, MlKem>>()
         check_ciphertext<Profile<TypeAB, RhNeg, MlKem>>()

@@ -112,3 +112,15 @@ test "slhdsa.wots.zero_alloc: the cores of a chain and of a key allocate nothing
         assert pk == want
     }
 }
+
+// 22 digits of 6 bits need 132 bits, and the message has 128. So the last one is two bits and four zero bits (SLH-3).
+test "plusref.digits: the digits of the contract record at both ends of the checksum" {
+    let params = sanguine.slhdsa.Params.checked(.Sha2, 16, 5, 8, 16, 9, 6) ?? sanguine.slhdsa.shrincs_stateless()
+    let digits: [u32; 24] = [9; 24]
+    wots_digits(params, Vec.filled<u8>(16, 0xffu8), mut digits)
+    for i in 0u64..21 { assert digits[i] == 63 }
+    assert digits[21..] == [48u32, 0, 15]
+    wots_digits(params, Vec.filled<u8>(16, 0u8), mut digits)
+    for i in 0u64..22 { assert digits[i] == 0 }
+    assert digits[22..] == [21u32, 42]
+}

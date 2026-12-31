@@ -254,7 +254,7 @@ test("every SHRINCS record satisfies the schema, is in canonical form and has a 
   assert.deepEqual(shrincs.expected, Object.values(counts));
 });
 
-test("vectors.shrincs.regenerate: the generator gives the committed bytes, and stops at another reference", async () => {
+test("vectors.shrincs.regenerate, plusref.overlay.constants: the generator gives the committed bytes, and stops at another reference", async () => {
   const root = join(scratch, `${trees++}`);
   const at = (path) => join(root, path);
   cpSync(join(repository, SHRINCS), at(""), { recursive: true });
@@ -273,6 +273,32 @@ test("vectors.shrincs.regenerate: the generator gives the committed bytes, and s
   assert.match(stdout, /baseline\.ndjson: .*differs/);
   assert.deepEqual(readFileSync(at("baseline.ndjson")), changed); // --check writes nothing
 
+  // The overlay for the other profile (GEN-5): the constants are its own, and the file keeps its hash.
+  const constants = (overlay) => new Promise((done) => execFile("python3", ["-I", "-c", `import runpy, sys
+sys.argv = ["generate"]
+load = runpy.run_path(${JSON.stringify(at("generate.py"))})["load_reference"]
+ref = load(${overlay})
+print(*(getattr(ref, name) for name in ("WOTS_TW_CHAIN_COUNT", "FORS_DIGEST_SIZE", "SPHX_DIGEST_TREE_INDEX_SIZE", "SPHX_DIGEST_LEAF_INDEX_SIZE", "SPHX_SIGNATURE_SIZE", "SHRINCS_SL_SIGNATURE_SIZE")))`],
+    (error, stdout) => done([error?.code ?? 0, stdout.trim()])));
+  assert.deepEqual(await constants("True"), [0, "24 18 4 1 5024 5025"]);
+  assert.deepEqual(await constants("False"), [0, "35 17 5 2 5776 5777"]);
+  const reference = readFileSync(at("reference/shrincs.py"), "utf8");
+  assert.equal(sha256(reference), shrincs.source.reference.sha256);
+  // A constant that occurs twice, one with another value, and a derived one that does not follow from it.
+  for (const [from, to, message] of [["WOTS_TW_CHAIN_BITS = 4\n", "WOTS_TW_CHAIN_BITS = 4\nWOTS_TW_CHAIN_BITS = 4\n", /WOTS_TW_CHAIN_BITS = 4 occurs 2 times/],
+    ["SPHX_FORS_COUNT    = 10\n", "SPHX_FORS_COUNT    = 11\n", /SPHX_FORS_COUNT = 10 occurs 0 times/],
+    ["SPHX_LAYER_COUNT   = 5\n", "SPHX_LAYER_COUNT   = 6\n", /with the overlay SPHX_\w+ is not/]]) {
+    assert.equal(reference.split(from).length, 2);
+    const text = reference.replace(from, to);
+    writeFileSync(at("reference/shrincs.py"), text);
+    writeFileSync(at("manifest.json"), JSON.stringify({ ...shrincs, source: { ...shrincs.source, reference: { ...shrincs.source.reference, sha256: sha256(text) } } }));
+    const stopped = await generate("--check", "--tier", "nightly");
+    assert.equal(stopped.code, 2);
+    assert.match(stopped.stderr, message);
+  }
+  writeFileSync(at("reference/shrincs.py"), reference);
+  writeFileSync(at("manifest.json"), JSON.stringify(shrincs));
+
   change("reference/shrincs.py");
   rmSync(at("baseline.ndjson"));
   for (const args of [["--check"], ["--tier", "pr"]]) {
@@ -281,4 +307,12 @@ test("vectors.shrincs.regenerate: the generator gives the committed bytes, and s
     assert.match(stopped.stderr, /shrincs\.py/);
   }
   assert.ok(!existsSync(at("baseline.ndjson")));
+});
+
+test("plusref.marking: both identifier tables call the profile of code 0x04F1 experimental", () => {
+  for (const path of ["docs/spec/03-data-model.md", "docs/rfcs/RFC-0003-profile-dispatch.md"]) {
+    const rows = readFileSync(join(repository, path), "utf8").split("\n").filter((line) => /^\|.*`0x04F1`/.test(line));
+    assert.equal(rows.length, 1, path);
+    assert.match(rows[0], /`0x04F1` \| ShrincsPlusRef \(experimental\)/);
+  }
 });

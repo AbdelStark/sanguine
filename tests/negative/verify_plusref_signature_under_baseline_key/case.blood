@@ -1,0 +1,8 @@
+// expect: type_mismatch
+namespace neg.verify_plusref_signature_under_baseline_key
+
+pub fn main() {}
+
+fn call(vk: sanguine.pulse.PublicKey<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>>, ctx: sanguine.clot.Context, sig: sanguine.clot.Signature<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.ShrincsPlusRef>>) -> bool {
+    sanguine.clot.verify(vk, [], ctx, sig)
+}

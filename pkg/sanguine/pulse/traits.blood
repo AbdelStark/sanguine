@@ -274,6 +274,7 @@ impl Encoding for Profile<TypeO, RhNeg, Shrincs> {
 impl Encoding for Profile<TypeO, RhNeg, ShrincsPlusRef> {
     fn id() -> ProfileId { ProfileId { code: 0x04f1 } }
     fn sizes() -> Sizes { Sizes { public_key: 48, secret_key: 82, ciphertext: 0, signature_min: 548, signature_max: 5025, seed: 48 } }
+    fn check_secret(bytes: [u8]) -> Option<sanguine.assay.Rejection> { check_shrincs_secret(sanguine.shrincs.plus_ref(), bytes) }
 }
 
 priv fn entry<P: Encoding>() -> (ProfileId, Sizes) { (Encoding.id<P>(), Encoding.sizes<P>()) }
