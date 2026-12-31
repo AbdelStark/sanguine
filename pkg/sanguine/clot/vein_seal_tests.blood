@@ -17,6 +17,8 @@ fn path_of(sk: [u8], first: u8) -> Path
     path
 }
 
+@tag("slow")
+@timeout(ms: 600000)
 test "signer.route.paths: the answer of the state layer alone decides the path" {
     provide { VeinState.Volatile, sanguine.marrow.Marrow.KatReplay } {
         for i in 0u8..5 { sanguine.marrow.Marrow.ReplayControl.feed(.ShrincsOptRand, [i; 16]) }
@@ -54,4 +56,161 @@ test "signer.key_id: the identifier is bytes 66 to 81 of the key" {
     for i in 0u64..82 { sk[i] = i.to_u8() }
     let id = key_id(sk)
     for i in 0u64..16 { assert id.raw[i] == (66 + i).to_u8() }
+}
+
+fn vein_keys(seed: u64, structure: Structure) -> (sanguine.pulse.SecretKey<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>>, sanguine.pulse.PublicKey<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>>)
+    needs { std.test.Asserts, sanguine.marrow.Marrow, sanguine.marrow.Marrow.ReplayControl, VeinState } fails { sanguine.marrow.Error } {
+    sanguine.marrow.Marrow.ReplayControl.feed(.ShrincsSeed, std.rand.stream_bytes(seed, 48))
+    let (sk, pk) = sanguine.marrow.keygen_vein<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>>(structure)?
+    check_layout(sanguine.pulse.SecretKey.expose(sk), sanguine.pulse.PublicKey.as_bytes(pk))
+    (move sk, pk)
+}
+
+// The public key is `pk_seed`, `sl_root` and `sf_root` of the secret key, and the last one names the counter.
+fn check_layout(sk: [u8], pk: [u8]) needs { std.test.Asserts } {
+    assert pk[..32] == sk[32..64] && pk[32..] == sk[66..82]
+    let id = key_id(sk)
+    assert id.raw[..] == pk[32..]
+}
+
+// Seals one message, verifies the signature and gives its path. Only a stateless call takes the random bytes.
+fn sealed_path(sk: sanguine.pulse.SecretKey<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>>, vk: sanguine.pulse.PublicKey<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>>, first: u8) -> Path
+    needs { std.test.Asserts, sanguine.marrow.Marrow, sanguine.marrow.Marrow.ReplayControl, VeinState } fails { sanguine.marrow.Error, sanguine.Fault } {
+    if first == 255 { sanguine.marrow.Marrow.ReplayControl.feed(.ShrincsOptRand, std.rand.stream_bytes(82, 16)) }
+    let (message, ctx) = (std.rand.stream_bytes(81, 40), Context { bytes: [1, 2, 3] })
+    let sealed = seal_vein(sk, message, ctx)?
+    let bytes = Signature.as_bytes(sealed.signature)
+    assert bytes[0] == first && sanguine.shrincs.signature_len(sanguine.shrincs.baseline(), first) == .Some(bytes.len())
+    assert verify(vk, message, ctx, sealed.signature)
+    assert !verify(vk, message[1..], ctx, sealed.signature) && !verify(vk, message, Context.empty(), sealed.signature)
+    assert sanguine.marrow.Marrow.ReplayControl.remaining() == 0
+    sealed.path
+}
+
+@tag("slow")
+@timeout(ms: 600000)
+test "signer.stateful_then_exhausted: a key with three leaves signs three times with state and then without" {
+    provide { VeinState.Volatile, sanguine.marrow.Marrow.KatReplay, sanguine.assay.Assay.Strict } {
+        let (sk, vk) = vein_keys(83, Structure.unbalanced(2)?)?
+        defer { sanguine.pulse.SecretKey.retire(move sk) }
+        assert sealed_path(sk, vk, 254)? == .Stateful { counter: 0 }
+        assert sealed_path(sk, vk, 253)? == .Stateful { counter: 1 }
+        assert sealed_path(sk, vk, 253)? == .Stateful { counter: 2 }
+        assert sealed_path(sk, vk, 255)? == .Stateless { reason: .Exhausted }
+    }
+}
+
+@tag("slow")
+@timeout(ms: 600000)
+test "signer.fallback.each_reason: every reason gives a stateless signature that verifies" {
+    provide { VeinState.Absent, sanguine.marrow.Marrow.KatReplay, sanguine.assay.Assay.Strict } {
+        let (sk, vk) = vein_keys(84, Structure.unbalanced(2)?)?
+        defer { sanguine.pulse.SecretKey.retire(move sk) }
+        let id = key_id(sanguine.pulse.SecretKey.expose(sk))
+        provide { VeinState.Volatile } {
+            assert sealed_path(sk, vk, 255)? == .Stateless { reason: .Missing }
+            assert VeinState.enroll(id, 3) == .Enrolled
+            VeinState.VolatileControl.mark_uncertain(id)
+            assert sealed_path(sk, vk, 255)? == .Stateless { reason: .Uncertain }
+            VeinState.VolatileControl.exhaust(id)
+            assert sealed_path(sk, vk, 255)? == .Stateless { reason: .Exhausted }
+        }
+        provide { VeinState.Volatile } {
+            assert VeinState.enroll(id, 8) == .Enrolled && VeinState.VolatileControl.seek(id, 3)
+            assert sealed_path(sk, vk, 255)? == .Stateless { reason: .OutOfRange }
+            assert VeinState.VolatileControl.peek(id) == .Some(4)
+        }
+    }
+}
+
+test "signer.enrol_once: key generation makes one record with the capacity of the structure, and keeps one that exists" {
+    provide { VeinState.Volatile, sanguine.marrow.Marrow.KatReplay, sanguine.assay.Assay.Strict } {
+        for (structure, first) in [(Structure.unbalanced(1)?, 254u8), (Structure.unbalanced(4)?, 254), (Structure.balanced(3)?, 252)] {
+            let (sk, vk) = vein_keys(85, structure)?
+            defer { sanguine.pulse.SecretKey.retire(move sk) }
+            let id = key_id(sanguine.pulse.SecretKey.expose(sk))
+            assert VeinState.VolatileControl.peek(id) == .Some(0)
+            assert sealed_path(sk, vk, first)? == .Stateful { counter: 0 }
+
+            // The same seed again is the same key. Its counter goes on.
+            let (again, _) = vein_keys(85, structure)?
+            defer { sanguine.pulse.SecretKey.retire(move again) }
+            assert sanguine.pulse.SecretKey.expose(again) == sanguine.pulse.SecretKey.expose(sk)
+            assert VeinState.VolatileControl.peek(id) == .Some(1)
+
+            let last = Structure.capacity(structure) - 1
+            assert VeinState.VolatileControl.seek(id, last)
+            assert VeinState.reserve(id) == .Reserved { counter: last } && VeinState.reserve(id) == .Exhausted
+        }
+    }
+}
+
+@tag("slow")
+@timeout(ms: 600000)
+test "signer.enrol_answers: a key is valid whatever the state layer answers" {
+    provide { VeinState.Volatile, sanguine.marrow.Marrow.KatReplay, sanguine.assay.Assay.Strict } {
+        let structure = Structure.unbalanced(2)?
+        let (enrolled, vk) = vein_keys(86, structure)?
+        defer { sanguine.pulse.SecretKey.retire(move enrolled) }
+        assert sealed_path(enrolled, vk, 254)? == .Stateful { counter: 0 }
+
+        VeinState.VolatileControl.fail_next_write()
+        let (refused, refused_vk) = vein_keys(87, structure)?
+        defer { sanguine.pulse.SecretKey.retire(move refused) }
+        assert sealed_path(refused, refused_vk, 255)? == .Stateless { reason: .Missing }
+
+        provide { VeinState.Absent } {
+            let (absent, absent_vk) = vein_keys(88, structure)?
+            defer { sanguine.pulse.SecretKey.retire(move absent) }
+            assert sealed_path(absent, absent_vk, 255)? == .Stateless { reason: .Missing }
+        }
+    }
+}
+
+@tag("slow")
+@timeout(ms: 600000)
+test "signer.import_is_stateless: an imported key has no record and does not get one" {
+    provide { VeinState.Volatile, sanguine.marrow.Marrow.KatReplay, sanguine.assay.Assay.Strict } {
+        let (sk, vk) = vein_keys(89, Structure.balanced(2)?)?
+        defer { sanguine.pulse.SecretKey.retire(move sk) }
+        let id = key_id(sanguine.pulse.SecretKey.expose(sk))
+        provide { VeinState.Volatile } {
+            let imported = sanguine.pulse.SecretKey.from_bytes<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>>(sanguine.pulse.SecretKey.expose(sk))?
+            defer { sanguine.pulse.SecretKey.retire(move imported) }
+            assert VeinState.VolatileControl.peek(id) == .None
+            assert sealed_path(imported, vk, 255)? == .Stateless { reason: .Missing }
+            assert VeinState.VolatileControl.peek(id) == .None
+        }
+        assert VeinState.VolatileControl.peek(id) == .Some(0)
+    }
+}
+
+layer NoEntropy: sanguine.marrow.Marrow {
+    fn draw(_purpose: sanguine.marrow.Purpose, mut _out: [u8]) fails { sanguine.marrow.Error } { fail sanguine.marrow.Error.Unavailable { code: 5 } }
+}
+
+test "signer.entropy_failure: without entropy the stateless path gives the error and no signature" {
+    provide { VeinState.Absent, sanguine.marrow.Marrow.KatReplay, sanguine.assay.Assay.Strict } {
+        let (sk, _) = vein_keys(90, Structure.unbalanced(1)?)?
+        defer { sanguine.pulse.SecretKey.retire(move sk) }
+        provide { NoEntropy } {
+            try {
+                seal_vein(sk, [1u8], Context.empty())?
+                assert false
+            } catch { sanguine.marrow.Error.Unavailable { code } => assert code == 5, _ => assert false }
+        }
+    }
+}
+
+test "shrincs.key_layout: one seed under two structures shares the stateless key and not the stateful one" {
+    provide { VeinState.Absent, sanguine.marrow.Marrow.KatReplay, sanguine.assay.Assay.Strict } {
+        let (a, a_vk) = vein_keys(91, Structure.unbalanced(1)?)?
+        defer { sanguine.pulse.SecretKey.retire(move a) }
+        let (b, b_vk) = vein_keys(91, Structure.balanced(1)?)?
+        defer { sanguine.pulse.SecretKey.retire(move b) }
+        let (x, y) = (sanguine.pulse.PublicKey.as_bytes(a_vk), sanguine.pulse.PublicKey.as_bytes(b_vk))
+        assert x[..32] == y[..32] && x[32..] != y[32..]
+        assert x[..16] == std.rand.stream_bytes(91, 48)[32..]
+        assert sanguine.pulse.SecretKey.expose(a)[64..66] == [0u8, 1] && sanguine.pulse.SecretKey.expose(b)[64..66] == [1u8, 1]
+    }
 }

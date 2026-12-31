@@ -349,7 +349,9 @@ Its steps: draw `(ShrincsSeed, 48)` by pattern DP-1 of
 [RFC-0005](RFC-0005-marrow-entropy-service.md#call-site-patterns); call `derand.keygen` with
 `VeinProfile.vein<P>()`; assert its result, which SH-9 makes always true; call `VeinState.enroll`
 once with `KeyId = pk[32..48]` and `Structure.capacity(structure)`; build the typed keys with
-`mint`. The seed splits as `sk_seed = seed[0..16]`, `sk_prf = seed[16..32]`,
+`mint`. The fields of `Structure` are private, so a bridge block of `namespace sanguine.clot` in the
+same file holds `structure_bytes`, which returns the shape and the depth (BR-2). A public accessor
+would add to the facade what no caller needs. The seed splits as `sk_seed = seed[0..16]`, `sk_prf = seed[16..32]`,
 `pk_seed = seed[32..48]`. No step raises `sanguine.Fault`: `derand.keygen` has no `fails` clause,
 WOTS+C key generation does not grind, and FIPS 205 Algorithm 18 has no bounded loop.
 

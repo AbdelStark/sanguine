@@ -226,7 +226,7 @@ rule files in `tools/gate/`.
 |---|---|
 | `visibility.private` | Qualified names that must exist and must not be `pub`: the kernels covered by OT-1, named by [RFC-0011](RFC-0011-slh-dsa.md) and [RFC-0012](RFC-0012-shrincs-baseline.md). An engine issue adds its names in the pull request that adds the functions |
 | `visibility.allow` | Exceptions, one per line, each with its reason. Kind `sign`: a public function of `sanguine.slhdsa`, `sanguine.shrincs` or their sub-namespaces whose name contains the word `sign` (OT-1 (b)). Kind `enroll`: a file outside key generation that may call `VeinState.enroll` (EN-1); its reason names the RFC section that permits the call |
-| `visibility.bridges` | Bridge blocks, one per line: file, namespace, function names (BR-2). An entry enters the file in the pull request that adds its block; the two entries of BR-3 arrive in M3 |
+| `visibility.bridges` | Bridge blocks, one per line: file, namespace, function names (BR-2). An entry enters the file in the pull request that adds its block; two of the three entries of BR-3 arrive in M3, and that of `structure_bytes` with the body of `keygen_vein` in M5 |
 
 | Check | What the gate requires | A violation names |
 |---|---|---|
