@@ -3,7 +3,7 @@ import Std.Data.HashMap
 import Sanguine.Hash.Hmac
 import Sanguine.Hash.Sha3
 import Sanguine.Hash.Shake
-import Sanguine.Shrincs.Sign
+import Sanguine.Shrincs.Cost
 import Sanguine.Trace.Points
 
 /-! Known-answer runs over the ACVP files of `vectors/acvp.lock.json` and the trace files of
@@ -568,5 +568,27 @@ def evaluateShrincs (r : Request) (e : Entry) (files : List (TraceFile × Array 
         | .error failure => .failed failure
       all := all.push { parameterSet, id := [("case", case)], outcome }
   report r e shrincsProfiles all (files.all fun (file, records) => records.size = file.records)
+
+/-! ## Input of the shrincspl.us checker (RFC-0014) -/
+
+/-- The line of `sanguine.golf-input/v1` for a record of `shrincs.verify`, or none for another point. A verdict of the model
+that is not the one of the record is data, and no error. -/
+def golfLine (index : Nat) (record : Json) : Except String (Option String) := do
+  if (← record.getObjValAs? String "point") ≠ "shrincs.verify" then return none
+  let (case, profile) := (← record.getObjValAs? Nat "case", ← record.getObjValAs? String "profile")
+  let some p := shrincsSets.lookup profile | throw s!"case {case}: unknown profile {profile}"
+  let input ← record.getObjVal? "in"
+  let bytes (member : String) : Except String ByteArray := do
+    match Trace.unhex (← input.getObjValAs? String member) with
+    | some value => return value
+    | none => throw s!"case {case}: {member} is not hexadecimal"
+  let (pk, msg, ctx, sig) := (← bytes "pk", ← bytes "msg", ← bytes "ctx", ← bytes "sig")
+  let reference ← match record.getObjVal? "expect" with
+    | .ok expect => if expect == "false" then pure 0 else throw s!"case {case}: unknown verdict"
+    | .error _ => (← record.getObjVal? "out").getObjValAs? Nat "valid"
+  let model := if Shrincs.verify p msg sig ctx pk then 1 else 0
+  return some <| s!"\{\"schema\":\"sanguine.golf-input/v1\",\"index\":{index},\"case\":{case},\"profile\":\"{profile}\""
+    ++ s!",\"pk\":\"{Trace.hex pk}\",\"msg\":\"{Trace.hex msg}\",\"ctx\":\"{Trace.hex ctx}\",\"sig\":\"{Trace.hex sig}\""
+    ++ s!",\"reference\":{reference},\"model\":{model},\"compressions\":{Shrincs.Cost.verify p msg sig ctx pk}}"
 
 end Sanguine.Trace.Kat

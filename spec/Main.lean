@@ -147,6 +147,19 @@ def kat (args : List String) : IO UInt32 := do
       let answers ← if request.classify then pure none else some <$> readJson (dir / "expectedResults.json")
       finish (Sanguine.Trace.Kat.evaluate request entry prompt answers)
 
+/-- Reads the whole input before it writes the first line. -/
+def cost (args : List String) : IO UInt32 :=
+  match parseOptions ["--in"] args >>= (required · "--in") with
+  | .error message => refuse message
+  | .ok file => do
+    let mut lines := #[]
+    for (text, number) in (← IO.FS.lines file).toList.zipIdx 1 do
+      match Lean.Json.parse text >>= Sanguine.Trace.Kat.golfLine lines.size with
+      | .error message => return ← refuse s!"{file}: line {number}: {message}"
+      | .ok line => lines := lines ++ line.toArray
+    for line in lines do IO.println line
+    return 0
+
 def zetas (args : List String) : IO UInt32 := do
   unless args.isEmpty do
     IO.eprintln "usage: sanguine-spec zetas"
@@ -154,16 +167,13 @@ def zetas (args : List String) : IO UInt32 := do
   IO.println zetasJson
   return 0
 
-/-- The subcommands of RFC-0015. One without an action is not implemented yet. -/
-def subcommands : List (String × Option (List String → IO UInt32)) :=
-  [("gen", some gen), ("golden", some golden), ("kat", some kat), ("zetas", some zetas), ("cost", none)]
+/-- The subcommands of RFC-0015. -/
+def subcommands : List (String × (List String → IO UInt32)) :=
+  [("gen", gen), ("golden", golden), ("kat", kat), ("zetas", zetas), ("cost", cost)]
 
 def run (args : List String) : IO UInt32 := do
   match args.head?.bind (subcommands.lookup ·) with
-  | some (some action) => action args.tail
-  | some none =>
-    IO.eprintln s!"sanguine-spec: {args.headD ""} is not implemented yet"
-    return 2
+  | some action => action args.tail
   | none =>
     IO.eprintln s!"usage: sanguine-spec {"|".intercalate (subcommands.map (·.1))} [ARGUMENTS]"
     return 2
