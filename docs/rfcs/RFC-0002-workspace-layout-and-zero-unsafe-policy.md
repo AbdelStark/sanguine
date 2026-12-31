@@ -358,13 +358,13 @@ Inside the package it has two halves. A library file that opens a block of a nam
 every private item of that namespace, and code of another namespace can call a private function
 only from the file that declares it. A bridge block uses both: the block declares a private
 function that reaches into its namespace, and the facade function that calls it stands in the
-same file. The facade needs that in two places, and nowhere else.
+same file. The facade needs that in three places, and nowhere else.
 
 | Id | Rule |
 |---|---|
 | BR-1 | Home rule. A `namespace sanguine.<x>` block appears only in files under `pkg/sanguine/<x>/`; the root namespace appears only in `pkg/sanguine/fault.blood`. |
 | BR-2 | A bridge block is an exception to BR-1 listed in `tools/gate/visibility.bridges` as (file, namespace, function names). It contains only `priv fn` items, and each body is one call or one constructor expression. Every caller of a bridge function is declared in the file of the block, because code of another namespace reaches a `priv` item only from the declaring file. |
-| BR-3 | The initial list has two entries. `pkg/sanguine/marrow/keygen.blood` opens `sanguine.pulse` for `mint`, which builds typed keys; `keygen` and `keygen_vein` are both declared in that file, since both reach `mint` ([RFC-0003](RFC-0003-profile-dispatch.md#typed-values)). `pkg/sanguine/clot/vein_seal.blood` opens `sanguine.shrincs` for `sign_stateful`, through which `seal_vein`, declared in the same file, reaches the stateful signing kernel (rule CO-1 of [RFC-0013](RFC-0013-veinstate-and-safe-fallback.md)). Adding an entry requires an amendment to the RFC that owns the target namespace. |
+| BR-3 | The list has three entries. `pkg/sanguine/marrow/keygen.blood` opens `sanguine.pulse` for `mint`, which builds typed keys; `keygen` and `keygen_vein` are both declared in that file, since both reach `mint` ([RFC-0003](RFC-0003-profile-dispatch.md#typed-values)). `pkg/sanguine/clot/vein_seal.blood` opens `sanguine.shrincs` for `sign_stateful`, through which `seal_vein`, declared in the same file, reaches the stateful signing kernel (rule CO-1 of [RFC-0013](RFC-0013-veinstate-and-safe-fallback.md)). `pkg/sanguine/marrow/keygen.blood` also opens `sanguine.clot` for `structure_bytes`, through which `keygen_vein` reads the private shape and depth of a `Structure` ([RFC-0012](RFC-0012-shrincs-baseline.md#key-generation-and-import)). Adding an entry requires an amendment to the RFC that owns the target namespace. |
 
 `tools/gate/visibility` has three rule files in `tools/gate/`: `visibility.private` (names that
 must exist and must not be `pub`, rule OT-1), `visibility.allow` (exceptions, each with its reason:

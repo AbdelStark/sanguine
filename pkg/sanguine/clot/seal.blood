@@ -27,8 +27,8 @@ pub fn verify<P: sanguine.pulse.Encoding + VerifyProfile>(vk: sanguine.pulse.Pub
     match VerifyProfile.verifier<P>() {
         .MlDsa { params } => sanguine.mldsa.derand.verify(params, sanguine.pulse.PublicKey.as_bytes(vk), bind_message(ctx, message), sig.bytes),
         .SlhDsa { params } => sanguine.slhdsa.derand.verify(params, bind_message(ctx, message), sig.bytes, sanguine.pulse.PublicKey.as_bytes(vk)),
-        // Stand-in: it traps until the engine exists (RFC-0003, rollout step 2).
-        .Shrincs { .. } => { assert false },
+        // The engine binds the context itself, because each path adds the root of the other one.
+        .Shrincs { params } => sanguine.shrincs.derand.verify(params, sanguine.pulse.PublicKey.as_bytes(vk), message, ctx.bytes, sig.bytes),
     }
 }
 

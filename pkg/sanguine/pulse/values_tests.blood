@@ -85,7 +85,11 @@ test "dispatch.lengths: each profile refuses a value one byte short or long and 
         check_keys<Profile<TypeAB, RhNeg, SlhShakeS>>()
         check_keys<Profile<TypeAB, RhNeg, SlhSha2F>>()
         check_keys<Profile<TypeAB, RhNeg, SlhShakeF>>()
-        check_keys<Profile<TypeO, RhNeg, Shrincs>>()
+        check_lengths<Profile<TypeO, RhNeg, Shrincs>>()
+        // The secret key must be an output of key generation.
+        let sk = shrincs_key(sanguine.shrincs.baseline(), 0, 1)
+        assert secret<Profile<TypeO, RhNeg, Shrincs>>(sk).is_none()
+        assert public<Profile<TypeO, RhNeg, Shrincs>>(sk[..48]).is_none()
         check_keys<Profile<TypeO, RhNeg, ShrincsPlusRef>>()
         check_ciphertext<Profile<TypeO, RhNeg, MlKem>>()
         check_ciphertext<Profile<TypeA, RhNeg, MlKem>>()
@@ -113,14 +117,19 @@ test "dispatch.constructors_total: 10,000 arbitrary inputs give a value or a ref
                 _ => secret<Profile<TypeO, RhNeg, Shrincs>>(arbitrary(mut r, 82)),
             }
             if answer is .Some(e) {
-                if e.class == .Encoding { malformed += 1 } else { assert e.class == .Length }
-                assert (e.class == .Length || i % 5 < 2) && e.detail.is_none()
-            } else { accepted += 1 }
+                if e.class != .Length { malformed += 1 }
+                assert e.class == .Length || e.class == .Encoding && i % 5 < 2 || (e.class == .Encoding || e.class == .Structure) && i % 5 == 4
+                assert e.detail.is_none()
+            } else {
+                assert i % 5 == 2 || i % 5 == 3
+                accepted += 1
+            }
         }
     }
-    // Arbitrary bytes of the right length are no ML-KEM key. A quarter of the inputs has that length.
-    assert malformed > 800 && malformed < 1400
-    assert accepted > 1200 && accepted < 2100
+    // Arbitrary bytes of the right length are no ML-KEM key and no SHRINCS secret key. A quarter of the inputs has that
+    // length.
+    assert malformed > 1200 && malformed < 2100
+    assert accepted > 800 && accepted < 1400
 }
 
 test "dispatch.shared_secret: a shared secret shows its bytes until it is retired" {

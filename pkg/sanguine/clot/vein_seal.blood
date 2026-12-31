@@ -30,13 +30,16 @@ priv fn stateful(params: sanguine.shrincs.Params, signature_max: u64, sk: [u8], 
     (out[0..len].to_vec(), .Stateful { counter })
 }
 
-// Stand-in until the engine exists (RFC-0013, rollout step 2): it draws nothing, and zeros follow the first byte.
+// The draw comes after the answer of the state layer. The length is that of the first byte `tree_height`, which means the
+// stateless path.
 priv fn stateless(params: sanguine.shrincs.Params, sk: [u8], message: [u8], ctx: Context, reason: FallbackReason) -> (Vec<u8>, Path) needs { sanguine.marrow.Marrow } fails { sanguine.marrow.Error } {
-    // Only a tree of height 255 has a length for this first byte, and there it means the stateless path.
-    let len = sanguine.shrincs.signature_len(params, 255) ?? 0
-    assert len > 0
-    let out = Vec.filled<u8>(len, 0u8)
-    out[0] = 255
+    let drawn = Vec.filled<u8>(16, 0u8)
+    // A failed draw leaves the bytes zero (MR-1).
+    sanguine.marrow.Marrow.draw(.ShrincsOptRand, mut drawn)?
+    let rnd = sanguine.dialysis.WholeBlood.from_bytes(move drawn)
+    defer { sanguine.dialysis.scrub(move rnd) }
+    let out = Vec.filled<u8>(sanguine.shrincs.signature_len(params, params.tree_height) ?? 0, 0u8)
+    sanguine.shrincs.derand.sign_stateless(params, sk, message, Context.as_bytes(ctx), rnd.expose(), mut out)
     (out, .Stateless { reason })
 }
 
@@ -66,8 +69,6 @@ priv fn route(params: sanguine.shrincs.Params, signature_max: u64, sk: [u8], mes
 /// takes the next one.
 pub fn seal_vein<P: sanguine.pulse.Encoding + VeinProfile>(sk: sanguine.pulse.SecretKey<P>, message: [u8], ctx: Context) -> Sealed<P>
     needs { sanguine.marrow.Marrow, VeinState } fails { sanguine.marrow.Error, sanguine.Fault } {
-    // Until the engine exists, no output of its stand-ins leaves the library.
-    assert false
     let (bytes, path) = route(VeinProfile.vein<P>(), sanguine.pulse.Encoding.sizes<P>().signature_max, sanguine.pulse.SecretKey.expose(sk), message, ctx)?
     Sealed { signature: Signature { bytes }, path }
 }

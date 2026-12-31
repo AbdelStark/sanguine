@@ -12,7 +12,7 @@ test "clot.context: 0 to 255 bytes are accepted" {
     }
 }
 
-test "clot.structure: the depth has a limit for each shape and gives the capacity" {
+test "shrincs.accepted_depth: the depth has a limit for each shape and gives the capacity" {
     provide { sanguine.assay.Assay.Audit } {
         assert Structure.capacity(Structure.unbalanced(1)?) == 2
         assert Structure.capacity(Structure.unbalanced(255)?) == 256

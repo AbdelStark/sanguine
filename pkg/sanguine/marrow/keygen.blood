@@ -5,6 +5,11 @@ priv fn mint<P>(move cell: sanguine.dialysis.WholeBlood, move bytes: Vec<u8>) ->
     (SecretKey { cell: move cell }, PublicKey { bytes: move bytes })
 }
 
+namespace sanguine.clot
+
+// The shape and the depth, which the engine takes as bytes.
+priv fn structure_bytes(s: Structure) -> (u8, u8) { (s.shape, s.depth) }
+
 namespace sanguine.marrow
 
 // Fills the whole cell with the draws of the family, the high byte of the profile code, in the order of its standard.
@@ -47,5 +52,20 @@ pub fn keygen<P: sanguine.pulse.Encoding + sanguine.pulse.Scheme>() -> (sanguine
 
 /// A new SHRINCS key pair with the one-time keys of `structure`. It also enrols the key in `VeinState`. The key is
 /// valid whatever the layer answers: without a record it signs on the stateless path.
-// Stand-in: it traps until the engine exists (RFC-0013, rollout step 2).
-pub fn keygen_vein<P: sanguine.pulse.Encoding + sanguine.clot.VeinProfile>(structure: sanguine.clot.Structure) -> (sanguine.pulse.SecretKey<P>, sanguine.pulse.PublicKey<P>) needs { Marrow, sanguine.clot.VeinState } fails { Error } { assert false }
+pub fn keygen_vein<P: sanguine.pulse.Encoding + sanguine.clot.VeinProfile>(structure: sanguine.clot.Structure) -> (sanguine.pulse.SecretKey<P>, sanguine.pulse.PublicKey<P>) needs { Marrow, sanguine.clot.VeinState } fails { Error } {
+    let sizes = sanguine.pulse.Encoding.sizes<P>()
+    let drawn = Vec.filled<u8>(sizes.seed, 0u8)
+    // A failed draw leaves the bytes zero (MR-1), and no record exists yet.
+    Marrow.draw(.ShrincsSeed, mut drawn)?
+    let seed = sanguine.dialysis.WholeBlood.from_bytes(move drawn)
+    defer { sanguine.dialysis.scrub(move seed) }
+    let (secret, public) = (sanguine.dialysis.WholeBlood.zeroed(sizes.secret_key), Vec.filled<u8>(sizes.public_key, 0u8))
+    let (shape, depth) = sanguine.clot.structure_bytes(structure)
+    // The constructors of `Structure` permit only what the engine accepts (SH-9).
+    assert sanguine.shrincs.derand.keygen(sanguine.clot.VeinProfile.vein<P>(), seed.expose(), shape, depth, mut secret.expose_mut(), mut public)
+    let raw: [u8; 16] = [0; 16]
+    for i in 0u64..16 { raw[i] = public[32 + i] }
+    // Every answer is fine. `Known` keeps the counter of the record, and `Refused` leads to stateless signatures (EN-2).
+    let _ = sanguine.clot.VeinState.enroll(sanguine.clot.KeyId { raw }, sanguine.clot.Structure.capacity(structure))
+    sanguine.pulse.mint<P>(move secret, move public)
+}

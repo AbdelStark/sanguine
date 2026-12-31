@@ -254,8 +254,8 @@ wraps the result in `Sealed<P>`. The same file holds the bridge block of `sign_s
 
 These forms compile with Blood 0.0.27, and so do the two M3 forms of
 [Migration / Rollout](#migration--rollout): a `stateless` that declares `Marrow` without drawing,
-and a `seal_vein` whose body follows a failing assertion. `seal_vein` and `keygen_vein` stop with
-exit status 101 in debug and release builds. `stateless` takes no `signature_max`, because
+and a `seal_vein` whose body follows a failing assertion. In that form `seal_vein` and `keygen_vein`
+stopped with exit status 101 in debug and release builds. M5 replaced both. `stateless` takes no `signature_max`, because
 `signature_len` gives its length.
 
 | Id | Signer invariant | Enforced by |
