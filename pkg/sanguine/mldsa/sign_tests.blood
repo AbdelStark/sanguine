@@ -132,6 +132,18 @@ test "mldsa.sign.any_key: any bytes of the right length as a key give a signatur
     }
 }
 
+// One round of the loop and the smallest set, so that the search does many keys. The other sets are in the test above.
+test "mldsa.sk.malformed.search: an arbitrary secret key gives a signature or the fault of the loop" (seed: u64, mut t: std.Tape) {
+    let p = sanguine.mldsa.ml_dsa_44()
+    let len = sanguine.mldsa.Params.sk_len(p)
+    let sk = match t.pick(3) { 0 => Vec.filled<u8>(len, 0u8), 1 => Vec.filled<u8>(len, 0xffu8), _ => std.rand.stream_bytes(t.pick_any(), len) }
+    for _ in 0..t.pick(8) { sk[t.pick(len)] = t.pick(256).to_u8() }
+    let (sig, limits) = (sig_buffer(p), standard_limits())
+    limits.sign_iterations = 1
+    let outcome = try sign_core(p, sk, counting(10), counting(32), mut sig, limits)
+    assert outcome is .Ok(_) || (outcome == .Err(.LoopBound { site: .MlDsaSignLoop }) && all_zero(sig))
+}
+
 test "mldsa.workspace.wiped.sign: signing leaves nothing in the workspace after the wipe" {
     for p in sets() {
         let sk = secret_key(p)?
