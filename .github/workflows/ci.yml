@@ -73,6 +73,10 @@ jobs:
           spec/.lake/build/bin/sanguine-spec golden --out "$RUNNER_TEMP/golden"
           diff -r "$RUNNER_TEMP/golden" vectors/golden
           node --test 'tests/golden/*.test.mjs'
+      - name: Checker input
+        # The test golf.input.regenerate of RFC-0014.
+        if: ${{ inputs.plan == 'nightly' }}
+        run: spec/.lake/build/bin/sanguine-spec cost --in vectors/shrincs/checker.ndjson | cmp - vectors/shrincs/golf.ndjson
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: vectors/cache
@@ -245,11 +249,18 @@ jobs:
             ./sanguine-harness kat "vectors/cache/$set" --subset "$SUBSET" --report "reports/$set.json" || status=1
           done
           exit $status
+      - name: Checker of the shrincspl.us contract
+        if: ${{ !cancelled() }}
+        run: |
+          ./sanguine-harness golf vectors/shrincs/golf.ndjson --report golf-report.json
+          node --test tests/golf/golf.test.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: kat-reports
-          path: reports
+          path: |
+            reports
+            golf-report.json
           if-no-files-found: ignore
       - name: Summary
         if: always()
@@ -259,6 +270,7 @@ jobs:
             for set in $(jq -r '.sets[].name' vectors/acvp.lock.json); do
               if [ -f "reports/$set.json" ]; then node .github/scripts/summary.mjs "reports/$set.json"; else echo "- $set: no report"; fi
             done
+            if [ -f golf-report.json ]; then node .github/scripts/summary.mjs golf-report.json; else echo "- golf-report.json: not written"; fi
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
   # The records of the Lean model on the library (RFC-0016). A record without a binding is a mismatch.

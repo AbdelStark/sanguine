@@ -1,0 +1,89 @@
+namespace sanguine.assay.harness
+
+// The tests that need valid signatures run on the committed input, in `tests/golf/golf.test.mjs`.
+
+// A record with a signature of `len` bytes that is not valid.
+fn invalid(profile: str, first: u8, len: u64, compressions: str) -> str {
+    let sig = Vec.filled<u8>(len, 0u8)
+    if len > 0 { sig[0] = first }
+    "{\"schema\":\"sanguine.golf-input/v1\",\"index\":0,\"case\":7,\"profile\":\"$profile\",\"pk\":\"${"00".repeat(48)}\",\"msg\":\"${"00".repeat(32)}\",\"ctx\":\"\",\"sig\":\"${std.enc.hex_str(sig)}\",\"reference\":0,\"model\":0,\"compressions\":$compressions}\n"
+}
+
+fn first_entry(text: str) -> std.json.Value needs { std.sys.Fs, std.sys.Stdio } fails { CannotRun, MissingField, std.json.Bad, std.sys.IoError } {
+    std.sys.write_text("d/in", text)?
+    let report = std.json.Value.parse(golf(Golf { file: "d/in", report: .None })?.report.finish())?
+    items_of(report, "vectors")?[0].clone()
+}
+
+test "golf.inequality.arithmetic: the largest count within the ceiling, and the next one" {
+    // The two sides are equal for the last pair.
+    for (len, count) in [(548u64, 449u64), (5777, 4738), (5025, 4121), (5024, 4121)] {
+        assert within(len, count)
+        assert !within(len, count + 1)
+        assert NUMERATOR * len / DENOMINATOR == count
+    }
+}
+
+test "golf.scope: the path follows from the length, and a record out of scope has no margin" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Fs.make_dir_all("d")?
+        let ctx = invalid("SHRINCS", 254, 548, "5").replace("\"ctx\":\"\"", "\"ctx\":\"00\"")
+        let msg = invalid("SHRINCS", 254, 548, "5").replace("\"msg\":\"00", "\"msg\":\"")
+        let cases: Vec<(str, str, bool)> = [
+            (invalid("SHRINCS", 254, 548, "5"), "stateful", true), (invalid("SHRINCS", 255, 5777, "0"), "stateless", true),
+            (invalid("ShrincsPlusRef", 255, 5025, "0"), "stateless", true), (invalid("SHRINCS", 255, 5025, "0"), "none", false),
+            (invalid("SHRINCS", 254, 549, "0"), "none", false), (invalid("SHRINCS", 0, 0, "0"), "none", false),
+            (ctx, "stateful", false), (msg, "stateful", false),
+        ]
+        for (text, path, in_scope) in cases {
+            let v = first_entry(text)?
+            assert text_of(v, "path")? == path && flag_of(v, "in_scope")? == in_scope
+            assert v.get_view("margin").is_some() == in_scope && v.get_view("allowance").is_some() == in_scope && v.get_view("inequality").is_some() == in_scope
+            assert shown(v, "failed")? == "[]" && number_of(v, "case")? == 7
+        }
+    }
+}
+
+test "golf.size: a signature above the limit of the contract, and a valid one whose length is not that of its first byte" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Fs.make_dir_all("d")?
+        assert shown(first_entry(invalid("SHRINCS", 255, 16384, "0"))?, "failed")? == "[]"
+        assert shown(first_entry(invalid("SHRINCS", 255, 16385, "0"))?, "failed")? == "[\"GF-1\"]"
+        for (first, len, failed) in [(253u8, 548u64, "[\"GF-1\",\"GF-2\"]"), (254, 548, "[\"GF-2\"]"), (0, 0, "[\"GF-1\",\"GF-2\"]")] {
+            let text = invalid("SHRINCS", first, len, "255").replace("\"reference\":0,\"model\":0", "\"reference\":1,\"model\":1")
+            assert shown(first_entry(text)?, "failed")? == failed
+        }
+    }
+}
+
+test "golf.malformed_input: a file that the checker cannot read exits 2 and leaves no report" {
+    let good = invalid("SHRINCS", 254, 548, "5")
+    let cases: Vec<(str, str)> = [
+        ("", "d/in:1: no record"),
+        (good.replace("golf-input/v1", "golf-input/v2"), "d/in:1: unknown schema sanguine.golf-input/v2"),
+        (good.replace("\"ctx\":\"\",\"sig\"", "\"ctx\":\"\",\"signature\""), "d/in:1: the record has the unknown member signature"),
+        (good.replace("\"ctx\":\"\",", ""), "d/in:1: no text member ctx"),
+        (good.replace("\"model\":0", "\"model\":0,\"more\":1"), "d/in:1: the record has the unknown member more"),
+        (good.replace("\"ctx\":\"\"", "\"ctx\":\"0\""), "d/in:1: ctx has an odd number of digits"),
+        (good.replace("\"ctx\":\"\"", "\"ctx\":\"AB\""), "d/in:1: ctx is not lower-case hexadecimal"),
+        (good.replace("SHRINCS", "SHRINCS-X"), "d/in:1: unknown profile SHRINCS-X"),
+        (good.replace("\"model\":0", "\"model\":2"), "d/in:1: model is not 0 or 1"),
+        (good.replace("\"compressions\":5", "\"compressions\":4294967296"), "d/in:1: compressions is above 4294967295"),
+        ("$good\n", "d/in:2: blank line"),
+        ("$good{}", "d/in:2: the line does not end with a line feed"),
+    ]
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Fs.make_dir_all("d")?
+        for (text, message) in cases {
+            std.sys.write_text("d/in", text)?
+            std.sys.Stdio.Capture.clear_stderr()
+            assert execute(["golf", "d/in", "--report", "r"]) == 2
+            assert std.sys.Stdio.Capture.stderr_text()? == "sanguine-harness: $message\n"
+        }
+        assert !std.sys.Fs.exists("r")?
+        // The largest count that the format has is judged, not trapped.
+        std.sys.write_text("d/in", good.replace("\"compressions\":5", "\"compressions\":4294967295"))?
+        assert execute(["golf", "d/in", "--report", "r"]) == 1
+        assert std.sys.Fs.read_text("r")?.contains("\"failed\":[\"GF-3\",\"GF-4\"]")
+    }
+}

@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "sanguine.golf-input/v1",
+  "type": "object",
+  "required": ["schema", "index", "case", "profile", "pk", "msg", "ctx", "sig", "reference", "model", "compressions"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {"const": "sanguine.golf-input/v1"},
+    "index": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
+    "case": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
+    "profile": {"enum": ["SHRINCS", "ShrincsPlusRef"]},
+    "pk": {"type": "string", "pattern": "^([0-9a-f]{2})*$"},
+    "msg": {"type": "string", "pattern": "^([0-9a-f]{2})*$"},
+    "ctx": {"type": "string", "pattern": "^([0-9a-f]{2})*$"},
+    "sig": {"type": "string", "pattern": "^([0-9a-f]{2})*$"},
+    "reference": {"enum": [0, 1]},
+    "model": {"enum": [0, 1]},
+    "compressions": {"type": "integer", "minimum": 0, "maximum": 4294967295}
+  }
+}

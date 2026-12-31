@@ -56,5 +56,11 @@
       "in_scope": 77,
       "pull_request": 0
     }
-  ]
+  ],
+  "checker": {
+    "path": "vectors/shrincs/golf.ndjson",
+    "records": 51,
+    "bytes": 423620,
+    "sha256": "941475798a84e7292a01344a9e615675535215ecfa6ddad936a00f53e0da7d1e"
+  }
 }

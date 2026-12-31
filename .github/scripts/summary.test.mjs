@@ -80,6 +80,23 @@ test("ci.summary.render: a value cannot act as Markdown", () => {
   assert.match(out, /^ {6}x # y$/m);
 });
 
+test("ci.summary.render: a checker report shows its cells, the missing ones and the records that failed", () => {
+  const report = (edit) => ({
+    schema: "sanguine.golf-report/v1",
+    input: { file: "golf.ndjson" },
+    cells: [{ profile: "ShrincsPlusRef", path: "stateless", enforced: false, in_scope: 17, within: 1, exceeds_ceiling: 16, min_compressions: 3826, max_compressions: 4708 }],
+    vectors: [{ profile: "SHRINCS", case: 3000, failed: [] }],
+    result: "pass",
+    ...edit,
+  });
+  const { code, out } = render(report());
+  assert.equal(code, 0);
+  assert.ok(out.includes("| ShrincsPlusRef | stateless | reported | 17 | 1 | 16 | 3826 | 4708 |"));
+  assert.ok(!out.includes("Cells without") && !out.includes("case 3000"));
+  const bad = render(report({ missing_cells: ["SHRINCS stateful"], vectors: Array(65).fill({ profile: "SHRINCS", case: 3001, failed: ["GF-2", "GF-3"] }) })).out;
+  assert.ok(bad.includes("Cells without a valid record: SHRINCS stateful") && bad.includes("- SHRINCS, case 3001: GF-2, GF-3") && bad.includes("1 more in the report."));
+});
+
 test("ci.summary.render: another document or a missing member is exit 2", () => {
   for (const document of [{ schema: "sanguine.bench/v1" }, { schema: "toString" }, "{", "null", kat({ failures: [{ reason: "mismatch" }] }), kat({ by_parameter_set: [{ profile: "ML-DSA-44", skipped: {} }] })]) {
     const { code, out, err } = render(document);

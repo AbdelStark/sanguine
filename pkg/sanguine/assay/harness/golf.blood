@@ -1,0 +1,222 @@
+namespace sanguine.assay.harness
+
+// The shrincspl.us checker: whether the compressions of a verification stay within the ceiling that the contract sets for
+// the length of the signature (RFC-0014). The counts come from the Lean cost model. Nothing is counted here.
+
+// The challenge contract, Layr-Labs/shrincs.golf at this commit.
+priv const CONTRACT_COMMIT: str = "717265a6f14290c18a60cbd96e591e47cb477032"
+priv const NUMERATOR: u64 = 4121
+priv const DENOMINATOR: u64 = 5024
+priv const MAX_SIGNATURE_BYTES: u64 = 16384
+
+// Keeps the products below 2^63.
+priv const MAX_COMPRESSIONS: u64 = 4294967295
+
+priv struct Cell { profile: str, path: str, enforced: bool, fewest: u64, most: u64 }
+
+// The ranges of the cost convention, for a message of 32 bytes and an empty context.
+priv const CELLS: [Cell; 4] = [
+    Cell { profile: "SHRINCS", path: "stateful", enforced: true, fewest: 255, most: 509 },
+    Cell { profile: "SHRINCS", path: "stateless", enforced: true, fewest: 467, most: 2792 },
+    Cell { profile: "ShrincsPlusRef", path: "stateful", enforced: true, fewest: 255, most: 509 },
+    // The numerator is the mean of this cell, so the ceiling is reported and not enforced.
+    Cell { profile: "ShrincsPlusRef", path: "stateless", enforced: false, fewest: 865, most: 7480 },
+]
+
+priv struct Vector {
+    index: u64
+    case: u64
+    profile: str
+    pk: Vec<u8>
+    msg: Vec<u8>
+    ctx: Vec<u8>
+    sig: Vec<u8>
+    reference: u64
+    model: u64
+    compressions: u64
+}
+
+// `cell` is `.None` for a length that no signature of the profile has.
+priv struct Judged { cell: Option<u64>, in_scope: bool, blood: u64, failed: Vec<str> }
+
+@derive(Copy)
+priv struct CellCounts { records: u64 = 0, in_scope: u64 = 0, valid: u64 = 0, within: u64 = 0, fewest: u64 = 0, most: u64 = 0 }
+
+pub fn golf(a: Golf) -> Checked needs { std.sys.Fs, std.sys.Stdio } fails { CannotRun } {
+    let bytes = read_input(a.file)?
+    let vectors = parse_vectors(a.file, bytes)?
+    let judged: Vec<Judged> = []
+    for v in vectors { judged.push(check_vector(v)) }
+    let failed = judged.count({ j => !j.failed.is_empty() })
+    std.sys.Stdio.eprintln("sanguine-harness: ${a.file}: records ${vectors.len()}, failed $failed")
+    let tallies = count_cells(vectors, judged)
+    let missing: Vec<str> = []
+    // GF-5
+    for i in 0..CELLS.len() { if tallies[i].valid == 0 { missing.push("${CELLS[i].profile} ${CELLS[i].path}") } }
+    let passed = failed == 0 && missing.is_empty()
+    Checked { passed, report: golf_report(std.path.file_name_view(a.file) ?? a.file, bytes, vectors, judged, tallies, missing, passed) }
+}
+
+priv fn parse_vectors(file: str, bytes: [u8]) -> Vec<Vector> fails { CannotRun } {
+    if bytes.is_empty() { fail CannotRun { message: "$file:1: no record" } }
+    let out: Vec<Vector> = []
+    let start = 0u64
+    while start < bytes.len() {
+        let line = out.len() + 1
+        let .Some(end) = std.bytes.find_byte_opt(bytes[start..], 10) else { fail CannotRun { message: "$file:$line: the line does not end with a line feed" } }
+        out.push(try { parse_vector(bytes[start..start + end])? } catch { BadRecord { message } => fail CannotRun { message: "$file:$line: $message" } })
+        start = start + end + 1
+    }
+    out
+}
+
+priv fn parse_vector(line: [u8]) -> Vector fails { BadRecord } {
+    let v = json_line(line)?
+    known_members(v, ["schema", "index", "case", "profile", "pk", "msg", "ctx", "sig", "reference", "model", "compressions"], "the record")?
+    let schema = text_in(v, "schema")?
+    if schema != "sanguine.golf-input/v1" { fail BadRecord { message: "unknown schema $schema" } }
+    let profile = text_in(v, "profile")?
+    if !CELLS.any({ c => c.profile == profile }) { fail BadRecord { message: "unknown profile $profile" } }
+    let compressions = integer_in(v, "compressions")?
+    if compressions > MAX_COMPRESSIONS { fail BadRecord { message: "compressions is above $MAX_COMPRESSIONS" } }
+    Vector {
+        index: integer_in(v, "index")?, case: integer_in(v, "case")?, profile,
+        pk: bytes_in(v, "pk", "pk")?, msg: bytes_in(v, "msg", "msg")?, ctx: bytes_in(v, "ctx", "ctx")?, sig: bytes_in(v, "sig", "sig")?,
+        reference: verdict_in(v, "reference")?, model: verdict_in(v, "model")?, compressions,
+    }
+}
+
+priv fn verdict_in(v: std.json.Value, member: str) -> u64 fails { BadRecord } {
+    let n = integer_in(v, member)?
+    if n > 1 { fail BadRecord { message: "$member is not 0 or 1" } }
+    n
+}
+
+priv fn check_vector(v: Vector) -> Judged {
+    let baseline = v.profile == "SHRINCS"
+    let params = if baseline { sanguine.shrincs.baseline() } else { sanguine.shrincs.plus_ref() }
+    let blood = if baseline { blood_verdict<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>>(v) }
+        else { blood_verdict<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.ShrincsPlusRef>>(v) }
+    let len = v.sig.len()
+    // The length that belongs to each value of the first byte. The last value is the stateless path.
+    let lengths: Vec<Option<u64>> = []
+    for i in 0..256 { lengths.push(sanguine.shrincs.signature_len(params, i.to_u8())) }
+    let path = match lengths.find_index({ l => l == .Some(len) }) { .Some(255) => "stateless", .Some(_) => "stateful", .None => "none" }
+    let cell = CELLS.find_index { c => c.profile == v.profile && c.path == path }
+    let in_scope = cell.is_some() && v.msg.len() == 32 && v.ctx.is_empty()
+
+    let failed: Vec<str> = []
+    if len > MAX_SIGNATURE_BYTES || (v.reference == 1 && (len == 0 || lengths[v.sig[0].to_u64()] != .Some(len))) { failed.push("GF-1") }
+    if blood != v.reference || v.model != v.reference { failed.push("GF-2") }
+    if cell is .Some(i) { if in_scope {
+        // An invalid signature may stop early (CM-4).
+        if v.compressions > CELLS[i].most || (v.reference == 1 && v.compressions < CELLS[i].fewest) { failed.push("GF-3") }
+        if CELLS[i].enforced && !within(len, v.compressions) { failed.push("GF-4") }
+    } }
+    Judged { cell, in_scope, blood, failed }
+}
+
+// 1 when every constructor accepts its input and the signature is valid.
+priv fn blood_verdict<P: sanguine.pulse.Encoding + sanguine.clot.VerifyProfile>(v: Vector) -> u64 {
+    provide { sanguine.assay.Assay.Audit } {
+        try {
+            let (pk, ctx, sig) = (sanguine.pulse.PublicKey.from_bytes<P>(v.pk)?, sanguine.clot.Context.from_bytes(v.ctx)?, sanguine.clot.Signature.from_bytes<P>(v.sig)?)
+            if sanguine.clot.verify(pk, v.msg, ctx, sig) { 1 } else { 0 }
+        } catch { sanguine.assay.Rejected { .. } => 0 }
+    }
+}
+
+// The inequality of the contract.
+priv fn within(signature_bytes: u64, compressions: u64) -> bool { DENOMINATOR * compressions <= NUMERATOR * signature_bytes }
+
+priv fn count_cells(vectors: Vec<Vector>, judged: Vec<Judged>) -> [CellCounts; 4] {
+    let out = [CellCounts {}; 4]
+    for i in 0..vectors.len() {
+        let .Some(cell) = judged[i].cell else { continue }
+        let t = out[cell]
+        t.records += 1
+        if judged[i].in_scope {
+            t.in_scope += 1
+            if within(vectors[i].sig.len(), vectors[i].compressions) { t.within += 1 }
+            if vectors[i].reference == 1 {
+                let count = vectors[i].compressions
+                t.fewest = if t.valid == 0 { count } else { std.num.min(t.fewest, count) }
+                t.most = std.num.max(t.most, count)
+                t.valid += 1
+            }
+        }
+        out[cell] = t
+    }
+    out
+}
+
+priv fn golf_report(file: str, bytes: [u8], vectors: Vec<Vector>, judged: Vec<Judged>, tallies: [CellCounts; 4], missing: Vec<str>, passed: bool) -> std.json.Writer {
+    let digest = Vec.filled<u8>(32, 0u8)
+    sanguine.hash.sha256_into(bytes, mut digest)
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("schema", "sanguine.golf-report/v1")
+    w.key("contract")
+    w.begin_object()
+    w.field_str("commit", CONTRACT_COMMIT)
+    w.field_u64("numerator", NUMERATOR)
+    w.field_u64("denominator", DENOMINATOR)
+    w.field_u64("max_signature_bytes", MAX_SIGNATURE_BYTES)
+    w.end_object()
+    w.key("input")
+    w.begin_object()
+    w.field_str("file", file)
+    w.field_str("sha256", std.enc.hex_str(digest))
+    w.field_u64("records", vectors.len())
+    w.end_object()
+    w.key("cells")
+    w.begin_array()
+    for i in 0..CELLS.len() {
+        let (c, t) = (CELLS[i], tallies[i])
+        w.begin_object()
+        w.field_str("profile", c.profile)
+        w.field_str("path", c.path)
+        w.field_bool("enforced", c.enforced)
+        w.field_u64("records", t.records)
+        w.field_u64("in_scope", t.in_scope)
+        w.field_u64("within", t.within)
+        w.field_u64("exceeds_ceiling", t.in_scope - t.within)
+        w.field_u64("min_compressions", t.fewest)
+        w.field_u64("max_compressions", t.most)
+        w.end_object()
+    }
+    w.end_array()
+    w.key("vectors")
+    w.begin_array()
+    for i in 0..vectors.len() { write_vector(mut w, vectors[i], judged[i]) }
+    w.end_array()
+    if !missing.is_empty() { write_names(mut w, "missing_cells", missing) }
+    w.field_str("result", if passed { "pass" } else { "fail" })
+    w.end_object()
+    w
+}
+
+priv fn write_vector(mut w: std.json.Writer, v: Vector, j: Judged) {
+    let len = v.sig.len()
+    w.begin_object()
+    w.field_u64("index", v.index)
+    w.field_u64("case", v.case)
+    w.field_str("profile", v.profile)
+    w.field_str("path", match j.cell { .Some(i) => CELLS[i].path, .None => "none" })
+    w.field_u64("signature_bytes", len)
+    w.key("valid")
+    w.begin_object()
+    w.field_u64("blood", j.blood)
+    w.field_u64("model", v.model)
+    w.field_u64("reference", v.reference)
+    w.end_object()
+    w.field_bool("in_scope", j.in_scope)
+    w.field_u64("compressions", v.compressions)
+    if j.in_scope {
+        w.field_u64("allowance", NUMERATOR * len / DENOMINATOR)
+        w.field_i64("margin", (NUMERATOR * len).to_i64() - (DENOMINATOR * v.compressions).to_i64())
+        w.field_str("inequality", if within(len, v.compressions) { "within" } else { "exceeds_ceiling" })
+    }
+    write_names(mut w, "failed", j.failed)
+    w.end_object()
+}

@@ -15,25 +15,36 @@ export function run(...args) {
   return result;
 }
 
-const schema = JSON.parse(readFileSync(join(root, "vectors/schema/trace.v1.schema.json"), "utf8"));
+const read = (name) => JSON.parse(readFileSync(join(root, "vectors/schema", name), "utf8"));
 const known = new Set(["$schema", "$id", "$defs", "$ref", "type", "required", "additionalProperties", "properties",
-  "const", "enum", "minimum", "maximum", "pattern", "oneOf"]);
+  "const", "enum", "minimum", "maximum", "pattern", "oneOf", "items", "minItems", "maxItems"]);
 
-// The part of JSON Schema that the trace schema uses. A keyword outside it is an error, not a pass.
-export function valid(value, rule = schema) {
+// The part of JSON Schema that the schemas of this repository use. A keyword outside it is an error, not a pass.
+export function validator(name) {
+  const schema = read(name);
+  return (value) => check(value, schema, schema);
+}
+
+export const valid = validator("trace.v1.schema.json");
+
+function check(value, rule, schema) {
   for (const keyword of Object.keys(rule)) assert.ok(known.has(keyword), `keyword ${keyword} is not supported`);
-  if (rule.$ref) return valid(value, schema.$defs[rule.$ref.replace("#/$defs/", "")]);
+  if (rule.$ref) return check(value, schema.$defs[rule.$ref.replace("#/$defs/", "")], schema);
   if ("const" in rule && value !== rule.const) return false;
   if (rule.enum && !rule.enum.includes(value)) return false;
-  if (rule.oneOf && rule.oneOf.filter((option) => valid(value, option)).length !== 1) return false;
+  if (rule.oneOf && rule.oneOf.filter((option) => check(value, option, schema)).length !== 1) return false;
   if (rule.type === "integer")
     return Number.isInteger(value) && value >= (rule.minimum ?? -Infinity) && value <= (rule.maximum ?? Infinity);
   if (rule.type === "string") return typeof value === "string" && new RegExp(rule.pattern ?? "").test(value);
+  if (rule.type === "boolean") return typeof value === "boolean";
+  if (rule.type === "array")
+    return Array.isArray(value) && value.length >= (rule.minItems ?? 0) && value.length <= (rule.maxItems ?? Infinity) && value.every((item) => check(item, rule.items, schema));
+  if (rule.type !== undefined && rule.type !== "object") throw new Error(`type ${rule.type} is not supported`);
   if (rule.type !== "object") return true;
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
   return (rule.required ?? []).every((name) => name in value) && Object.entries(value).every(([name, member]) => {
     const own = rule.properties?.[name] ?? rule.additionalProperties;
-    return own === false ? false : own === undefined || valid(member, own);
+    return own === false ? false : own === undefined || check(member, own, schema);
   });
 }
 

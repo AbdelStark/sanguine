@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { canonical, valid } from "../tests/golden/trace.mjs";
+import { canonical, valid, validator } from "../tests/golden/trace.mjs";
 
 const repository = fileURLToPath(new URL("../", import.meta.url));
 const scratch = mkdtempSync(join(tmpdir(), "vectors-"));
@@ -252,6 +252,25 @@ test("every SHRINCS record satisfies the schema, is in canonical form and has a 
     }
   }
   assert.deepEqual(shrincs.expected, Object.values(counts));
+});
+
+test("vectors.shrincs.checker_entry: verify covers the checker input, whose lines satisfy their schema", async () => {
+  const root = tree();
+  cpSync(join(repository, SHRINCS), join(root, SHRINCS), { recursive: true });
+  assert.equal((await run(root, ["fetch", "--base", base])).code, 0);
+  assert.equal((await run(root, ["verify"])).code, 0);
+  const path = `${SHRINCS}/golf.ndjson`;
+  const data = readFileSync(join(root, path));
+  const lines = data.toString().split("\n").slice(0, -1);
+  assert.deepEqual([shrincs.checker.path, shrincs.checker.records], [path, lines.length]);
+  const check = validator("golf-input.v1.schema.json");
+  for (const line of lines) assert.ok(check(JSON.parse(line)) && JSON.stringify(JSON.parse(line)) === line);
+  assert.ok(!check({ ...JSON.parse(lines[0]), more: 1 }));
+  data[100] ^= 1;
+  writeFileSync(join(root, path), data);
+  const { code, stderr } = await run(root, ["verify"]);
+  assert.equal(code, 1);
+  assert.ok(stderr.includes(path));
 });
 
 test("vectors.shrincs.regenerate, plusref.overlay.constants: the generator gives the committed bytes, and stops at another reference", async () => {

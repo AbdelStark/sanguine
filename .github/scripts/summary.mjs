@@ -50,7 +50,19 @@ function diff(r) {
   ];
 }
 
-const RENDER = { "sanguine.kat-report/v1": kat, "sanguine.diff-report/v1": diff };
+function golf(r) {
+  const failed = r.vectors.filter((v) => v.failed.length);
+  return [
+    `#### Checker on ${text(r.input.file)}: ${text(r.result)}`, "",
+    ...table(["Profile", "Path", "Ceiling", "In scope", "Within", "Above", "Fewest", "Most"], r.cells.map((c) =>
+      [c.profile, c.path, c.enforced ? "enforced" : "reported", c.in_scope, c.within, c.exceeds_ceiling, c.min_compressions, c.max_compressions])),
+    ...(r.missing_cells ? [`Cells without a valid record: ${r.missing_cells.map(text).join(", ")}`, ""] : []),
+    ...failed.slice(0, SHOWN).map((v) => `- ${text(v.profile)}, case ${text(v.case)}: ${v.failed.map(text).join(", ")}`),
+    ...(failed.length > SHOWN ? [`${failed.length - SHOWN} more in the report.`] : []),
+  ];
+}
+
+const RENDER = { "sanguine.kat-report/v1": kat, "sanguine.diff-report/v1": diff, "sanguine.golf-report/v1": golf };
 
 try {
   const report = JSON.parse(readFileSync(process.argv[2], "utf8"));
