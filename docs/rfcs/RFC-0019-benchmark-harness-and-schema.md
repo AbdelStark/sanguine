@@ -87,7 +87,7 @@ outer loop, so a slow drift of the machine spreads over all cases instead of lan
 | Program | Command line | Standard output | Exit codes |
 |---|---|---|---|
 | Native runner | `sanguine-bench --case ID --warmup W --iterations N`; `sanguine-bench --list` | One run record; or the case ids, one per line | 0; 1 an operation failed; 2 usage or unknown case |
-| Wasm runner | `node bench/host/case.mjs --wasm FILE --case ID --warmup W --iterations N`; `--list` | Same | Same; 2 also when the module does not load |
+| Wasm runner | `node bench/host/case.mjs --wasm FILE --case ID --warmup W --iterations N`; `--wasm FILE --case ID --stack`; `--list` | Same; with `--stack`, one line with the case and its `stack_peak_bytes` | Same; 2 also when the module does not load |
 | Orchestrator | `node bench/host/run.mjs --target native\|wasm32 --plan pr\|full --out FILE [--bin FILE] [--wasm FILE]` | Progress lines | 0 document written and valid; 1 a gate failed; 2 usage, load failure, child exit 2 or invalid document |
 | Comparison | `node bench/host/compare.mjs --baseline FILE --current FILE [--summary FILE]`; `node bench/host/compare.mjs --cross NATIVE WASM` | Markdown table | 0 pass, with or without warnings; 1 gate failed; 2 missing or invalid input |
 
@@ -328,7 +328,7 @@ the shape; they are not measurements. The sizes are the constants of
       "warmup": 20, "iterations": 200, "batch": 1,
       "ops_per_sec": 0, "median_ns": 0, "p95_ns": 0, "iqr_ns": 0,
       "runs": [{ "median_ns": 0, "p95_ns": 0 }, { "median_ns": 0, "p95_ns": 0 }, { "median_ns": 0, "p95_ns": 0 }, { "median_ns": 0, "p95_ns": 0 }, { "median_ns": 0, "p95_ns": 0 }],
-      "memory": { "heap_bytes_per_op": null, "peak_rss_bytes": null, "linear_memory_bytes": 0, "stack_peak_bytes": null, "stack_peak_reason": "method pending (OQ-2)" },
+      "memory": { "heap_bytes_per_op": null, "peak_rss_bytes": null, "linear_memory_bytes": 0, "stack_peak_bytes": 0, "stack_peak_reason": null },
       "sizes": { "public_key": 1184, "secret_key": null, "ciphertext": 1088, "shared_secret": 32, "signature": null },
       "fixture_digest": "0000000000000000000000000000000000000000000000000000000000000000"
     },
@@ -337,7 +337,7 @@ the shape; they are not measurements. The sizes are the constants of
       "warmup": 0, "iterations": 2, "batch": 1,
       "ops_per_sec": 0, "median_ns": 0, "p95_ns": null, "iqr_ns": 0,
       "runs": [{ "median_ns": 0, "p95_ns": null }, { "median_ns": 0, "p95_ns": null }, { "median_ns": 0, "p95_ns": null }, { "median_ns": 0, "p95_ns": null }, { "median_ns": 0, "p95_ns": null }],
-      "memory": { "heap_bytes_per_op": null, "peak_rss_bytes": null, "linear_memory_bytes": 0, "stack_peak_bytes": null, "stack_peak_reason": "method pending (OQ-2)" },
+      "memory": { "heap_bytes_per_op": null, "peak_rss_bytes": null, "linear_memory_bytes": 0, "stack_peak_bytes": 0, "stack_peak_reason": null },
       "sizes": { "public_key": null, "secret_key": 64, "ciphertext": null, "shared_secret": null, "signature": 7856 },
       "fixture_digest": "0000000000000000000000000000000000000000000000000000000000000000"
     }
@@ -399,7 +399,9 @@ the spike):
 2. Between two calls the whole region is free. The host fills it with one byte value, calls the export, and looks for
    the lowest byte that changed. The figure is the distance from that byte to the top. A written byte can equal the
    pattern, so this is done with two values, and the larger distance counts.
-3. The call that is measured is not a call that is timed.
+3. The call that is measured is not a call that is timed. After the repeats, `run.mjs` starts `case.mjs --stack` once for
+   each case. It makes the setup of the case and measures its first two units, each with one of the two values. The
+   allocations that the wrapper makes around an export are not part of the figure.
 
 Error bound: the figure is at most 15 bytes below the smallest linked stack with which the operation completes. The
 pattern shows the deepest byte that was written, and the linker takes stack sizes in steps of 16 bytes. The bound was
@@ -412,8 +414,7 @@ The figure leaves out the call stack and the locals that the WebAssembly engine 
 interface shows them. `linear_memory_bytes` includes the whole stack region already.
 
 No native figure is reported in 0.1: `stack_peak_bytes` is `null` there, with the reason `"not measured on native"`.
-Until the Wasm runner measures the figure, its documents have `null` with the reason `"method pending (OQ-2)"`. The
-field exists already, so neither step changes the schema.
+A Wasm document has the figure and `null` as the reason.
 
 ### Publication
 
