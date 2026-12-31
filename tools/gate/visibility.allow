@@ -4,3 +4,4 @@
 enroll | pkg/sanguine/assay/harness/signer.blood | RFC-0013, Enrolment: test equipment that observes the answer of the state layer
 enroll | pkg/sanguine/wasm/abi/journal.blood | RFC-0018, Counter store persistence: the session journal passes on the call of keygen_vein and repeats it on replay
 sign | sanguine.slhdsa.derand.sign | RFC-0011, SLH-4: every position comes from the digest of the message
+sign | sanguine.shrincs.derand.sign_stateless | RFC-0012, Function map: no one-time material at a position that the caller chooses, because the digest of the message gives every position

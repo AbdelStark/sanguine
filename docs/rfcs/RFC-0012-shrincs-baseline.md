@@ -332,11 +332,12 @@ The BIP chose its key layouts so that these slices are an SLH-DSA key pair (sect
 Keys"). A reference vector whose `opt_rand` is absent is replayed by feeding `pk_seed` as the
 `ShrincsOptRand` draw ([RFC-0005](RFC-0005-marrow-entropy-service.md)).
 
-RISK (R-7): bit-compatibility of the engine under this record with the reference is established
-by inspection. The two lines the reference marks as diverging from FIPS 205 in `base_2b` (zero
+Risk R-7 was that the engine under this record is not bit-compatible with the reference. Test
+`shrincs.stateless_engine_crosscheck` compares it with a signature that the reference computed, and
+the bytes are equal. The two lines the reference marks as diverging from FIPS 205 in `base_2b` (zero
 extension of exhausted input) are never reached with this record: no call asks for more bits than its input holds (128 of
-128 for chain digits, 130 of 136 for FORS indexes). Resolution: test `shrincs.stateless_engine_crosscheck`; if it fails, the
-component map names the differing function and the engine gains a SHRINCS-specific hash
+128 for chain digits, 130 of 136 for FORS indexes). If a later change of the engine makes the test
+fail, the component map names the differing function and the engine gains a SHRINCS-specific hash
 instantiation, with no change to this RFC's surface.
 
 ### Key generation and import

@@ -18,8 +18,25 @@ priv fn keygen_core(params: Params, seed: [u8], shape: u8, depth: u8, mut sk: [u
     true
 }
 
+// `shrincs_sign`, stateless branch: the byte `tree_height`, then the signature of the SLH-DSA engine. The message binds
+// the stateful root, where the other path binds the stateless one.
+priv fn sign_stateless_core(params: Params, sk: [u8], message: [u8], ctx: [u8], opt_rand: [u8], mut out: [u8]) -> u64
+    requires sk.len() == 82 && ctx.len() <= 255 && opt_rand.len() == HASH_BYTES
+{
+    let len = signature_len(params, params.tree_height) ?? 0
+    assert out.len() >= len
+    out[0] = params.tree_height
+    sanguine.slhdsa.derand.sign(params.stateless, bind_root(ctx, sk[66..82], message), sk[..64], .Some(opt_rand), mut out[1..len])
+    len
+}
+
 namespace sanguine.shrincs.derand
 
 /// `shrincs_keygen` for the seed `sk_seed || sk_prf || pk_seed`. False, with nothing written, for a structure that the
 /// scheme does not define. It accepts balanced depths up to `balanced_max_depth`; the facade has the lower limit.
 pub fn keygen(params: sanguine.shrincs.Params, seed: [u8], shape: u8, depth: u8, mut sk: [u8], mut pk: [u8]) -> bool { sanguine.shrincs.keygen_core(params, seed, shape, depth, mut sk, mut pk) }
+
+/// The stateless branch of `shrincs_sign`. It returns the number of bytes that it wrote. `opt_rand` is 16 random bytes; the
+/// reference takes `pk_seed` if it has none. The digest of the message chooses every position, so any number of calls
+/// within the budget of the scheme is safe (SLH-4).
+pub fn sign_stateless(params: sanguine.shrincs.Params, sk: [u8], message: [u8], ctx: [u8], opt_rand: [u8], mut out: [u8]) -> u64 { sanguine.shrincs.sign_stateless_core(params, sk, message, ctx, opt_rand, mut out) }
