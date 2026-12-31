@@ -1,0 +1,86 @@
+namespace sanguine.assay.harness
+
+// Inputs of the right lengths for ML-KEM-512, whose `eta1` is 3. The output is empty, so a call ends as a mismatch.
+fn mlkem_inputs() -> Vec<(str, Vec<(str, str)>, str)> {
+    let seed = zeros(32)
+    [
+        ("mlkem.sample_ntt", [("b", zeros(34))], "\"a_hat\":\"\""),
+        ("mlkem.sample_cbd", [("eta#", "3"), ("b", zeros(192))], "\"f\":\"\""),
+        ("mlkem.kpke.keygen", [("d", seed.clone())], "\"ek\":\"\",\"dk_pke\":\"\""),
+        ("mlkem.kpke.encrypt", [("ek", zeros(800)), ("m", seed.clone()), ("r", seed.clone())], "\"c\":\"\""),
+        ("mlkem.kpke.decrypt", [("dk_pke", zeros(768)), ("c", zeros(768))], "\"m\":\"\""),
+        ("mlkem.keygen", [("d", seed.clone()), ("z", seed.clone())], "\"ek\":\"\",\"dk\":\"\""),
+        ("mlkem.encaps", [("ek", zeros(800)), ("m", seed.clone())], "\"c\":\"\",\"k\":\"\""),
+        ("mlkem.decaps", [("dk", zeros(1632)), ("c", zeros(768))], "\"k\":\"\""),
+    ]
+}
+
+test "harness.check.mlkem_lengths: each member of a wrong length ends the run, and the right lengths do not" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let refused = 0u64
+        for (point, input, output) in mlkem_inputs() {
+            let (code, report) = run_line(point_line(point, "ML-KEM-512", input, "\"out\":{$output}"))?
+            assert code == 1 && report.contains("\"kind\":\"bytes\"")
+            for i in 0..input.len() {
+                let (name, value) = (input[i].0.clone(), input[i].1.clone())
+                if name.ends_with("#") { continue }
+                for bad in ["${value[2..]}", "${value}00"] {
+                    let changed = input.clone()
+                    changed[i] = (name.clone(), bad.clone())
+                    let (stop, message) = run_line(point_line(point, "ML-KEM-512", changed, "\"out\":{$output}"))?
+                    assert stop == 2 && message.starts_with("t:1: in.$name has ") && message.ends_with(" bytes, not ${value.len() / 2}")
+                    refused += 1
+                }
+            }
+            if point != "mlkem.sample_ntt" && point != "mlkem.sample_cbd" {
+                assert run_line(point_line(point, "ML-KEM-513", input, "\"out\":{$output}"))? == (2, "t:1: $point does not know the profile ML-KEM-513")
+            }
+        }
+        assert refused == 2 * 14
+        for eta in [0u64, 1, 4] {
+            assert run_line(point_line("mlkem.sample_cbd", "ML-KEM-512", [("eta#", "$eta"), ("b", zeros(64 * eta))], "\"out\":{\"f\":\"\"}"))? == (2, "t:1: in.eta is $eta, not 2 or 3")
+        }
+    }
+}
+
+test "harness.check.mlkem_refusals: the constructor of the malformed input gives the reason" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        // The filler key of all zeros has the wrong hash. The first coefficient of `ff0f00` is 4095.
+        for (point, input, expect) in [
+            ("mlkem.encaps", [("ek", zeros(1183)), ("m", zeros(32))], "PublicKeyLength"), ("mlkem.encaps", [("ek", zeros(1185)), ("m", zeros(32))], "PublicKeyLength"),
+            ("mlkem.encaps", [("ek", "ff0f00${zeros(1181)}"), ("m", zeros(32))], "EncapsKeyModulus"),
+            ("mlkem.decaps", [("dk", zeros(2399)), ("c", zeros(1088))], "SecretKeyLength"), ("mlkem.decaps", [("dk", zeros(2400)), ("c", zeros(1088))], "DecapsKeyHash"),
+        ] {
+            assert run_line(point_line(point, "ML-KEM-768", input, "\"expect\":\"$expect\",\"out\":{}"))?.0 == 0
+            let (code, report) = run_line(point_line(point, "ML-KEM-768", input, "\"expect\":\"ContextLength\",\"out\":{}"))?
+            assert code == 1 && report.contains("\"kind\":\"outcome\",\"outcome\":\"$expect\"")
+        }
+        let (dk, ek) = (Vec.filled<u8>(2400, 0u8), Vec.filled<u8>(1184, 0u8))
+        sanguine.mlkem.derand.keygen(sanguine.mlkem.ml_kem_768(), std.rand.stream_bytes(1, 32), std.rand.stream_bytes(2, 32), mut ek, mut dk)?
+        let (dk_hex, ek_hex) = (std.enc.hex_str(dk), std.enc.hex_str(ek))
+        assert run_line(point_line("mlkem.decaps", "ML-KEM-768", [("dk", dk_hex.clone()), ("c", zeros(1087))], "\"expect\":\"CiphertextLength\",\"out\":{}"))?.0 == 0
+        // An input that nothing refuses is a mismatch where a refusal is expected.
+        for (point, input) in [("mlkem.decaps", [("dk", dk_hex), ("c", zeros(1088))]), ("mlkem.encaps", [("ek", ek_hex), ("m", zeros(32))])] {
+            let (code, report) = run_line(point_line(point, "ML-KEM-768", input, "\"expect\":\"PublicKeyLength\",\"out\":{}"))?
+            assert code == 1 && report.contains("\"kind\":\"outcome\",\"outcome\":\"completed\"")
+        }
+    }
+}
+
+test "harness.check.mlkem_draws: an operation makes the draws of its row, and no other script passes" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let (keygen, transfuse) = ("00000001000000200000000200000020", "0000000300000020")
+        for profile in ["ML-KEM-512", "ML-KEM-768", "ML-KEM-1024"] {
+            for (op, draws) in [("keygen", keygen.clone()), ("transfuse", transfuse.clone()), ("absorb", "")] {
+                assert run_line(draws_line(profile, op, draws))?.0 == 0
+                let (code, report) = run_line(draws_line(profile, op, "${draws}0000000300000001"))?
+                assert code == 1 && report.contains("\"outcome\":\"draws: 1 bytes are left\"")
+            }
+        }
+        for (op, draws) in [("keygen", "00000002000000200000000100000020"), ("transfuse", ""), ("transfuse", "0000000100000020")] {
+            let (code, report) = run_line(draws_line("ML-KEM-768", op, draws))?
+            assert code == 1 && report.contains("\"outcome\":\"draws: ") && report.contains("wanted")
+        }
+        assert run_line(draws_line("ML-KEM-768", "seal", ""))? == (2, "t:1: ML-KEM-768 has no operation seal")
+    }
+}
