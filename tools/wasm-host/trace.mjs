@@ -100,18 +100,17 @@ export const frame = (members) =>
     return [u32(value.length), value];
   }));
 
-/** The members with these names in the framed output of a point. */
-export function unframe(names, bytes) {
-  const members = {};
-  let at = 0;
-  for (const name of [...names].sort()) {
+/** The members with these names in the framed output of a point. `optional` members are written all or not at all. */
+export function unframe(names, bytes, optional = []) {
+  const values = [];
+  for (let at = 0; at < bytes.length; at += 4 + values.at(-1).length) {
     const length = at + 4 <= bytes.length ? bytes.readUInt32LE(at) : Infinity;
     if (at + 4 + length > bytes.length) throw new CannotRun("the module wrote a malformed record");
-    members[name] = bytes.subarray(at + 4, at + 4 + length);
-    at += 4 + length;
+    values.push(bytes.subarray(at + 4, at + 4 + length));
   }
-  if (at !== bytes.length) throw new CannotRun("the module wrote a malformed record");
-  return members;
+  const written = (values.length === names.length ? [...names] : names.filter((name) => !optional.includes(name))).sort();
+  if (values.length !== written.length) throw new CannotRun("the module wrote a malformed record");
+  return Object.fromEntries(written.map((name, i) => [name, values[i]]));
 }
 
 const isHex = (text) => /^([0-9a-f]{2})*$/.test(text);

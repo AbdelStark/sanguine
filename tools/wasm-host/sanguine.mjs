@@ -42,6 +42,9 @@ export class StatusError extends Error {
 /** An exception left an export, now or earlier. The instance is gone, with its sessions and keys (H-4). */
 export class InstanceLost extends Error {}
 
+/** How often each export was called, over all instances. */
+export const calls = {};
+
 const systemEntropy = (view) => void crypto.getRandomValues(view);
 
 /** One instance. Methods have the name and the arguments of their export; an output is a `Uint8Array` that they fill. */
@@ -196,6 +199,7 @@ export class Sanguine {
   // Runs an export that takes no buffer. Every way into the module goes through here.
   #enter(name, ...args) {
     if (this.#lost) throw new InstanceLost(`${name}: the instance is lost`, { cause: this.#lost });
+    calls[name] = (calls[name] ?? 0) + 1;
     try {
       return this.#sg[name](...args);
     } catch (e) {
