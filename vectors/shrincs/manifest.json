@@ -1,0 +1,41 @@
+{
+  "schema": "sanguine.vectors/v1",
+  "kind": "shrincs",
+  "source": {
+    "repository": "https://github.com/SHRINCS/bips",
+    "branch": "shrincs-bip",
+    "commit": "19e39029f73ff8a1b096ec67798d8d9675955406",
+    "version": "0.2.0",
+    "reference": {
+      "path": "vectors/shrincs/reference/shrincs.py",
+      "sha256": "cd481acc116bab3ada824498389e76735ca4a8f0beccfa7ee0fb8ab22228778a"
+    }
+  },
+  "generator": {
+    "path": "vectors/shrincs/generate.py",
+    "sha256": "41a9bd8ec9de39c7db2e67c02edadfa078ec9288d6c680b2be809790f33cdfe3"
+  },
+  "files": [
+    {
+      "path": "vectors/shrincs/baseline.ndjson",
+      "tier": "pr",
+      "records": 88,
+      "bytes": 364799,
+      "sha256": "0189aace0d4be5ebb78f659f8254bbb1651b0c3afd883c79d98854c6a463ac30"
+    },
+    {
+      "path": "vectors/shrincs/baseline-slow.ndjson",
+      "tier": "nightly",
+      "records": 75,
+      "bytes": 350534,
+      "sha256": "6b80aa77a871fb771956b82a6d24f3427c85b1d9f124881ae7918d1b8b904216"
+    }
+  ],
+  "expected": [
+    {
+      "parameter_set": "SHRINCS",
+      "in_scope": 163,
+      "pull_request": 88
+    }
+  ]
+}

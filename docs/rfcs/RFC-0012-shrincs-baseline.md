@@ -521,8 +521,8 @@ cases.
 |---|---|
 | GEN-1 | The generator computes the SHA-256 of the reference file, compares it with the manifest and exits with code 2 on a difference, before loading the file by explicit path. |
 | GEN-2 | It runs only in the `kat` job, in a step that makes no network request, with Python isolated mode (`python3 -I`) and without secrets or write permission to the repository. |
-| GEN-3 | Output is deterministic: every seed, message and `opt_rand` is `SHA-256("sanguine/shrincs/v1/" ‖ file ‖ "/" ‖ case ‖ "/" ‖ field)` truncated or extended by counter; no clock, no system randomness; records in the canonical form of RFC-0016. |
-| GEN-4 | Every expected value is the return value of a reference function, and every hash is computed by calling one. The generator implements no primitive of its own. |
+| GEN-3 | Output is deterministic: every seed, message and `opt_rand` is `SHA-256("sanguine/shrincs/v1/" ‖ file ‖ "/" ‖ case ‖ "/" ‖ field)` truncated, or extended by the hashes of the same text with `/1`, `/2` and so on; no clock, no system randomness; records in the canonical form of RFC-0016. Every record is a case of its own. The files start at the case numbers 0, 1,000, 2,000 and 3,000, in the order of the table above, so that `--case` names one record in the whole directory. |
+| GEN-4 | Every expected value is the return value of a reference function, and every hash is computed by calling one. The generator implements no primitive of its own. It may keep the results of the two tree functions `fxmss_node` and `xmss_node`, so that a tree is computed once for each key. |
 | GEN-5 | Vectors for another profile of the SHRINCS family come from the same vendored file under a constant overlay. After the hash check of GEN-1 the generator replaces named assignments of base constants in the text held in memory, each of which must occur exactly once, executes the result as a separate module, and asserts named derived constants before use. A failed replacement or assertion ends the run with exit code 2. The file on disk is never modified. The RFC that admits the profile lists the replaced and the asserted constants ([RFC-0014](RFC-0014-shrincsplus-profile-slot-and-checker.md#vector-sources)). |
 
 | Family | Cases |
@@ -536,7 +536,10 @@ A sparse-tree case is a public key whose `sf_root` the generator computes, with 
 functions only, from one WOTS+C public key and an arbitrary authentication path. It gives valid
 signatures at leaf depths 17 to 255 with indexes that use every byte of the encoding, at a cost
 independent of `2^D`, and is committed only if the reference `shrincs_verify` returns true. The
-BIP allows such trees (sections "Tree Shapes" and "Custom Shapes").
+BIP allows such trees (sections "Tree Shapes" and "Custom Shapes"). Two more cases place
+the leaf at index 8 of depth 3 and at index `2^31` of depth 31, one past the last leaf of a tree
+of that depth. Their root fits the signature, so only the range check of the index makes the
+answer false.
 
 The Lean model runs the same files (`sanguine-spec kat`), which is how SH-2 is met.
 
