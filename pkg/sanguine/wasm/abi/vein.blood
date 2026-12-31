@@ -1,0 +1,130 @@
+namespace sanguine.wasm.abi
+
+// The bodies of the two SHRINCS exports. A session signs only with keys that it generated, and names them by profile and
+// Key id. The counter store is made from the journal in each call (WA-7), and the calls that the operation makes on it
+// are added to the journal whether the operation succeeds or not: a counter that was given out stays used.
+
+linear enum HeldKey {
+    Shrincs { sk: sanguine.pulse.SecretKey<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>> }
+    PlusRef { sk: sanguine.pulse.SecretKey<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.ShrincsPlusRef>> }
+}
+
+/// A secret key that a session holds.
+linear struct Held { profile: u32, id: sanguine.clot.KeyId, key: HeldKey }
+
+fn retire_held(move held: Held) {
+    let Held { key, .. } = move held
+    match move key {
+        .Shrincs { sk } => sanguine.pulse.SecretKey.retire(move sk),
+        .PlusRef { sk } => sanguine.pulse.SecretKey.retire(move sk),
+    }
+}
+
+fn held_at(s: Session, profile: u32, id: sanguine.clot.KeyId) -> Option<u64> {
+    for i in 0..s.held.len() { if s.held[i].profile == profile && s.held[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// `sg_keygen_vein`. The session keeps the key. One that it holds already under the same name is replaced, and does not
+/// count against the limit.
+pub fn keygen_vein(mut s: Session, profile: u32, shape: u32, depth: u32, mut public: [u8], mut secret: [u8], mut key: [u8]) -> i32 needs { sanguine.assay.Assay, sanguine.marrow.Marrow } {
+    if profile != 0x0401 && profile != 0x04f1 { return UNKNOWN_PROFILE }
+    if shape > 1 || depth > 255 || s.events.len() == MAX_EVENTS { return INVALID_ARGUMENT }
+    let sizes = sanguine.pulse.Encoding.sizes<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>>()
+    if public.len() < sizes.public_key || secret.len() < sizes.secret_key || key.len() < 16 { return SHORT_BUFFER }
+    let status = OK
+    provide { sanguine.clot.VeinState.Volatile, Journal } {
+        replay(s.events)
+        Recorder.arm()
+        status = try {
+            let structure = if shape == 1 { sanguine.clot.Structure.balanced(depth.to_u8())? } else { sanguine.clot.Structure.unbalanced(depth.to_u8())? }
+            if profile == 0x0401 {
+                let (sk, pk) = sanguine.marrow.keygen_vein<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>>(structure)?
+                hold(mut s, profile, .Shrincs { sk: move sk }, sanguine.pulse.PublicKey.as_bytes(pk), mut public, mut secret, mut key)
+            } else {
+                let (sk, pk) = sanguine.marrow.keygen_vein<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.ShrincsPlusRef>>(structure)?
+                hold(mut s, profile, .PlusRef { sk: move sk }, sanguine.pulse.PublicKey.as_bytes(pk), mut public, mut secret, mut key)
+            }
+        } catch {
+            sanguine.assay.Rejected { class, .. } => rejected_status(class),
+            sanguine.marrow.Error.Exhausted { .. } => EXHAUSTED,
+            sanguine.marrow.Error.Mismatch { .. } => MISMATCH,
+            sanguine.marrow.Error.Unavailable { .. } => UNAVAILABLE,
+        }
+        if status > NO_SESSION { for e in Recorder.take() { s.events.push(e) } }
+    }
+    clear_output(status, mut public, sizes.public_key)
+    clear_output(status, mut secret, sizes.secret_key)
+    clear_output(status, mut key, 16)
+    status
+}
+
+// Adds a new key to the session and writes the outputs. Whether a key is one more shows only when its name is known, so
+// the limit is checked here. Past it nothing was written, and the caller drops the enrolment.
+fn hold(mut s: Session, profile: u32, move key: HeldKey, public_key: [u8], mut public: [u8], mut secret: [u8], mut id_out: [u8]) -> i32 {
+    let id = sanguine.clot.KeyId { raw: [0u8; 16] }
+    for i in 0u64..16 { id.raw[i] = public_key[32 + i] }
+    let known = held_at(s, profile, id)
+    let held = Held { profile, id, key: move key }
+    if known.is_none() && s.held.len() == MAX_HELD {
+        retire_held(move held)
+        return INVALID_ARGUMENT
+    }
+    write_output(mut public, public_key)
+    write_output(mut secret, match held.key { .Shrincs { sk } => sanguine.pulse.SecretKey.expose(sk), .PlusRef { sk } => sanguine.pulse.SecretKey.expose(sk) })
+    write_output(mut id_out, key_id_record(id.raw))
+    match known {
+        .Some(i) => retire_held(std.mem.replace(mut s.held[i], move held)),
+        .None => s.held.push_linear(move held),
+    }
+    OK
+}
+
+/// `sg_seal_vein`. Everything that is checked here comes before the reservation, so a misused call uses no counter.
+pub fn seal_vein(mut s: Session, profile: u32, key: [u8], context: [u8], message: [u8], mut signature: [u8], mut written: u32, mut path: u32, mut counter: u64) -> i32
+    needs { sanguine.assay.Assay, sanguine.marrow.Marrow }
+{
+    if profile != 0x0401 && profile != 0x04f1 { return UNKNOWN_PROFILE }
+    let .Some(id) = key_of(key) else { return INVALID_ARGUMENT }
+    let .Some(at) = held_at(s, profile, id) else { return INVALID_ARGUMENT }
+    if s.events.len() == MAX_EVENTS { return INVALID_ARGUMENT }
+    match s.held[at].key {
+        .Shrincs { sk } => seal_vein_as(mut s.events, sk, context, message, mut signature, mut written, mut path, mut counter),
+        .PlusRef { sk } => seal_vein_as(mut s.events, sk, context, message, mut signature, mut written, mut path, mut counter),
+    }
+}
+
+fn seal_vein_as<P: sanguine.pulse.Encoding + sanguine.clot.VeinProfile>(mut events: Vec<Event>, sk: sanguine.pulse.SecretKey<P>, context: [u8], message: [u8], mut signature: [u8], mut written: u32, mut path: u32, mut counter: u64) -> i32
+    needs { sanguine.assay.Assay, sanguine.marrow.Marrow }
+{
+    let required = sanguine.pulse.Encoding.sizes<P>().signature_max
+    let short = misuse(Arguments { capacity: signature.len(), required }, mut written)
+    if short != OK { return short }
+    let (status, len, code, used) = (OK, 0u64, 0u32, 0u64)
+    provide { sanguine.clot.VeinState.Volatile, Journal } {
+        replay(events)
+        Recorder.arm()
+        status = try {
+            let sealed = sanguine.clot.seal_vein(sk, message, sanguine.clot.Context.from_bytes(context)?)?
+            let bytes = sanguine.clot.Signature.as_bytes(sealed.signature)
+            write_output(mut signature, bytes)
+            len = bytes.len()
+            code = path_code(sealed.path)
+            if sealed.path is .Stateful { counter: n } { used = n }
+            OK
+        } catch {
+            sanguine.assay.Rejected { class, .. } => rejected_status(class),
+            sanguine.marrow.Error.Exhausted { .. } => EXHAUSTED,
+            sanguine.marrow.Error.Mismatch { .. } => MISMATCH,
+            sanguine.marrow.Error.Unavailable { .. } => UNAVAILABLE,
+            sanguine.Fault.LoopBound { .. } => LOOP_BOUND,
+            sanguine.Fault.GrindExhausted => GRIND_EXHAUSTED,
+        }
+        for e in Recorder.take() { events.push(e) }
+    }
+    clear_output(status, mut signature, required)
+    written = len.to_u32()
+    path = code
+    counter = used
+    status
+}

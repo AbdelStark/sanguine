@@ -115,7 +115,67 @@ pub fn seal_deterministic(h: u64, profile: u32, secret: [u8], context: [u8], mes
     put_back(h, move s, status)
 }
 
-/// Checks a signature of one of the same profiles: 0 valid, 1 not valid, negative for an input that is not well formed.
+/// Makes a SHRINCS key pair with one-time keys of shape 0 (unbalanced) or 1 (balanced), enrols it and keeps it in the
+/// session. `key` is its name for `sg_seal_vein`.
+@export("sg_keygen_vein")
+pub fn keygen_vein(h: u64, profile: u32, shape: u32, depth: u32, mut public: [u8], mut secret: [u8], mut key: [u8]) -> i32 {
+    let .Some(s) = std.hot.try_box_take<sanguine.wasm.abi.Session>(h) else { return sanguine.wasm.abi.NO_SESSION }
+    let status = 0i32
+    provide { Host } {
+        match sanguine.wasm.abi.assay_of(s) {
+            .Strict => provide { sanguine.assay.Assay.Strict } { status = keygen_vein_drawing(mut s, profile, shape, depth, mut public, mut secret, mut key) },
+            .Audit => provide { sanguine.assay.Assay.Audit } {
+                status = keygen_vein_drawing(mut s, profile, shape, depth, mut public, mut secret, mut key)
+                sanguine.wasm.abi.keep_rejections(mut s)
+            },
+        }
+    }
+    put_back(h, move s, status)
+}
+
+fn keygen_vein_drawing(mut s: sanguine.wasm.abi.Session, profile: u32, shape: u32, depth: u32, mut public: [u8], mut secret: [u8], mut key: [u8]) -> i32 needs { Host, sanguine.assay.Assay } {
+    match sanguine.wasm.abi.marrow_of(s) {
+        .Live => provide { HostMarrow } { sanguine.wasm.abi.keygen_vein(mut s, profile, shape, depth, mut public, mut secret, mut key) },
+        .Replay => provide { sanguine.marrow.Marrow.KatReplay } {
+            sanguine.wasm.abi.feed_script(s)
+            let status = sanguine.wasm.abi.keygen_vein(mut s, profile, shape, depth, mut public, mut secret, mut key)
+            sanguine.wasm.abi.keep_draws(mut s, status)
+            status
+        },
+    }
+}
+
+/// Signs with a key that the session holds. `path` is 0 for a signature at `counter`, and else the reason for the
+/// stateless path: 1 missing, 2 uncertain, 3 exhausted, 4 out of range.
+@export("sg_seal_vein")
+pub fn seal_vein(h: u64, profile: u32, key: [u8], context: [u8], message: [u8], mut signature: [u8], mut written: u32, mut path: u32, mut counter: u64) -> i32 {
+    let .Some(s) = std.hot.try_box_take<sanguine.wasm.abi.Session>(h) else { return sanguine.wasm.abi.NO_SESSION }
+    let status = 0i32
+    provide { Host } {
+        match sanguine.wasm.abi.assay_of(s) {
+            .Strict => provide { sanguine.assay.Assay.Strict } { status = seal_vein_drawing(mut s, profile, key, context, message, mut signature, mut written, mut path, mut counter) },
+            .Audit => provide { sanguine.assay.Assay.Audit } {
+                status = seal_vein_drawing(mut s, profile, key, context, message, mut signature, mut written, mut path, mut counter)
+                sanguine.wasm.abi.keep_rejections(mut s)
+            },
+        }
+    }
+    put_back(h, move s, status)
+}
+
+fn seal_vein_drawing(mut s: sanguine.wasm.abi.Session, profile: u32, key: [u8], context: [u8], message: [u8], mut signature: [u8], mut written: u32, mut path: u32, mut counter: u64) -> i32 needs { Host, sanguine.assay.Assay } {
+    match sanguine.wasm.abi.marrow_of(s) {
+        .Live => provide { HostMarrow } { sanguine.wasm.abi.seal_vein(mut s, profile, key, context, message, mut signature, mut written, mut path, mut counter) },
+        .Replay => provide { sanguine.marrow.Marrow.KatReplay } {
+            sanguine.wasm.abi.feed_script(s)
+            let status = sanguine.wasm.abi.seal_vein(mut s, profile, key, context, message, mut signature, mut written, mut path, mut counter)
+            sanguine.wasm.abi.keep_draws(mut s, status)
+            status
+        },
+    }
+}
+
+/// Checks a signature of one of the same profiles or of a SHRINCS profile: 0 valid, 1 not valid, negative for an input that is not well formed.
 @export("sg_verify")
 pub fn verify(h: u64, profile: u32, public: [u8], context: [u8], message: [u8], signature: [u8]) -> i32 {
     let .Some(s) = std.hot.try_box_take<sanguine.wasm.abi.Session>(h) else { return sanguine.wasm.abi.NO_SESSION }

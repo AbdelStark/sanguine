@@ -67,12 +67,20 @@ test("wasm.artifact.surface: the module conforms, a second import is a differenc
   const { status, stdout, stderr } = run("surface", wasm);
   assert.deepEqual([status, stderr], [0, ""]);
   assert.match(stdout, /^import function env\.sg_host_entropy$/m);
-  assert.equal(run("surface", file(fixture({ ...RUNTIME, sg_verify: 0 }))).status, 0);
+  const names = [...stdout.matchAll(/^export function (sg_\w+)$/gm)].map(([, name]) => name);
+  assert.equal(names.length, 22);
+  const all = { ...RUNTIME, ...Object.fromEntries(names.map((name) => [name, 0])) };
+  assert.equal(run("surface", file(fixture(all))).status, 0);
+  for (const name of names) {
+    const { [name]: _, ...rest } = all;
+    const { status, stderr } = run("surface", file(fixture(rest)));
+    assert.deepEqual([status, stderr], [1, `surface: missing export function ${name}\n`]);
+  }
   for (const [bytes, difference] of [
-    [fixture(RUNTIME, ["sg_host_entropy", "sg_host_clock"]), "unexpected import function env.sg_host_clock"],
-    [fixture(RUNTIME, []), "missing import function env.sg_host_entropy"],
-    [fixture({ ...RUNTIME, sg_hmac: 0 }), "unexpected export function sg_hmac"],
-    [fixture({ ...RUNTIME, debug: 0 }), "unexpected export function debug"],
+    [fixture(all, ["sg_host_entropy", "sg_host_clock"]), "unexpected import function env.sg_host_clock"],
+    [fixture(all, []), "missing import function env.sg_host_entropy"],
+    [fixture({ ...all, sg_hmac: 0 }), "unexpected export function sg_hmac"],
+    [fixture({ ...all, debug: 0 }), "unexpected export function debug"],
     [fixture({ blood_alloc: 0 }), "missing export function __wasm_call_ctors"],
   ]) {
     const { status, stderr } = run("surface", file(bytes));
