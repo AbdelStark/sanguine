@@ -20,13 +20,22 @@ pub enum Adapter {
 priv fn bindings(a: Check) -> Vec<Binding> {
     let out = kernel_bindings()
     out.append_move(mlkem_bindings())
+    out.append_move(mldsa_bindings())
     out.append_move(slhdsa_bindings())
     out.push(draws_binding())
     if a.layer { out.push(layer_binding()) }
     out
 }
 
-priv fn constants() -> Vec<(str, u64)> { [("MLKEM_SAMPLE_NTT_MAX_BYTES", sanguine.mlkem.MLKEM_SAMPLE_NTT_MAX_BYTES)] }
+priv fn constants() -> Vec<(str, u64)> {
+    [
+        ("MLKEM_SAMPLE_NTT_MAX_BYTES", sanguine.mlkem.MLKEM_SAMPLE_NTT_MAX_BYTES),
+        ("MLDSA_REJ_NTT_POLY_MAX_BYTES", sanguine.mldsa.MLDSA_REJ_NTT_POLY_MAX_BYTES),
+        ("MLDSA_REJ_BOUNDED_POLY_MAX_BYTES", sanguine.mldsa.MLDSA_REJ_BOUNDED_POLY_MAX_BYTES),
+        ("MLDSA_SAMPLE_IN_BALL_MAX_BYTES", sanguine.mldsa.MLDSA_SAMPLE_IN_BALL_MAX_BYTES),
+        ("MLDSA_SIGN_MAX_ITERATIONS", sanguine.mldsa.MLDSA_SIGN_MAX_ITERATIONS),
+    ]
+}
 
 pub fn check(a: Check) -> Checked needs { std.sys.Fs, std.sys.Stdio } fails { CannotRun } { run_check(a, bindings(a), constants())? }
 
