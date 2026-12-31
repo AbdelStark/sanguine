@@ -36,6 +36,10 @@ def baseline : Params :=
     stateless := .shrincsStateless, chainBits := 4, chainCount := 32, constantSum := 240, indexBits := 32
     grindRange := 2 ^ 16 }
 
+/-- `ShrincsPlusRef` of RFC-0014: the baseline with the stateless record of the challenge contract. It is experimental, and
+no security category is claimed for it. -/
+def plusRef : Params := { baseline with stateless := .contractReference }
+
 /-- Bytes of a hash, of the seed of a key pair, and of the two keys. -/
 def hashLen : Nat := 16
 def seedLen : Nat := 3 * hashLen
@@ -72,5 +76,6 @@ end Params
 #guard (baseline.chainsLen, baseline.stateless.xmssLen, baseline.stateless.forsLen) = (512, 704, 2240)
 #guard [254, 247, 246, 239, 238, 231, 230, 0, 255, 256].map baseline.signatureLen =
   [some 548, some 660, some 677, some 789, some 806, some 918, some 935, some 4615, some 5777, none]
+#guard [254, 0, 255, 256].map plusRef.signatureLen = [some 548, some 4615, some 5025, none]
 
 end Sanguine.Shrincs

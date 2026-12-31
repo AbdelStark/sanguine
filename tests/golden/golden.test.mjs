@@ -166,3 +166,18 @@ test("the SHRINCS files cover both paths, the ends of the counter and each refus
   assert.deepEqual(new Set(without.map((r) => "opt_rand" in r.in)), new Set([true, false]));
   for (const r of signed) assert.ok(at("shrincs.verify").some((v) => v.in.sig === r.out.sig && v.out.valid === 1));
 });
+
+test("the records of ShrincsPlusRef cover its points, and one seed gives it the stateful root of the baseline", () => {
+  const [baseline, slow] = ["shrincs.ndjson", "shrincs-slow.ndjson"].map((path) => lines(path).map((line) => JSON.parse(line)));
+  const own = slow.filter((r) => r.profile === "ShrincsPlusRef");
+  assert.deepEqual(new Set(own.map((r) => r.point)), new Set(baseline.map((r) => r.point)));
+  assert.deepEqual(own.filter((r) => r.point === "marrow.draws").map((r) => r.in.op), ["keygen_vein", "seal_vein_stateful", "seal_vein_stateless"]);
+  const signed = own.filter((r) => r.point === "shrincs.sign");
+  assert.deepEqual(new Set(signed.filter((r) => !r.out.stateful).map((r) => r.out.sig.length / 2)), new Set([5025]));
+  assert.ok(signed.some((r) => r.out.stateful && r.out.sig.length / 2 === 548));
+  for (const r of signed) assert.ok(own.some((v) => v.point === "shrincs.verify" && v.in.sig === r.out.sig && v.out.valid === 1));
+  const [key] = own.filter((r) => r.point === "shrincs.keygen");
+  const twin = baseline.find((r) => r.point === "shrincs.keygen" && ["seed", "shape", "depth"].every((name) => r.in[name] === key.in[name]));
+  // The public key is the public seed, the stateless root and the stateful root, of 16 bytes each.
+  assert.deepEqual([0, 32, 64].map((at) => key.out.pk.slice(at, at + 32) === twin.out.pk.slice(at, at + 32)), [true, false, true]);
+});
