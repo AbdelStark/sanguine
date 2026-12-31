@@ -1,12 +1,28 @@
 namespace sanguine.shrincs
 
-// The stateful signature at `leaf`. Two calls for one leaf of a key reveal its one-time key, so only the bridge in
-// `clot/vein_seal.blood` calls this (OT-1, CO-1). It returns the length that it wrote.
-// Stand-in until the engine exists (RFC-0013, rollout step 2): the first byte is right, zeros follow, and no fault
-// occurs. Its output does not leave the library, because `seal_vein` traps.
-priv fn sign_leaf(params: Params, sk: [u8], leaf: Leaf, message: [u8], ctx: [u8], mut out: [u8]) -> u64 fails { sanguine.Fault } {
+// The stateful branch of `shrincs_sign`, at `leaf`. Two calls for one leaf of a key reveal its one-time key, so only the
+// bridge in `clot/vein_seal.blood` calls this (OT-1, CO-1). It returns the length that it wrote. After a fault it has
+// written nothing.
+priv fn sign_leaf(params: Params, sk: [u8], leaf: Leaf, message: [u8], ctx: [u8], mut out: [u8]) -> u64 fails { sanguine.Fault }
+    requires sk.len() == 82 && ctx.len() <= 255 && is_leaf(params, sk[64], sk[65], leaf) && leaf.height < params.tree_height
+{
     let len = signature_len(params, leaf.height) ?? 0
-    for i in 0..len { out[i] = 0 }
+    assert out.len() >= len
+    let (pk_seed, bound_message) = (sk[32..48], bind_root(ctx, sk[48..64], message))
+    let w = new_workspace(params, pk_seed)
+    defer { destroy(move w) }
+    let (r, digest) = ([0u8; 16], [0u8; 32])
+    prf_msg_sf(sk[16..32], pk_seed, leaf, bound_message, mut w.scratch, mut r)
+    h_msg_sf(r, pk_seed, sk[66..82], leaf, bound_message, mut digest)
+    let at = 1 + HASH_BYTES + index_len(params, leaf.height)
+    fxmss_sign(params, digest, sk[..16], leaf, sk[64], sk[65], mut w, mut out[at..len])?
     out[0] = leaf.height
+    for i in 0..HASH_BYTES { out[1 + i] = r[i] }
+    // The high byte first.
+    let rest = leaf.index
+    for i in 1 + HASH_BYTES..at {
+        out[at + HASH_BYTES - i] = rest.to_u8()
+        rest = rest >> 8
+    }
     len
 }

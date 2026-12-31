@@ -88,6 +88,8 @@ pub fn signature_len(params: Params, indicator: u8) -> Option<u64> {
     if indicator > params.tree_height { return .None }
     if indicator == params.tree_height { return .Some(1 + sanguine.slhdsa.Params.sig_len(params.stateless)) }
     let depth = (params.tree_height - indicator).to_u64()
-    let index_bytes = (std.num.min(depth, params.index_bits.to_u64()) + 7) >> 3
-    .Some(1 + HASH_BYTES + index_bytes + 2 + HASH_BYTES * (params.chain_count.to_u64() + depth))
+    .Some(1 + HASH_BYTES + index_len(params, indicator) + 2 + HASH_BYTES * (params.chain_count.to_u64() + depth))
 }
+
+// Bytes of the leaf index in the signature of a leaf at `height`.
+priv fn index_len(params: Params, height: u8) -> u64 { (std.num.min((params.tree_height - height).to_u64(), params.index_bits.to_u64()) + 7) >> 3 }
