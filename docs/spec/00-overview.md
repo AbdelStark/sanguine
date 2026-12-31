@@ -193,7 +193,7 @@ Milestone names are the GitHub milestone titles. Exit criteria refine `PRD.md` s
 |---|---|---|---|---|
 | R-1 | Wasm linking, export conventions or session storage differ from the toolchain documentation | Closed | High for S-12 to S-14 | Resolved in M0: the link spike built a module on two hosts, called its exports from Node and recorded the working configuration in [RFC-0018](../rfcs/RFC-0018-wasm-abi-and-build.md#build) |
 | R-2 | Pre-alpha toolchain defects (miscompilation, missing features) | Medium | High | Pin; differential parity on two targets detects miscompilation of kernels; workarounds recorded per issue; upgrade procedure in [RFC-0001](../rfcs/RFC-0001-toolchain-and-language-mapping.md) |
-| R-3 | Peak stack measurement is not available on either target | Medium | Low | Spike issue in M6; fallback is a link-time bisection on stack size for Wasm and `null` with a reason for native (OQ-2) |
+| R-3 | Peak stack measurement is not available on either target | Closed | Low | Resolved by the stack spike of M6: a fill pattern in the stack region, with an error of at most 15 bytes. Native documents have `null` with a reason |
 | R-4 | shrincspl.us contract or BIP-363 changes during development | High | Medium | Both are pinned by commit; a change is a pin-bump pull request with regenerated vectors; the baseline profile type never changes meaning within a major version |
 | R-5 | SLH-DSA and SHRINCS conformance runs exceed practical CI time | Medium | Medium | Pull requests run a fixed subset recorded in the lock file; the nightly workflow runs everything; time budgets are set after first measurement ([08 — Performance budget](08-performance-budget.md#ci-time-budgets)) |
 | R-6 | Loop-bound constants transcribed incorrectly from the FIPS appendices | Low | Medium | Constants live in `spec/` with a citation, are mirrored in Blood, and a test asserts equality of the two; the Lean models pass the vectors with the bounds in force |
@@ -206,7 +206,7 @@ Each has an owner and a resolution path. None blocks filing or starting work.
 
 | Id | Question | Owner | Resolution path |
 |---|---|---|---|
-| OQ-2 | How is peak stack measured on Wasm, and is any native figure reported? | AbdelStark | Decided by the stack-measurement spike (M6); [RFC-0019](../rfcs/RFC-0019-benchmark-harness-and-schema.md) is amended with the method |
+| OQ-2 | How is peak stack measured on Wasm, and is any native figure reported? | AbdelStark | Resolved: with a fill pattern in the stack region, and no native figure in 0.1 ([RFC-0019](../rfcs/RFC-0019-benchmark-harness-and-schema.md#stack-peak)) |
 | OQ-3 | Should the ACVP revision with seed-format private keys be supported? | AbdelStark | Revisit when planning v0.2; adopting it needs a new RFC because it changes the secret-key data model |
 | OQ-4 | Should a construction-level shrincspl.us entry (an accepted submission) be admitted to the slot? | AbdelStark | Successor RFC to [RFC-0014](../rfcs/RFC-0014-shrincsplus-profile-slot-and-checker.md) after v0.1.0, once the challenge leaderboard and contract are stable |
 | OQ-5 | When does sanguine switch from generated SHRINCS vectors to official ones? | AbdelStark | When BIP-363 publishes vectors; procedure in [RFC-0012](../rfcs/RFC-0012-shrincs-baseline.md#migration--rollout) |
