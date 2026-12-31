@@ -421,6 +421,74 @@ jobs:
             echo "- result: ${{ job.status }}"
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
+  # Sizes, results and equal outputs are gates. Time is only reported (BN-4 of RFC-0019).
+  bench:
+    needs: wasm
+    # A skipped job would count as a passed check. Without the module this job fails.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ inputs.plan == 'nightly' && 360 || 60 }}
+    env:
+      PLAN: ${{ (inputs.plan == 'main' || inputs.plan == 'nightly' || contains(github.event.pull_request.labels.*.name, 'bench-full')) && 'full' || 'pr' }}
+      BENCH_LABEL: ubuntu-24.04
+      BENCH_CLANG: ${{ needs.wasm.outputs.clang }}
+      BENCH_WASM_LD: ${{ needs.wasm.outputs.wasm_ld }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: bench/host/package-lock.json
+      - run: npm ci --ignore-scripts
+        working-directory: bench/host
+      - uses: ./.github/actions/setup-blood
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sanguine.wasm
+      - run: blood --frozen build sanguine.bench.main -o sanguine-bench
+      # One target after the other, with nothing beside them on the runner.
+      - name: Native
+        run: time node bench/host/run.mjs --target native --plan "$PLAN" --out bench/out/bench-native.json --bin sanguine-bench
+      - name: Wasm
+        run: time node bench/host/run.mjs --target wasm32 --plan "$PLAN" --out bench/out/bench-wasm32.json --wasm sanguine.wasm
+      - name: Equal outputs
+        run: node bench/host/compare.mjs --cross bench/out/bench-native.json bench/out/bench-wasm32.json | tee cross.log
+      - name: Tests of the runners and of the two documents
+        run: node --test 'bench/host/*.test.mjs'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: bench-native.json
+          path: bench/out/bench-native.json
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: bench-wasm32.json
+          path: bench/out/bench-wasm32.json
+          if-no-files-found: ignore
+      - name: Summary
+        # The runner writes a document only if every size is that of the catalogue.
+        if: always()
+        run: |
+          {
+            echo "### bench"
+            for target in native wasm32; do
+              file=bench/out/bench-$target.json
+              if [ -f "$file" ]; then
+                jq -r '"- \(.target): plan `\(.plan)`, \(.cases | length) cases, every size as in the catalogue" + (if .module then ", module \(.module.bytes) bytes, \(.module.gzip_bytes) with gzip" else "" end)' "$file"
+              else
+                echo "- $target: no document"
+              fi
+            done
+            if [ -f cross.log ]; then sed 's/^/- /' cross.log; fi
+            echo "- result: ${{ job.status }}"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
   # The interim site (RFC-0020). Not a required check.
   site:
     runs-on: ubuntu-24.04
