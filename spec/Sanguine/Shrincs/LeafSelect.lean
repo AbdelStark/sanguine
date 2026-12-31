@@ -10,6 +10,14 @@ inductive Structure where
   | balanced (depth : Nat)
   deriving Repr, DecidableEq
 
+/-- The shape byte and the depth byte. -/
+def Structure.shape : Structure → Nat
+  | .unbalanced _ => 0
+  | .balanced _ => 1
+
+def Structure.depth : Structure → Nat
+  | .unbalanced depth | .balanced depth => depth
+
 def Structure.Valid (p : LeafParams) : Structure → Prop
   | .unbalanced depth => 1 ≤ depth ∧ depth ≤ p.treeHeight
   | .balanced depth => 1 ≤ depth ∧ depth ≤ p.balancedMaxDepth

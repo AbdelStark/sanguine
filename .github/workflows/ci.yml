@@ -87,11 +87,14 @@ jobs:
           mkdir reports
           status=0
           sets=$(jq -r '.sets[].name' vectors/acvp.lock.json) # a failure here ends the step
-          for set in $sets; do
+          kat() { # NAME OPTIONS
             SECONDS=0
-            if spec/.lake/build/bin/sanguine-spec kat --dir "vectors/cache/$set" --lock vectors/acvp.lock.json --subset "$SUBSET" > "reports/$set.json"; then result=pass; else result=fail; status=1; fi
-            echo "kat: $set: $result in $SECONDS s" | tee -a kat.log
-          done
+            if spec/.lake/build/bin/sanguine-spec kat "${@:2}" --subset "$SUBSET" > "reports/$1.json"; then result=pass; else result=fail; status=1; fi
+            echo "kat: $1: $result in $SECONDS s" | tee -a kat.log
+          }
+          for set in $sets; do kat "$set" --dir "vectors/cache/$set" --lock vectors/acvp.lock.json; done
+          # The manifest has no records of ShrincsPlusRef yet, so a full run over both profiles would fail (KG-3).
+          kat shrincs --dir vectors/shrincs --parameter-set SHRINCS
           exit $status
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
