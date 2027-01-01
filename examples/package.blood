@@ -1,0 +1,7 @@
+Package {
+    name: "sanguine.examples"
+    version: "0.1.0"
+    entry: "sanguine.examples.main"
+    caps: [.Stdio, .Random]
+    deps: [Dep { name: "sanguine" }]
+}

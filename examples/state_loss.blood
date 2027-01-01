@@ -1,0 +1,26 @@
+namespace sanguine.examples
+
+/// Signs with SHRINCS twice, loses the counter, and signs once more. The third signature takes the stateless path, which
+/// is longer and needs no counter. No one-time key is ever used again.
+pub fn state_loss() -> Vec<sanguine.clot.Path>
+    needs { sanguine.marrow.Marrow, sanguine.clot.VeinState, sanguine.assay.Assay }
+    fails { sanguine.marrow.Error, sanguine.Fault, sanguine.assay.Rejected } {
+    // Five one-time keys, one below the other. The first signatures are the shortest.
+    let structure = sanguine.clot.Structure.unbalanced(4)?
+    let (secret, public) = sanguine.marrow.keygen_vein<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.Shrincs>>(structure)?
+    defer { sanguine.pulse.SecretKey.retire(move secret) }
+
+    let paths: Vec<sanguine.clot.Path> = []
+    paths.push(sign_once(secret, public, b"first")?)
+    paths.push(sign_once(secret, public, b"second")?)
+    // A machine that was restored from a backup does not know which keys are used. `Absent` is a store without records.
+    provide { sanguine.clot.VeinState.Absent } { paths.push(sign_once(secret, public, b"third")?) }
+    paths
+}
+
+priv fn sign_once<P: sanguine.pulse.Encoding + sanguine.clot.VeinProfile + sanguine.clot.VerifyProfile>(secret: sanguine.pulse.SecretKey<P>, public: sanguine.pulse.PublicKey<P>, message: [u8]) -> sanguine.clot.Path
+    needs { sanguine.marrow.Marrow, sanguine.clot.VeinState } fails { sanguine.marrow.Error, sanguine.Fault } {
+    let sealed = sanguine.clot.seal_vein(secret, message, sanguine.clot.Context.empty())?
+    assert sanguine.clot.verify(public, message, sanguine.clot.Context.empty(), sealed.signature)
+    sealed.path
+}

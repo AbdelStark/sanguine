@@ -51,11 +51,11 @@ enforce.
 
 | # | Decision |
 |---|---|
-| 1 | One workspace; members `["pkg/**", "bench", "site/build"]`; toolchain pin in `workspace.blood` ([RFC-0001](RFC-0001-toolchain-and-language-mapping.md)). |
+| 1 | One workspace; members `["pkg/**", "bench", "examples"]`; toolchain pin in `workspace.blood` ([RFC-0001](RFC-0001-toolchain-and-language-mapping.md)). |
 | 2 | One library package, `sanguine`, with one folder per namespace. The harness and the Wasm ABI are separate packages nested under it, and the parts of the Wasm ABI without an export are a package of their own ([RFC-0018](RFC-0018-wasm-abi-and-build.md#package-and-manifest)). |
 | 3 | Three tiers with an allowlist of folder edges (LAY-1) and no capability below tier 2 (LAY-2). |
 | 4 | Only `pkg/sanguine/wasm/package.blood` has an `ffi` key, and it lists symbols only (ZU-3). |
-| 5 | Every manifest declares `caps` explicitly. No package grants `.Random`, `.Net` or `.Process` in `caps`; the library grants `.Random` to its tests only (CAP-1, CAP-3). |
+| 5 | Every manifest declares `caps` explicitly. No package grants `.Net` or `.Process` in `caps`, and only the examples grant `.Random`; the library grants `.Random` to its tests only (CAP-1, CAP-3). |
 | 6 | A namespace is written only in its home folder, except in listed bridge blocks (BR-1, BR-2). |
 | 7 | Tests live in `*_tests.blood` beside the code. Compile-fail fixtures live in `tests/negative/<name>/` outside the workspace members. |
 | 8 | `spec/` is the Lean package; `docs/spec/` is the prose specification. |
@@ -65,7 +65,7 @@ enforce.
 
 ```
 workspace.blood                 workspace manifest and toolchain pin
-package.lock                    locked first-party packages (verify, md); committed
+package.lock                    locked first-party packages (verify); committed
 blood-lint.json                 { "lexicon": true }
 .gitignore  .gitattributes
 pkg/sanguine/
@@ -83,10 +83,10 @@ bench/
   schema/  baselines/           sanguine.bench/v1 schema; committed baselines
   out/                          run output (ignored)
 site/
-  build/package.blood           package "sanguine.site": static site builder
+  stage.mjs  build.mjs  ...     site builder, in Node.js without dependencies
   docs/  tests/  package.json   Markdown sources; worker and browser tests
-  pages/  templates/            page sources; shared templates and the banner
-  js/  assets/                  scripts; the style sheet
+  pages/                        page sources
+  js/  assets/                  scripts; style sheets
   in/                           inputs staged for the site build (ignored)
   dist/                         generated site (ignored)
 spec/                           Lean 4 Lake package: lean-toolchain, models, proofs, sanguine-spec
@@ -109,6 +109,8 @@ docs/spec/  docs/rfcs/  docs/roadmap/
   workflows/                    ci.yml, nightly.yml, pages.yml
   actions/                      setup-blood/, setup-lean/ (local composite actions)
   scripts/                      check-workflows, summary.mjs and their Node tests
+examples/
+  package.blood                 package "sanguine.examples": programs that use the facade
 sanguine.wasm  sanguine-harness  sanguine-bench   build outputs at the root (ignored)
 ```
 
@@ -129,7 +131,7 @@ RISK says otherwise. All Blood packages share one version
 
 ```blood
 // workspace.blood
-Workspace { members: ["pkg/**", "bench", "site/build"], toolchain: "0.0.27" }
+Workspace { members: ["pkg/**", "bench", "examples"], toolchain: "0.0.27" }
 
 // pkg/sanguine/package.blood
 Package {
@@ -183,13 +185,13 @@ Package {
     deps: [Dep { name: "sanguine" }]
 }
 
-// site/build/package.blood
+// examples/package.blood
 Package {
-    name: "sanguine.site"
+    name: "sanguine.examples"
     version: "0.1.0"
-    entry: "sanguine.site.main"
-    caps: [.Fs, .Stdio, .Env]
-    deps: [Dep { name: "md", source: .Blood }]
+    entry: "sanguine.examples.main"
+    caps: [.Stdio, .Random]
+    deps: [Dep { name: "sanguine" }]
 }
 ```
 
@@ -197,8 +199,7 @@ The symbol list reproduces the 22 exports and the one import of
 [RFC-0018](RFC-0018-wasm-abi-and-build.md), which is authoritative for it. Rule ZU-2 compares the
 manifest with the package source, so the two cannot drift apart unnoticed.
 
-`package.lock` is written by `blood pkg add verify --test` and committed. Under the pin, before
-the entry for `md` is added, it reads:
+`package.lock` is written by `blood pkg add verify --test` and committed. Under the pin it reads:
 
 ```blood
 Lock {
@@ -218,9 +219,7 @@ Lock {
 ```
 
 The `ffi` value links: the Wasm spike built a module from it with five symbols
-([RFC-0018](RFC-0018-wasm-abi-and-build.md#build)). RISK: the `md` dependency was found in
-the first-party catalogue but not built. Resolution and fallback:
-[RFC-0020](RFC-0020-site-docs-and-playground.md).
+([RFC-0018](RFC-0018-wasm-abi-and-build.md#build)).
 
 ### Tiers and the layering gate
 
@@ -234,7 +233,7 @@ the first-party catalogue but not built. Resolution and fallback:
 | `marrow`, `pulse`, `clot` | 2 | every folder above, and each other |
 
 Packages outside the library (`assay/harness`, `wasm`, `bench`) may depend on any library folder.
-`site/build` depends on none.
+`examples` uses the facade only, as an application would.
 
 | Id | Rule (statements as in [spec 01](../spec/01-architecture.md#library-layering)) | Gate |
 |---|---|---|
@@ -279,7 +278,7 @@ that package never holds `std.Unsafe`.
 
 | Id | Rule | Scope |
 |---|---|---|
-| ZU-1 | The tokens `std.Unsafe`, `extern service`, `@export`, `@c_fn`, `std.ffi.` and `std.os.Libc` do not occur. | Every tracked `.blood` file under `pkg/`, `bench/` and `site/build/`, except under `pkg/sanguine/wasm/`; `*_tests.blood` files included |
+| ZU-1 | The tokens `std.Unsafe`, `extern service`, `@export`, `@c_fn`, `std.ffi.` and `std.os.Libc` do not occur. | Every tracked `.blood` file under `pkg/`, `bench/` and `examples/`, except under `pkg/sanguine/wasm/`; `*_tests.blood` files included |
 | ZU-2 | `std.Unsafe` does not occur. The set of names in `@export("..")` attributes and `extern service` bindings equals the manifest's `symbols`. | `pkg/sanguine/wasm/` |
 | ZU-3 | The key `ffi` occurs in no manifest other than `pkg/sanguine/wasm/package.blood`. There its value has `symbols` and `common: Link { ld_flags: ["--allow-undefined"] }` and nothing else: no `c_sources`, `include_dirs`, `c_flags`, `libs`, `lib_dirs`, `frameworks` or `archives`, and no per-platform `Link`. Every symbol matches `sg_[a-z0-9_]+`. | Every `package.blood` under the same three directories |
 | ZU-4 | The keys `allow_ffi` and `allow_callbacks` do not occur. | The same manifests |
@@ -290,7 +289,7 @@ that package never holds `std.Unsafe`.
 
 `tools/gate/zero-unsafe` checks ZU-1 to ZU-8. It scans the tracked `.blood` files and
 `package.blood` manifests under the workspace member directories `pkg/`, `bench/` and
-`site/build/`. `tests/negative/` and `tests/gates/` are out of scope, because they hold forbidden
+`examples/`. `tests/negative/` and `tests/gates/` are out of scope, because they hold forbidden
 tokens on purpose. The scans are textual and include comments and string literals; the gate fails
 closed, and prose that must mention a token belongs in `docs/`. White space and comments between the
 parts of a token do not hide it: the compiler accepts `extern` and `service` on two lines, observed
@@ -323,17 +322,17 @@ The last row is why ZU-1 exists: the compiler rejects the use at a root, not the
 | `sanguine.wasm` | `[]` | symbols only | exports | Entropy arrives through the import `sg_host_entropy` |
 | `sanguine.wasm.abi` | `[]` | none | — | Pure functions and layers of the Wasm ABI |
 | `sanguine.bench` | `[.Fs, .Stdio, .Env, .Clock]` | none | `main` | Writes result documents, reads arguments, measures time |
-| `sanguine.site` | `[.Fs, .Stdio, .Env]` | none | `main` | Reads Markdown, writes HTML |
+| `sanguine.examples` | `[.Stdio, .Random]` | none | `main` | Runs the facade with the entropy of the system, as an application does |
 
 | Id | Rule |
 |---|---|
 | CAP-1 | The library manifest has `caps: []`, `test_caps: [.Random]`, no `ffi` and no `deps`. The test capability exists for the tests of `Marrow.Live` ([RFC-0005](RFC-0005-marrow-entropy-service.md)) and grants nothing to non-test code. The only dependency outside the standard library is the test dependency `verify`. |
 | CAP-2 | Every manifest declares `caps` (ZU-5). An omitted `caps` on a local package means all host access. |
-| CAP-3 | No package grants `.Random`, `.Net`, `.Process`, `.Tty`, `.Db` or `.Scheduler` in `caps`. |
+| CAP-3 | No package grants `.Random`, `.Net`, `.Process`, `.Tty`, `.Db` or `.Scheduler` in `caps`. The one exception is `.Random` for `sanguine.examples`. |
 | CAP-4 | No package lists `sanguine.wasm` in `deps`. |
 
 Consequence of CAP-3, observed: a root that wires `Marrow.Live` over the system entropy layer must
-belong to a package that grants `.Random`. No package grants it in `caps`, so the harness and the
+belong to a package that grants `.Random`. Only the examples grant it in `caps`, so the harness and the
 benchmark runner cannot provide the live layer (`service_wiring`) and replay scripted bytes by
 construction. The Wasm module takes entropy from its import. The library's own tests may provide
 the live layer through `test_caps`: with the key present a test that provides
@@ -548,14 +547,15 @@ The steps belong to `v0.1-M0 Foundations` unless a later milestone is named.
 2. Commit `workspace.blood`, `blood-lint.json`, `package.lock` and the five manifests. Each
    package starts as a skeleton that passes `blood check`, `blood lint` and `blood test`: the
    library holds `fault.blood`, which declares the root namespace, and `fault_tests.blood` with
-   one test, because `blood test` exits 2 on a workspace that has no test; the harness, the
-   benchmark runner and the site builder each hold a `main` that prints the package name and
+   one test, because `blood test` exits 2 on a workspace that has no test; the harness and the
+   benchmark runner each hold a `main` that prints the package name and
    version; the Wasm package holds one file that declares its namespace. The manifests listed
-   above are the final form. Three values arrive with the code that needs them: the `ffi` key
+   above are the final form. Two values arrive with the code that needs them: the `ffi` key
    with its first symbol in the Wasm spike issue, and one entry of `symbols` per export after
    that (ZU-2, [RFC-0018](RFC-0018-wasm-abi-and-build.md)); `test_caps`, with the tests of
-   `Marrow.Live` in M3 ([RFC-0005](RFC-0005-marrow-entropy-service.md#migration--rollout)); and
-   the `md` dependency, with the site builder ([RFC-0020](RFC-0020-site-docs-and-playground.md)).
+   `Marrow.Live` in M3 ([RFC-0005](RFC-0005-marrow-entropy-service.md#migration--rollout)).
+   M6 adds the package `examples`. A skeleton of a site builder in Blood was removed then: the
+   site is built by a Node.js program ([RFC-0020](RFC-0020-site-docs-and-playground.md#build-pipeline)).
 3. Gates arrive in the order fixed by
    [RFC-0021](RFC-0021-ci-gates-and-change-isolation.md#migration--rollout). M0 adds
    `tools/gate/zero-unsafe` with rules ZU-1 to ZU-7 and `tools/gate/negative`, each with its
@@ -586,7 +586,7 @@ and the tests of the other gates and of the remaining visibility rules.
 
 | Test | Input | Expected |
 |---|---|---|
-| `workspace.members` | `blood --json check` at the root | `ok: true`; packages are exactly `sanguine`, `sanguine.assay.harness`, `sanguine.wasm`, `sanguine.bench`, `sanguine.site` and the locked dependencies |
+| `workspace.members` | `blood --json check` at the root | `ok: true`; packages are exactly `sanguine`, `sanguine.assay.harness`, `sanguine.wasm`, `sanguine.bench`, `sanguine.wasm.abi`, `sanguine.examples` and the locked dependencies |
 | `workspace.skeleton_tests` | `blood test` at the root of the M0 skeleton | Exit 0 with at least one test executed |
 | `gate.zero_unsafe.clean` | The repository | Exit 0 |
 | `gate.zero_unsafe.token` | Tree with `std.Unsafe` on line 3 of `pkg/sanguine/hash/x.blood` | Exit 1 with the line `pkg/sanguine/hash/x.blood:3: zero-unsafe: ZU-1 token std.Unsafe` |

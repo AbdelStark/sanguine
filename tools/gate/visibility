@@ -96,7 +96,7 @@ function run(root, file) {
   // `enroll` belongs to a public service, so a file of any package could call it.
   const home = find("sanguine.marrow.keygen_vein")?.file;
   const enrolling = new Set();
-  for (const { path, text } of read(sources(root, ["pkg", "bench", "site/build"]))) {
+  for (const { path, text } of read(sources(root, ["pkg", "bench", "examples"]))) {
     const calls = [...text.matchAll(ENROLL)];
     if (calls.length) enrolling.add(path);
     if (allow.some(({ row }) => row[0] === "enroll" && row[1] === path)) continue;

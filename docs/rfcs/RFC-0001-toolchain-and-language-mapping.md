@@ -65,7 +65,7 @@ construct the library relies on.
 |---|---|---|---|
 | Blood toolchain | 0.0.27; upstream `github.com/anomalyco/blood` (MIT), tag `v0.0.27`, commit `635fdfc3b31d20361847ba01d5da6d3fd8193937` | `workspace.blood`, field `toolchain: "0.0.27"` | `toolchain.version_pin`, `toolchain.archive_digest` |
 | Blood standard library | The one shipped in the 0.0.27 archive | Implied by the toolchain pin | Same |
-| First-party Blood packages: `verify` (tests), `md` (site builder) | Source `.Blood`, which resolves to `refs/tags/v0.0.27` | `package.lock` at the workspace root: commit and BLAKE3 content hash per package | CI runs `blood pkg fetch`, which checks both, then every other Blood command with `--frozen` |
+| First-party Blood package: `verify` (tests) | Source `.Blood`, which resolves to `refs/tags/v0.0.27` | `package.lock` at the workspace root: commit and BLAKE3 content hash per package | CI runs `blood pkg fetch`, which checks both, then every other Blood command with `--frozen` |
 | Lean | `leanprover/lean4:v4.37.0`, commit `8ace68f13a4e75a6379035dc8cb6366221ca8c1d` | `spec/lean-toolchain`; `spec/` declares no Lake dependency | `lean.core_only`; axiom gate ([RFC-0015](RFC-0015-lean-spec-architecture-and-proofs.md)) |
 | Node.js | 24.x LTS | CI workflow; `engines` field of `site/package.json` | CI fails if `node --version` is not 24.x |
 | Python | 3.11 or later, standard library only, run in isolated mode | Header of `vectors/shrincs/generate.py` | Used only to regenerate SHRINCS vectors from the pinned reference script; not needed to build or test |

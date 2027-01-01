@@ -1,6 +1,0 @@
-Package {
-    name: "sanguine.site"
-    version: "0.1.0"
-    entry: "sanguine.site.main"
-    caps: [.Fs, .Stdio, .Env]
-}

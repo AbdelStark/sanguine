@@ -1,0 +1,27 @@
+namespace sanguine.examples
+
+/// Opens a ciphertext that came over a network. The two constructors check the bytes, and nothing else accepts them.
+/// A ciphertext of the right length that is not for this key gives a secret that nobody else has, and no error.
+pub fn open_from_wire(secret_key: [u8], ciphertext: [u8]) -> sanguine.pulse.SharedSecret
+    needs { sanguine.assay.Assay } fails { sanguine.assay.Rejected, sanguine.Fault } {
+    let secret = sanguine.pulse.SecretKey.from_bytes<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlKem>>(secret_key)?
+    defer { sanguine.pulse.SecretKey.retire(move secret) }
+    let sealed = sanguine.pulse.Ciphertext.from_bytes<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlKem>>(ciphertext)?
+    sanguine.pulse.absorb(secret, sealed)?
+}
+
+/// Sends a key and a ciphertext as bytes, as two programs would. `true` if both ends hold the same secret.
+pub fn over_the_wire() -> bool
+    needs { sanguine.marrow.Marrow, sanguine.assay.Assay } fails { sanguine.marrow.Error, sanguine.Fault, sanguine.assay.Rejected } {
+    let (secret, public) = sanguine.marrow.keygen<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlKem>>()?
+    defer { sanguine.pulse.SecretKey.retire(move secret) }
+
+    // The sender gets the public key as bytes and checks it. This is the modulus check of FIPS 203.
+    let received = sanguine.pulse.PublicKey.from_bytes<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlKem>>(sanguine.pulse.PublicKey.as_bytes(public))?
+    let (ciphertext, sent) = sanguine.pulse.transfuse(received)?
+    defer { sanguine.pulse.SharedSecret.retire(move sent) }
+
+    let opened = open_from_wire(sanguine.pulse.SecretKey.expose(secret), sanguine.pulse.Ciphertext.as_bytes(ciphertext))?
+    defer { sanguine.pulse.SharedSecret.retire(move opened) }
+    sanguine.dialysis.ct_eq(sanguine.pulse.SharedSecret.expose(opened), sanguine.pulse.SharedSecret.expose(sent)) == 1u8
+}

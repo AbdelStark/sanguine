@@ -1,0 +1,24 @@
+namespace sanguine.examples
+
+/// What one round of signing looked like.
+@derive(Copy, Eq, Show)
+pub struct Signed { pub public_key: u64, pub signature: u64, pub valid: bool, pub altered: bool }
+
+/// Signs a message and checks it, then checks the signature against another message. The profile is a type argument:
+/// the same function signs with lattices or with hashes.
+pub fn sign_and_verify<P: sanguine.pulse.Encoding + sanguine.pulse.Scheme + sanguine.clot.SigProfile + sanguine.clot.VerifyProfile>(message: [u8]) -> Signed
+    needs { sanguine.marrow.Marrow, sanguine.assay.Assay } fails { sanguine.marrow.Error, sanguine.Fault, sanguine.assay.Rejected } {
+    let (secret, public) = sanguine.marrow.keygen<P>()?
+    defer { sanguine.pulse.SecretKey.retire(move secret) }
+
+    // The context keeps the signatures of two applications apart. Both sides must name the same one.
+    let context = sanguine.clot.Context.from_bytes(b"example/v1")?
+    let signature = sanguine.clot.seal(secret, message, context)?
+
+    Signed {
+        public_key: sanguine.pulse.PublicKey.as_bytes(public).len()
+        signature: sanguine.clot.Signature.as_bytes(signature).len()
+        valid: sanguine.clot.verify(public, message, context, signature)
+        altered: sanguine.clot.verify(public, b"another message", context, signature)
+    }
+}
