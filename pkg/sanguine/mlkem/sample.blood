@@ -7,6 +7,10 @@ namespace sanguine.mlkem.derand
 pub fn sample_ntt(seed: [u8], mut a_hat: [u16]) fails { sanguine.Fault } { sample_ntt_core(seed, mut a_hat, sanguine.mlkem.MLKEM_SAMPLE_NTT_MAX_BYTES)? }
 
 // A test can lower the limit. No public function can.
+// 1 if `x`, which has 12 bits, is below 3329 and 0 otherwise.
+@inline
+priv fn below_q(x: u16) -> u64 { (((x.to_u32() + 767) >> 12) ^ 1).to_u64() }
+
 priv fn sample_ntt_core(seed: [u8], mut a_hat: [u16], limit: u64) fails { sanguine.Fault } requires seed.len() == 34 && a_hat.len() == 256 {
     let xof = sanguine.hash.Shake128.new()
     sanguine.hash.Shake128.absorb(mut xof, seed)
@@ -21,13 +25,13 @@ priv fn sample_ntt_core(seed: [u8], mut a_hat: [u16], limit: u64) fails { sangui
         let (a, b, c) = (block[at].to_u16(), block[at + 1].to_u16(), block[at + 2].to_u16())
         let d1 = a | ((b & 15) << 8)
         let d2 = (b >> 4) | (c << 4)
-        if d1 < 3329 {
-            a_hat[n] = d1
-            n = n + 1
-        }
-        if d2 < 3329 && n < 256 {
+        // A rejected value stays at `n` until the next one replaces it. One in five is rejected, so a branch on it would
+        // cost more than the store.
+        a_hat[n] = d1
+        n = n + below_q(d1)
+        if n < 256 {
             a_hat[n] = d2
-            n = n + 1
+            n = n + below_q(d2)
         }
         at = at + 3
         used = used + 3
@@ -56,20 +60,19 @@ priv fn expand_matrix_core(k: u64, rho: [u8], mut a_hat: [u16], limit: u64) fail
 /// FIPS 203 Algorithm 8, SamplePolyCBD: each coefficient is the sum of `eta` bits less the sum of the next `eta` bits.
 /// The bytes are secret.
 pub fn sample_cbd(eta: u64, bytes: [u8], mut f: [u16]) requires (eta == 2 || eta == 3) && bytes.len() == 64 * eta && f.len() == 256 {
-    let (acc, bits, at) = (0u64, 0u64, 0u64)
-    for i in 0..256 {
-        while bits < 2 * eta {
-            acc = acc | (bytes[at].to_u64() << bits)
-            bits = bits + 8
-            at = at + 1
+    // Four coefficients take `eta` bytes. The sums of all four are made at once: `ones` has the lowest bit of each group
+    // of `eta` bits, and a group holds its sum, which is at most `eta`.
+    let width = eta.to_u32()
+    let ones = if eta == 2 { 0x5555u32 } else { 0x249249u32 }
+    let group = (1u32 << width) - 1
+    for i in 0u64..64 {
+        let t = 0u32
+        for j in 0..eta { t = t | (bytes[eta * i + j].to_u32() << (8 * j).to_u32()) }
+        let sums = (t & ones) + ((t >> 1) & ones)
+        if eta == 3 { sums = sums + ((t >> 2) & ones) }
+        for j in 0u64..4 {
+            let pair = sums >> (2 * width * j.to_u32())
+            f[4 * i + j] = sanguine.ntt.reduce_3329((pair & group) + 3329 - ((pair >> width) & group))
         }
-        let (x, y) = (0u64, 0u64)
-        for j in 0..eta {
-            x = x + ((acc >> j) & 1)
-            y = y + ((acc >> (eta + j)) & 1)
-        }
-        f[i] = sanguine.ntt.reduce_3329((x + 3329 - y).to_u32())
-        acc = acc >> (2 * eta)
-        bits = bits - 2 * eta
     }
 }

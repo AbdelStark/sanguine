@@ -1,0 +1,51 @@
+namespace sanguine.ntt
+
+test "ntt.shoup_tables: each quotient is the one of its root, and so are the two of the last steps" {
+    for i in 0..128 { assert SHOUP_3329[i].to_u32() == (ZETAS_3329[i].to_u32() << 16) / 3329 }
+    for i in 0..256 { assert SHOUP_8380417[i].to_u64() == (ZETAS_8380417[i].to_u64() << 32) / 8380417 }
+    assert (3303u64 << 16) / 3329 == 65024 && (8347681u64 << 32) / 8380417 == 4278190082
+}
+
+test "ntt.reduce.wide_3329: the residue of every argument below 2^25" {
+    let wrong = 0u64
+    for x in 0u32..33554432 { if reduce_wide_3329(x) != x % 3329 { wrong = wrong + 1 } }
+    assert wrong == 0
+}
+
+test "ntt.shoup.exhaustive_3329: every root times every 16-bit value is right and below 2q" {
+    let wrong = 0u64
+    for i in 0..128 {
+        let (zeta, quotient) = (ZETAS_3329[i].to_u32(), SHOUP_3329[i].to_u32())
+        for b in 0u32..65536 {
+            let r = shoup_3329(zeta, quotient, b.to_u16()).to_u32()
+            if r >= 6658 || r % 3329 != zeta * b % 3329 { wrong = wrong + 1 }
+        }
+    }
+    assert wrong == 0
+}
+
+test "ntt.shoup.8380417: every root times values of all sizes is right and below 2q" {
+    let r = std.rand.seeded(41)
+    for i in 0..256 {
+        let (zeta, quotient) = (ZETAS_8380417[i].to_u32(), SHOUP_8380417[i])
+        let values: Vec<u32> = [0, 1, 8380416, 8380417, 16760834, 2145386752, 4294967295]
+        for bits in 1u64..33 { values.push((r.next() >> (64 - bits)).to_u32()) }
+        for b in values {
+            let x = shoup_8380417(zeta, quotient, b)
+            assert x < 16760834 && x.to_u64() % 8380417 == zeta.to_u64() * b.to_u64() % 8380417
+        }
+    }
+}
+
+// The bound of the last inverse layer is the tightest of both rings. These inputs reach it: equal coefficients make
+// every sum as large as it can be.
+test "ntt.bounds: the largest coefficients stay inside the integer types in both directions" {
+    let (f, w) = ([3328u16; 256], [8380416i32; 256])
+    let (f_out, w_out) = (f, w)
+    inverse_3329(mut f_out)
+    inverse_8380417(mut w_out)
+    assert is_canonical_3329(f_out) && is_canonical_8380417(w_out)
+    forward_3329(mut f_out)
+    forward_8380417(mut w_out)
+    assert f_out == f && w_out == w
+}

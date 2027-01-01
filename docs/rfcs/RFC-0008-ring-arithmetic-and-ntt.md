@@ -145,7 +145,7 @@ lemmas were compiled as published with Lean 4.37.0.
 | RA-4 | Reduction bound. Under NTT-CANON every argument of `reduce_*` inside the namespace is below the bound of its `requires` clause | Lean lemmas below; the clause itself in every test |
 | RA-5 | Tables from the model. `zetas.blood` holds the output of `sanguine-spec zetas` and nothing else | `ntt.zeta_tables` |
 | RA-6 | No allocation (MEM-1), no capability clause (LAY-2), no dependency on another namespace of the library | `ntt.zero_alloc`; signatures and layering gates |
-| RA-7 | Wrapping is confined to `reduce_3329`, `quotient_3329` and the private `csub_8380417`, which carry `@overflow(wrap)`; every other function uses checked arithmetic (NT-2) | Review (rule SR-4 of [RFC-0001](RFC-0001-toolchain-and-language-mapping.md)) |
+| RA-7 | Wrapping is confined to the reduction helpers, the block functions, the products and the last loop of `forward_8380417`, which carry `@overflow(wrap)`. The bounds in [Transforms](#transforms) say why no coefficient wraps. Every other function uses checked arithmetic (NT-2) | Review (rule SR-4 of [RFC-0001](RFC-0001-toolchain-and-language-mapping.md)) |
 
 A kernel does not check NTT-CANON on its inputs. Given a non-canonical coefficient the result is
 unspecified and the call may trap on a `requires` clause. Callers inside the library produce
@@ -221,90 +221,69 @@ theorems the axiom gate audits. The lemmas are about natural numbers; that the B
 compute the same naturals follows from the absence of overflow (`5039 x < 2^37`,
 `8396807 * (x >> 22) < 2^48`, `t * q <= x`) and is checked exhaustively for `q = 3329`.
 
-Sums and differences use the same functions: `a + b` and `a + q - b` are below `2q`, far inside
-both bounds. The private helpers are:
+A scalar call evaluates its `requires` clause and uses a 64-bit product. The first benchmarks showed
+that this dominated the transforms, so the kernels use private helpers without clauses. Every
+product in them fits 32 bits for `q = 3329`, which lets a compiler use vector lanes.
 
-```blood
-@inline priv fn mul_3329(a: u16, b: u16) -> u16 { reduce_3329(a.to_u32() * b.to_u32()) }
-@inline priv fn add_3329(a: u16, b: u16) -> u16 { reduce_3329(a.to_u32() + b.to_u32()) }
-@inline priv fn sub_3329(a: u16, b: u16) -> u16 { reduce_3329(a.to_u32() + 3329u32 - b.to_u32()) }
-```
+| Helper | Input | Result |
+|---|---|---|
+| `csub_3329`, `csub_32_8380417` | `x < 2q` | The canonical residue: one masked subtraction |
+| `shoup_3329(zeta, quotient, b)` | Any `b < 2^16`; `quotient = floor(zeta * 2^16 / q)` | `zeta * b - floor(quotient * b / 2^16) * q`, which is congruent to `zeta * b` and below `2q` |
+| `shoup_8380417(zeta, quotient, b)` | Any `b < 2^32`; `quotient = floor(zeta * 2^32 / q)` | The same with `2^32` |
+| `reduce_wide_3329` | `x < 2^25`, a sum of two products | The canonical residue, from the estimate `((x >> 11) * 161270) >> 18` |
 
-and the same three for `q = 8380417` over `u64` intermediates.
-
-RISK: each scalar call evaluates its `requires` clause, and the cost of that in the inner loop is
-unmeasured. Resolution: the benchmark cases `ntt.3329.forward` and `ntt.8380417.forward`
-([RFC-0019](RFC-0019-benchmark-harness-and-schema.md)) report it in M2. If it dominates, the range
-clauses move from the scalar functions to private unchecked twins used only inside the kernels,
-as an optimisation that changes no output.
+The bound of Shoup's method: with `w = 2^16` or `2^32`, `quotient > zeta * w / q - 1`, so
+`quotient * b / w > zeta * b / q - b / w > zeta * b / q - 1`. Rounding down loses less than one
+more, so the estimate is the quotient or one less. These arguments are on paper, not in Lean. For
+`q = 3329` two tests cover every input of both helpers: `ntt.shoup.exhaustive_3329` and
+`ntt.reduce.wide_3329`. `quotients.blood` holds the quotients of both tables, and
+`ntt.shoup_tables` computes them again.
 
 ### Transforms
 
+The layers, the order of the roots and the final scale are those of FIPS 203 Algorithms 9 and 10
+and FIPS 204 Algorithms 41 and 42. One private function per direction does one block of a layer:
+
 ```blood
-/// FIPS 203 Algorithm 9.
-pub fn forward_3329(mut f: [u16]) requires f.len() == 256 {
-    let i: u64 = 1
-    let len: u64 = 128
-    while len >= 2 {
-        let start: u64 = 0
-        while start < 256 {
-            let zeta = ZETAS_3329[i]
-            i = i + 1
-            for j in start..(start + len) {
-                let t = mul_3329(zeta, f[j + len])
-                f[j + len] = sub_3329(f[j], t)
-                f[j] = add_3329(f[j], t)
-            }
-            start = start + (len << 1u64)
-        }
-        len = len >> 1u64
+@overflow(wrap)
+priv fn forward_block_3329(mut f: [u16], half: u64, zeta: u32, quotient: u32) requires half <= 128 && f.len() == 2 * half {
+    for j in 0..half {
+        let (a, t) = (f[j], shoup_3329(zeta, quotient, f[j + half]))
+        f[j + half] = a + 6658u16 - t
+        f[j] = a + t
     }
 }
 
-/// FIPS 203 Algorithm 10.
-pub fn inverse_3329(mut f: [u16]) requires f.len() == 256 {
-    let i: u64 = 127
-    let len: u64 = 2
-    while len <= 128 {
-        let start: u64 = 0
-        while start < 256 {
-            let zeta = ZETAS_3329[i]
-            i = i - 1
-            for j in start..(start + len) {
-                let t = f[j]
-                f[j] = add_3329(t, f[j + len])
-                f[j + len] = mul_3329(zeta, sub_3329(f[j + len], t))
-            }
-            start = start + (len << 1u64)
-        }
-        len = len << 1u64
-    }
-    for j in 0..256 { f[j] = mul_3329(f[j], 3303u16) }
-}
-
-/// FIPS 203 Algorithms 11 and 12. Pairs 2i and 2i + 1 use the roots +z and -z.
-pub fn multiply_ntts_3329(mut h: [u16], a: [u16], b: [u16]) requires h.len() == 256 && a.len() == 256 && b.len() == 256 {
-    for i in 0..64 {
-        let z = ZETAS_3329[64 + i]
-        let k = i << 2u64
-        h[k] = add_3329(mul_3329(a[k], b[k]), mul_3329(mul_3329(a[k + 1], b[k + 1]), z))
-        h[k + 1] = add_3329(mul_3329(a[k], b[k + 1]), mul_3329(a[k + 1], b[k]))
-        h[k + 2] = sub_3329(mul_3329(a[k + 2], b[k + 2]), mul_3329(mul_3329(a[k + 3], b[k + 3]), z))
-        h[k + 3] = add_3329(mul_3329(a[k + 2], b[k + 3]), mul_3329(a[k + 3], b[k + 2]))
+@overflow(wrap)
+priv fn inverse_block_3329(mut f: [u16], half: u64, zeta: u32, quotient: u32, bound: u16) requires half <= 128 && f.len() == 2 * half {
+    for j in 0..half {
+        let (a, b) = (f[j], f[j + half])
+        f[j] = a + b
+        f[j + half] = shoup_3329(zeta, quotient, b + bound - a)
     }
 }
 ```
 
-The loops follow the algorithms of the standards line for line, so that a reviewer can compare
-them directly. The kernels for `q = 8380417` have the same shape with these differences:
+Between two layers the coefficients are residues that are not canonical. Their bounds are:
+
+| Kernel | Growth | Largest value | Fits |
+|---|---|---|---|
+| `forward_3329` | Below `2q` more in each of 7 layers | `15q = 49935` | `u16` |
+| `inverse_3329` | Doubles in each layer. Canonical again after 4 layers, then 3 more | `16q = 53264` | `u16` |
+| `forward_8380417` | Below `2q` more in each of 8 layers | `17q` | `i32` |
+| `inverse_8380417` | Doubles in each of 8 layers | `256q = 2145386752` | `i32`, below `2^31` |
+
+The last step of each kernel makes every coefficient canonical, so NTT-CANON holds at the
+interface and at each trace point. `ntt.bounds` runs the inputs that reach the largest sums.
 
 | | `forward_8380417` (Algorithm 41) | `inverse_8380417` (Algorithm 42) |
 |---|---|---|
-| Table index `m` | Starts at 0, incremented before each read | Starts at 256, decremented before each read |
-| Multiplier | `ZETAS_8380417[m]` | Its negation, computed as `0 - ZETAS_8380417[m]` in the ring |
-| `len` | 128 down to 1 | 1 up to 128 |
-| Butterfly | As Algorithm 9 | `w[j + len]` becomes `z * (t - w[j + len])` |
-| Final step | none | Multiply every coefficient by `8347681` |
+| Table index `m` | 1 up to 255 | 255 down to 1 |
+| Butterfly | As Algorithm 9 | The upper half becomes `-zeta * (a - b)`, computed as `zeta * (b + bound - a)` |
+| Final step | One reduction | Multiply every coefficient by `8347681` |
+
+`multiply_ntts_3329` adds the two products of a coefficient before the one reduction of their sum,
+which is below `2q^2 < 2^25`.
 
 Entry 0 of either table is read by no kernel. The multipliers `γ` of FIPS 203 Algorithm 11 are
 not stored: for pair `2i` the multiplier is `ZETAS_3329[64 + i]` and for pair `2i + 1` its
@@ -424,8 +403,8 @@ technique beside the one used for `q = 3329`. One lemma shape covers both moduli
 
 ## Drawbacks
 
-- About three reductions per butterfly, each with a 64-bit multiplication. Reference code with
-  Montgomery form and lazy reduction does one.
+- The bounds of the layers are an argument that a reader has to follow, and a wrong one would wrap
+  without a trap. `ntt.bounds`, the exhaustive tests and the replay of records are the checks.
 - No lazy accumulation: an inner product of `k` terms reduces after every addition.
 - Window lengths are checked at run time, not by types.
 - Two near-identical sets of kernels.
@@ -456,6 +435,11 @@ of [RFC-0022](RFC-0022-versioning-licensing-and-release-policy.md#stability-tier
 | Test | Input | Expected |
 |---|---|---|
 | `ntt.reduce.exhaustive_3329` | Every `x` in `[0, 2^24)` | `reduce_3329(x) == x % 3329` and `quotient_3329(x) == x / 3329`, computed in the test |
+| `ntt.reduce.wide_3329` | Every `x` in `[0, 2^25)` | `reduce_wide_3329(x) == x % 3329` |
+| `ntt.shoup.exhaustive_3329` | Every root of the table times every 16-bit value | Congruent to the product and below `2q` |
+| `ntt.shoup.8380417` | Every root times the edges of the ranges and values of 1 to 32 bits | The same |
+| `ntt.shoup_tables` | `quotients.blood` | Each entry is the quotient of its root |
+| `ntt.bounds` | All `q - 1`, inverse and then forward | Canonical outputs; the input is restored |
 | `ntt.reduce.edges_8380417` | `0`, `1`, `q - 1`, `q`, `2q - 1`, `(q - 1)^2`, `2^46 - 1`; and `kq - 1`, `kq`, `kq + 1` for `k` = 1,021, 2,042 and so on below 8,396,807 | Equal to `x % 8380417` |
 | `ntt.center.round_trip` | `x` in `-4190208`, `-1000` to `1000`, `4190208` | `center_8380417(residue_8380417(x)) == x`; `residue_8380417(-1) == 8380416`; `center_8380417(4190209) == -4190208` |
 | `ntt.roundtrip.3329`, `ntt.roundtrip.8380417` | All-zero; all `q - 1`; each of the 256 polynomials with a single coefficient 1; 1,000 random canonical polynomials, fixed seed | `inverse(forward(f)) == f` |

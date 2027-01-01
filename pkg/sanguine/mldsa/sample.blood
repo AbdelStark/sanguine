@@ -102,11 +102,13 @@ priv fn expand_a_core(params: sanguine.mldsa.Params, rho: [u8], mut a_hat: [i32]
     }
 }
 
-// FIPS 204 Algorithm 15, as a residue. `b` is below 16. The branch on the rejection is that of the standard.
-priv fn coeff_from_half_byte(eta: u64, b: u32) -> Option<i32> {
-    // `(13 * b) >> 6` is `b / 5` for `b` below 15.
-    if eta == 2 { return if b < 15 { .Some(sanguine.ntt.residue_8380417(2 - (b - 5 * ((13 * b) >> 6)).to_i32())) } else { .None } }
-    if b < 9 { .Some(sanguine.ntt.residue_8380417(4 - b.to_i32())) } else { .None }
+// FIPS 204 Algorithm 15, as a residue, and 1 if it is a coefficient or 0 for a rejection. `b` is below 16. The residue
+// of a rejected `b` has no meaning.
+@inline
+priv fn coeff_from_half_byte(eta: u64, b: u32) -> (i32, u64) {
+    // `(13 * b) >> 6` is `b / 5` for `b` below 16.
+    if eta == 2 { return (sanguine.ntt.residue_8380417(2 - (b - 5 * ((13 * b) >> 6)).to_i32()), (((b + 17) >> 5) ^ 1).to_u64()) }
+    (sanguine.ntt.residue_8380417(4 - b.to_i32()), (((b + 23) >> 5) ^ 1).to_u64())
 }
 
 // FIPS 204 Algorithm 31, RejBoundedPoly, for the seed `rho_prime || counter`, which is secret. The counter has two
@@ -123,13 +125,14 @@ priv fn rej_bounded_poly(eta: u64, rho_prime: [u8], counter: u64, mut a: [i32], 
             at = 0
         }
         let z = block[at].to_u32()
-        if coeff_from_half_byte(eta, z & 15) is .Some(x) {
-            a[n] = x
-            n = n + 1
-        }
-        if n < 256 && coeff_from_half_byte(eta, z >> 4) is .Some(x) {
-            a[n] = x
-            n = n + 1
+        // A rejected value stays at `n` until the next one replaces it, so no branch depends on the rejection.
+        let (low, accept_low) = coeff_from_half_byte(eta, z & 15)
+        a[n] = low
+        n = n + accept_low
+        if n < 256 {
+            let (high, accept_high) = coeff_from_half_byte(eta, z >> 4)
+            a[n] = high
+            n = n + accept_high
         }
         at = at + 1
         used = used + 1

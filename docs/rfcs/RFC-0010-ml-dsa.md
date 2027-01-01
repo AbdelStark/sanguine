@@ -357,7 +357,7 @@ multiply-and-shift, or values stored in `Params`.
 | `power2round` | `t` | Shifts and masks. |
 | Norm checks | `z`, `r0`, `c t0` | Scan all coefficients; combine with masks; one branch on the aggregate of each check. |
 | `bit_pack`, `bit_unpack`, `sk_decode` | `s1`, `s2`, `t0`, `y`, `z` | Shifts and masks; no table. |
-| `coeff_from_half_byte` | sampler output for `s1`, `s2` | The reduction modulo 5 for `eta = 2` is a multiply-and-shift. |
+| `coeff_from_half_byte` | sampler output for `s1`, `s2` | The reduction modulo 5 for `eta = 2` is a multiply-and-shift. The acceptance is a number that advances the index, not a branch. |
 | Sums, products, reductions | all secret polynomials | Barrett multiply-and-shift from RFC-0008; centring by masked subtraction (MD-1). |
 
 By design of FIPS 204 and therefore unchanged (CT-5): the number of signing iterations depends on

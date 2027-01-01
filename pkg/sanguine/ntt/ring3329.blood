@@ -26,21 +26,32 @@ pub fn quotient_3329(x: u32) -> u32 requires x < 16777216u32 {
     t + 1u32 - (d >> 31u32)
 }
 
+// `x mod 3329` for `x < 2 * 3329`: one masked subtraction.
 @inline
-priv fn mul_3329(a: u16, b: u16) -> u16 { reduce_3329(a.to_u32() * b.to_u32()) }
+@overflow(wrap)
+priv fn csub_3329(x: u32) -> u16 {
+    let d = x - 3329u32
+    (d + (3329u32 & (0u32 - (d >> 31u32)))).to_u16()
+}
 
+// Canonical residue of a sum of two products: `x < 2^25`. 161270 is floor(2^29 / 3329), and every product fits 32 bits.
+// The estimate of the quotient is exact or one too small for every such `x` (test `ntt.reduce.wide_3329`).
 @inline
-priv fn add_3329(a: u16, b: u16) -> u16 { reduce_3329(a.to_u32() + b.to_u32()) }
+@overflow(wrap)
+priv fn reduce_wide_3329(x: u32) -> u32 { csub_3329(x - (((x >> 11u32) * 161270u32) >> 18u32) * 3329u32).to_u32() }
 
+// `zeta * b` modulo 3329 for any `b`, where `quotient` is `floor(zeta * 2^16 / 3329)`. The result is below `2 * 3329`:
+// the estimate of the true quotient is at most one too small, since `b < 2^16`. Shoup's method.
 @inline
-priv fn sub_3329(a: u16, b: u16) -> u16 { reduce_3329(a.to_u32() + 3329u32 - b.to_u32()) }
+@overflow(wrap)
+priv fn shoup_3329(zeta: u32, quotient: u32, b: u16) -> u16 { (zeta * b.to_u32() - ((quotient * b.to_u32()) >> 16u32) * 3329u32).to_u16() }
 
 pub fn add_assign_3329(mut acc: [u16], a: [u16]) requires acc.len() == 256 && a.len() == 256 {
-    for i in 0..256 { acc[i] = add_3329(acc[i], a[i]) }
+    for i in 0..256 { acc[i] = csub_3329(acc[i].to_u32() + a[i].to_u32()) }
 }
 
 pub fn sub_assign_3329(mut acc: [u16], a: [u16]) requires acc.len() == 256 && a.len() == 256 {
-    for i in 0..256 { acc[i] = sub_3329(acc[i], a[i]) }
+    for i in 0..256 { acc[i] = csub_3329(acc[i].to_u32() + 3329 - a[i].to_u32()) }
 }
 
 // For coefficients from outside the library, which are public. It reads every element.
@@ -50,55 +61,84 @@ pub fn is_canonical_3329(f: [u16]) -> bool {
     outside == 0
 }
 
-// FIPS 203 Algorithm 9.
+// The multiplications in the loops are by a fixed factor `zeta` with its quotient (see `shoup_3329`), so every
+// intermediate value fits 16 bits without a reduction in each step.
+
+// One block of a layer of the forward transform. An output is less than `2 * 3329` above the larger input.
+@overflow(wrap)
+priv fn forward_block_3329(mut f: [u16], half: u64, zeta: u32, quotient: u32) requires half <= 128 && f.len() == 2 * half {
+    for j in 0..half {
+        let (a, t) = (f[j], shoup_3329(zeta, quotient, f[j + half]))
+        f[j + half] = a + 6658u16 - t
+        f[j] = a + t
+    }
+}
+
+// One block of a layer of the inverse transform, for inputs of at most `bound`. A sum is at most `2 * bound`, and a
+// product is below `2 * 3329`.
+@overflow(wrap)
+priv fn inverse_block_3329(mut f: [u16], half: u64, zeta: u32, quotient: u32, bound: u16) requires half <= 128 && f.len() == 2 * half {
+    for j in 0..half {
+        let (a, b) = (f[j], f[j + half])
+        f[j] = a + b
+        f[j + half] = shoup_3329(zeta, quotient, b + bound - a)
+    }
+}
+
+priv fn canonical_3329(mut f: [u16]) requires f.len() == 256 {
+    for j in 0..256 { f[j] = reduce_wide_3329(f[j].to_u32()).to_u16() }
+}
+
+// FIPS 203 Algorithm 9. The coefficients grow by less than `2 * 3329` in each of the 7 layers, so they stay below
+// `15 * 3329 = 49935`, and one reduction at the end is enough.
 pub fn forward_3329(mut f: [u16]) requires f.len() == 256 {
-    let i = 1u64
-    let len = 128u64
-    while len >= 2 {
+    let (i, half) = (1u64, 128u64)
+    while half >= 2 {
         let start = 0u64
         while start < 256 {
-            let zeta = ZETAS_3329[i]
+            forward_block_3329(mut f[start..start + 2 * half], half, ZETAS_3329[i].to_u32(), SHOUP_3329[i].to_u32())
             i = i + 1
-            for j in start..start + len {
-                let t = mul_3329(zeta, f[j + len])
-                f[j + len] = sub_3329(f[j], t)
-                f[j] = add_3329(f[j], t)
-            }
-            start = start + (len << 1)
+            start = start + 2 * half
         }
-        len = len >> 1
+        half = half >> 1
     }
+    canonical_3329(mut f)
 }
 
-// FIPS 203 Algorithm 10. 3303 is the inverse of 128.
+// FIPS 203 Algorithm 10. The bound doubles in each layer: it reaches `16 * 3329 = 53264` after four layers. The
+// coefficients are canonical again there, and the last three layers stay below `8 * 3329`.
 pub fn inverse_3329(mut f: [u16]) requires f.len() == 256 {
-    let i = 127u64
-    let len = 2u64
-    while len <= 128 {
+    let (i, half, bound) = (127u64, 2u64, 3329u16)
+    while half <= 128 {
+        if half == 32 {
+            canonical_3329(mut f)
+            bound = 3329
+        }
         let start = 0u64
         while start < 256 {
-            let zeta = ZETAS_3329[i]
+            inverse_block_3329(mut f[start..start + 2 * half], half, ZETAS_3329[i].to_u32(), SHOUP_3329[i].to_u32(), bound)
             i = i - 1
-            for j in start..start + len {
-                let t = f[j]
-                f[j] = add_3329(t, f[j + len])
-                f[j + len] = mul_3329(zeta, sub_3329(f[j + len], t))
-            }
-            start = start + (len << 1)
+            start = start + 2 * half
         }
-        len = len << 1
+        half = half << 1
+        bound = bound << 1
     }
-    for j in 0..256 { f[j] = mul_3329(f[j], 3303u16) }
+    // 3303 is the inverse of 128, and 65024 is its quotient.
+    for j in 0..256 { f[j] = csub_3329(shoup_3329(3303, 65024, f[j]).to_u32()) }
 }
 
-// FIPS 203 Algorithms 11 and 12. The pairs 2i and 2i + 1 use the roots z and -z.
+// FIPS 203 Algorithms 11 and 12. The pairs 2i and 2i + 1 use the roots z and -z. Every sum is below `2 * 3329^2`,
+// which is less than `2^25`.
+@overflow(wrap)
 pub fn multiply_ntts_3329(mut h: [u16], a: [u16], b: [u16]) requires h.len() == 256 && a.len() == 256 && b.len() == 256 {
     for i in 0u64..64 {
-        let z = ZETAS_3329[64 + i]
+        let z = ZETAS_3329[64 + i].to_u32()
         let k = i << 2
-        h[k] = add_3329(mul_3329(a[k], b[k]), mul_3329(mul_3329(a[k + 1], b[k + 1]), z))
-        h[k + 1] = add_3329(mul_3329(a[k], b[k + 1]), mul_3329(a[k + 1], b[k]))
-        h[k + 2] = sub_3329(mul_3329(a[k + 2], b[k + 2]), mul_3329(mul_3329(a[k + 3], b[k + 3]), z))
-        h[k + 3] = add_3329(mul_3329(a[k + 2], b[k + 3]), mul_3329(a[k + 3], b[k + 2]))
+        let (a0, a1, a2, a3) = (a[k].to_u32(), a[k + 1].to_u32(), a[k + 2].to_u32(), a[k + 3].to_u32())
+        let (b0, b1, b2, b3) = (b[k].to_u32(), b[k + 1].to_u32(), b[k + 2].to_u32(), b[k + 3].to_u32())
+        h[k] = reduce_wide_3329(a0 * b0 + reduce_wide_3329(a1 * b1) * z).to_u16()
+        h[k + 1] = reduce_wide_3329(a0 * b1 + a1 * b0).to_u16()
+        h[k + 2] = reduce_wide_3329(a2 * b2 + reduce_wide_3329(a3 * b3) * (3329 - z)).to_u16()
+        h[k + 3] = reduce_wide_3329(a2 * b3 + a3 * b2).to_u16()
     }
 }

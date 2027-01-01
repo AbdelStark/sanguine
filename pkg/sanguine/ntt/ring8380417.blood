@@ -22,30 +22,37 @@ pub fn reduce_8380417(x: u64) -> i32 requires x < 70368744177664u64 {
 }
 
 // Canonical residue of a signed integer in (-q, q).
+@inline
 pub fn residue_8380417(x: i32) -> i32 requires x > -8380417i32 && x < 8380417i32 {
     x + (8380417i32 & (x >> 31i32))
 }
 
 // The representative of a canonical residue in [-(q-1)/2, (q-1)/2].
+@inline
 pub fn center_8380417(a: i32) -> i32 requires a >= 0i32 && a < 8380417i32 {
     a - (8380417i32 & ((4190208i32 - a) >> 31i32))
 }
 
+// `x mod 8380417` for `x < 2 * 8380417`: one masked subtraction.
 @inline
-priv fn mul_8380417(a: i32, b: i32) -> i32 { reduce_8380417(a.to_u64() * b.to_u64()) }
+@overflow(wrap)
+priv fn csub_32_8380417(x: u32) -> i32 {
+    let d = x - 8380417u32
+    (d + (8380417u32 & (0u32 - (d >> 31u32)))).to_i32()
+}
 
+// `zeta * b` modulo 8380417 for any `b`, where `quotient` is `floor(zeta * 2^32 / 8380417)`. The result is below
+// `2 * 8380417`: the estimate of the true quotient is at most one too small, since `b < 2^32`. Shoup's method.
 @inline
-priv fn add_8380417(a: i32, b: i32) -> i32 { reduce_8380417(a.to_u64() + b.to_u64()) }
-
-@inline
-priv fn sub_8380417(a: i32, b: i32) -> i32 { reduce_8380417(a.to_u64() + 8380417u64 - b.to_u64()) }
+@overflow(wrap)
+priv fn shoup_8380417(zeta: u32, quotient: u32, b: u32) -> u32 { zeta * b - ((quotient.to_u64() * b.to_u64()) >> 32u64).to_u32() * 8380417u32 }
 
 pub fn add_assign_8380417(mut acc: [i32], a: [i32]) requires acc.len() == 256 && a.len() == 256 {
-    for i in 0..256 { acc[i] = add_8380417(acc[i], a[i]) }
+    for i in 0..256 { acc[i] = csub_32_8380417((acc[i] + a[i]).to_u32()) }
 }
 
 pub fn sub_assign_8380417(mut acc: [i32], a: [i32]) requires acc.len() == 256 && a.len() == 256 {
-    for i in 0..256 { acc[i] = sub_8380417(acc[i], a[i]) }
+    for i in 0..256 { acc[i] = residue_8380417(acc[i] - a[i]) }
 }
 
 // For coefficients from outside the library, which are public. It reads every element.
@@ -55,48 +62,70 @@ pub fn is_canonical_8380417(w: [i32]) -> bool {
     outside == 0
 }
 
-// FIPS 204 Algorithm 41.
-pub fn forward_8380417(mut w: [i32]) requires w.len() == 256 {
-    let m = 0u64
-    let len = 128u64
-    while len >= 1 {
-        let start = 0u64
-        while start < 256 {
-            m = m + 1
-            let z = ZETAS_8380417[m]
-            for j in start..start + len {
-                let t = mul_8380417(z, w[j + len])
-                w[j + len] = sub_8380417(w[j], t)
-                w[j] = add_8380417(w[j], t)
-            }
-            start = start + (len << 1)
-        }
-        len = len >> 1
+// One block of a layer of the forward transform. An output is less than `2 * 8380417` above the larger input.
+@overflow(wrap)
+priv fn forward_block_8380417(mut w: [i32], half: u64, zeta: u32, quotient: u32) requires half <= 128 && w.len() == 2 * half {
+    for j in 0..half {
+        let (a, t) = (w[j], shoup_8380417(zeta, quotient, w[j + half].to_u32()).to_i32())
+        w[j + half] = a + 16760834i32 - t
+        w[j] = a + t
     }
 }
 
-// FIPS 204 Algorithm 42. 8347681 is the inverse of 256.
-pub fn inverse_8380417(mut w: [i32]) requires w.len() == 256 {
-    let m = 256u64
-    let len = 1u64
-    while len < 256 {
+// One block of a layer of the inverse transform, for inputs of at most `bound`. The factor is `-zeta`, so the
+// difference is taken the other way round. A sum is at most `2 * bound`, and a product is below `2 * 8380417`.
+@overflow(wrap)
+priv fn inverse_block_8380417(mut w: [i32], half: u64, zeta: u32, quotient: u32, bound: i32) requires half <= 128 && w.len() == 2 * half {
+    for j in 0..half {
+        let (a, b) = (w[j], w[j + half])
+        w[j] = a + b
+        w[j + half] = shoup_8380417(zeta, quotient, (b + bound - a).to_u32()).to_i32()
+    }
+}
+
+// FIPS 204 Algorithm 41. The coefficients grow by less than `2 * 8380417` in each of the 8 layers, so they stay below
+// `17 * 8380417`, and one reduction at the end is enough.
+@overflow(wrap)
+pub fn forward_8380417(mut w: [i32]) requires w.len() == 256 {
+    let (m, half) = (1u64, 128u64)
+    while half >= 1 {
         let start = 0u64
         while start < 256 {
-            m = m - 1
-            let z = sub_8380417(0, ZETAS_8380417[m])
-            for j in start..start + len {
-                let t = w[j]
-                w[j] = add_8380417(t, w[j + len])
-                w[j + len] = mul_8380417(z, sub_8380417(t, w[j + len]))
-            }
-            start = start + (len << 1)
+            forward_block_8380417(mut w[start..start + 2 * half], half, ZETAS_8380417[m].to_u32(), SHOUP_8380417[m])
+            m = m + 1
+            start = start + 2 * half
         }
-        len = len << 1
+        half = half >> 1
     }
-    for j in 0..256 { w[j] = mul_8380417(w[j], 8347681) }
+    // `x >> 23` is the quotient or one less below `17 * 8380417`, since 8380417 is `2^23 - 8191`.
+    for j in 0..256 { w[j] = csub_32_8380417(w[j].to_u32() - (w[j].to_u32() >> 23u32) * 8380417u32) }
+}
+
+// FIPS 204 Algorithm 42. The bound doubles in each of the 8 layers. It reaches `256 * 8380417 = 2145386752`, which is
+// below `2^31`.
+pub fn inverse_8380417(mut w: [i32]) requires w.len() == 256 {
+    let (m, half, bound) = (255u64, 1u64, 8380417i32)
+    while half <= 128 {
+        let start = 0u64
+        while start < 256 {
+            inverse_block_8380417(mut w[start..start + 2 * half], half, ZETAS_8380417[m].to_u32(), SHOUP_8380417[m], bound)
+            m = m - 1
+            start = start + 2 * half
+        }
+        half = half << 1
+        if half <= 128 { bound = bound << 1 }
+    }
+    // 8347681 is the inverse of 256, and 4278190082 is its quotient.
+    for j in 0..256 { w[j] = csub_32_8380417(shoup_8380417(8347681, 4278190082, w[j].to_u32())) }
 }
 
 // The product in the transform domain, used by FIPS 204 Algorithms 44 to 48.
+@overflow(wrap)
 pub fn multiply_ntt_8380417(mut h: [i32], a: [i32], b: [i32]) requires h.len() == 256 && a.len() == 256 && b.len() == 256 {
-    for i in 0..256 { h[i] = mul_8380417(a[i], b[i]) }
+    for i in 0..256 {
+        // `reduce_8380417` with the factors and the remainder in 32 bits, which a compiler can put in vector lanes.
+        let x = a[i].to_u32().to_u64() * b[i].to_u32().to_u64()
+        let t = (((x >> 22u64).to_u32().to_u64() * 8396807u64) >> 24u64).to_u32()
+        h[i] = csub_32_8380417(x.to_u32() - t * 8380417u32)
+    }
 }
