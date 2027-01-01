@@ -1,34 +1,35 @@
 # Status
 
-As of 2026-12-30. If this page and the [issues](https://github.com/AbdelStark/sanguine/issues) differ, the issues are right.
+The code for version 0.1 is complete. The [releases](https://github.com/AbdelStark/sanguine/releases) show what has a tag, and the [issues](https://github.com/AbdelStark/sanguine/issues) show what is open.
 
-## Exists
+## What exists
 
 | Part | State |
 |---|---|
-| Specification | Complete: 11 sections and 22 design records |
-| Workspace and pins | Blood 0.0.27 and Lean 4.37.0, checked by script |
-| Gates | No unsafe code, specification lock, release metadata, axioms, and 14 programs that must not compile |
-| Hash functions in Blood | SHA-256, SHA-512, SHA3-256, SHA3-512, SHAKE, HMAC and MGF1. The hashes, SHAKE and HMAC pass every official NIST vector in their scope |
-| Ring arithmetic in Blood | Polynomials and NTT for the moduli 3329 and 8380417, equal to the traces of the Lean model |
-| Secrets | `WholeBlood`, a linear container, and the functions that wipe it, within [these limits](../../docs/rfcs/RFC-0004-wholeblood-and-dialysis.md#what-linearity-does-not-guarantee) |
-| Schemes in Blood | ML-KEM, ML-DSA and SLH-DSA. They pass every official NIST vector in their scope |
-| WebAssembly module | The same three schemes, sessions, the entropy import, hashes and NTT |
-| Lean models | SHA-256, SHA-512, SHA-3, SHAKE, HMAC and MGF1, the rings of ML-KEM and ML-DSA, ML-KEM, and the state of the SHRINCS signer |
-| Proofs | The eight required theorems, about the models |
+| ML-KEM, ML-DSA, SLH-DSA | All 18 parameter sets, in Blood and in Lean |
+| SHRINCS | Draft BIP-363, version 0.2.0, with a counter service and a path without a counter |
+| ShrincsPlusRef | One [experimental](shrincsplus.md) variant |
+| Hash functions | SHA-256, SHA-512, SHA3-256, SHA3-512, SHAKE, HMAC and MGF1 |
+| Secrets | Linear containers that must be wiped, within [these limits](wholeblood.md#what-linearity-does-not-guarantee) |
+| Proofs | [Eight theorems](lean-architecture.md#theorems), about the models |
+| WebAssembly | One module with [a small host interface](webassembly.md) |
+| Benchmarks | [Both targets](../benchmarks.html), made for each deployed commit |
 
-## Does not exist yet
+## How it is tested
 
-| Part | Milestone |
-|---|---|
-| SHRINCS signatures in Blood | [Implementation tracker](../../docs/roadmap/IMPLEMENTATION.md) |
-| Benchmarks | No speed is claimed until they exist |
-| The playground | The last milestone |
+The library is compared with the official NIST vectors and with the traces of the Lean models. Programs that must not compile are tests too. Every pull request runs them, and a nightly run adds the slow cases.
+
+NIST publishes more cases than version 0.1 covers. Messages that are not whole bytes, very large inputs, the pre-hash modes and the external `mu` are skipped, and each skip is counted in the report. [Section 07](../../docs/spec/07-testing-strategy.md) has the scope.
+
+## What is missing
+
+- **An audit.** Nobody outside the project has reviewed the code.
+- **Evidence about timing.** The source avoids branches, indices and divisions on secrets. Nobody has measured the machine code.
+- **A durable counter.** SHRINCS has a store in memory and a store that is always empty.
+- **Hybrids.** `RhPos` is reserved and has no definition.
+
+So version 0.1 is for study and testing. It must not protect real data, keys or funds.
 
 ## Licence
 
 sanguine is under the [Apache License 2.0](../../LICENSE). Contributions are accepted under the same terms. [NOTICE](../../NOTICE) lists the third-party material.
-
-## What will not change
-
-Version 0.1 is for study and testing. It must not protect real data, keys or funds.

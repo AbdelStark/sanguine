@@ -57,7 +57,7 @@ for (const path of site.modules ?? []) {
   const bytes = readFileSync(join(dist, path))
   modules[path] = { bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') }
 }
-write('data/build.json', JSON.stringify({ project: site.name, commit, drawn, blood: toolchain, modules }, null, 2) + '\n')
+write(site.record ?? 'data/build.json', JSON.stringify({ project: site.name, commit, drawn, blood: toolchain, modules }, null, 2) + '\n')
 
 // The pages of the documentation, in reading order. `source` is a path in the repository.
 const sections = site.docs.map(({ title, pages, folder, out }) => ({
@@ -70,13 +70,16 @@ const sections = site.docs.map(({ title, pages, folder, out }) => ({
 const pages = sections.flatMap((s) => s.pages.map((p) => ({ ...p, section: s.title })))
 const bySource = new Map(pages.map((p) => [p.source, p]))
 
+// Fragments that site.mjs makes from files of the repository.
+const values = site.values?.(read) ?? {}
+
 function linker(page) {
   return (href) => {
     if (/^[a-z]+:/i.test(href) || href.startsWith('#')) return href
     const [target, anchor] = href.split('#')
     const path = posix.normalize(posix.join(posix.dirname(page.source), decodeURI(target)))
     const hash = anchor ? `#${anchor}` : ''
-    if (page.source.startsWith('site/docs/') && /\.html$|\/$/.test(target)) return href
+    if (page.source.startsWith('site/docs/') && /\.(html|json)$|\/$/.test(target)) return href
     const found = bySource.get(path)
     if (found) return posix.relative(posix.dirname(page.path), found.path) + hash
     if (!existsSync(join(root, path))) fail(`${page.source} links to ${href}, which does not exist`)
@@ -87,6 +90,8 @@ function linker(page) {
 for (const page of pages) {
   Object.assign(page, render(read(page.source), { link: linker(page), highlight: !site.plain }))
   if (!page.title) fail(`${page.source} has no first-level heading`)
+  // A paragraph that holds a placeholder and nothing else becomes a fragment of site.mjs.
+  page.html = page.html.replace(/<p>\{\{(\w+)\}\}<\/p>/g, (_, key) => values[key] ?? fail(`${page.source}: unknown placeholder ${key}`))
   page.label = page.path === 'docs/index.html' ? 'Introduction' : page.title.replace(/^(RFC-\d+):\s*/, (_, id) => `${id.slice(4)} `).replace(/^(\d\d)[.\s—:-]*\s+/, '$1 ')
 }
 
@@ -147,8 +152,6 @@ function footer(up) {
 </footer>`
 }
 
-// Fragments that site.mjs makes from files of the repository.
-const values = site.values?.(read) ?? {}
 const fill = (template, values, where) => template.replace(/\{\{(\w+)\}\}/g, (_, key) => values[key] ?? fail(`${where}: unknown placeholder ${key}`))
 
 for (const page of site.pages) {
@@ -178,7 +181,7 @@ pages.forEach((page, i) => {
   const title = page.path === 'docs/index.html' ? `${site.name} documentation` : `${page.title} · ${site.name}`
   write(page.path, `${head({ title, description: page.summary || site.description, path: page.path, css: ['docs.css', 'theme.css'], scripts: ['docs.mjs'], up })}
 <body class="docs">
-${header(up, 'Docs')}
+${header(up, site.nav.find(([, path]) => path.startsWith('docs/'))?.[0])}
 <div class="shelf">
 <details class="menu" open><summary>Contents</summary>
 <nav aria-label="Documentation">

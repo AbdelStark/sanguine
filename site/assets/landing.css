@@ -68,3 +68,19 @@ figcaption { max-width: 34rem; }
   .card thead th { font-size: .75rem; }
   .card svg { width: 100%; max-width: 6rem; }
 }
+
+.draw #exchange { max-width: none; white-space: pre-wrap; }
+.draw #exchange span { display: block; }
+.code, .limits { border-top: 1px solid var(--rule); }
+.landing main > .code { display: grid; grid-template-columns: minmax(16rem, 22rem) minmax(0, 1fr); gap: 2rem clamp(2rem, 5vw, 5rem); }
+.listing pre { overflow-x: auto; padding: 1.15rem 1.25rem; font-size: .8125rem; line-height: 1.6; }
+.evidence { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2.5rem clamp(2rem, 6vw, 6rem); margin-top: 2.25rem; }
+.evidence h3 + p { margin: .6rem 0 1.25rem; }
+.evidence .table + p { margin-top: 1rem; }
+.evidence tbody th { color: var(--text); border-bottom-color: var(--rule); }
+.evidence th code { display: block; color: var(--quiet); font-size: .75rem; }
+.evidence #theorems code { color: var(--text); font-size: .8125rem; }
+.evidence #figures th { font: 500 .9375rem/1.4 var(--font-display); }
+.evidence #figures td { font: 600 1.1875rem/1.3 var(--font-display); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.limits a { margin-right: 1.25rem; }
+@media (max-width: 62rem) { .landing main > .code, .evidence { grid-template-columns: minmax(0, 1fr); } }

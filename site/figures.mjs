@@ -54,3 +54,23 @@ export function card(rfc) {
   }
   return `<table class="card"><thead><tr><td></td>${[['TypeO', 'categories 1 and 2'], ['TypeA', 'category 3'], ['TypeAB', 'category 5']].map(([t, c]) => `<th scope="col"><b>${t}</b> ${c}</th>`).join('')}</tr></thead><tbody>${[...rows].map(([scheme, tiers]) => `<tr><th scope="row">${label[scheme]}</th>${['TypeO', 'TypeA', 'TypeAB'].map((t) => (tiers.has(t) ? well(tiers.get(t)) : '<td class="none">none</td>')).join('')}</tr>`).join('')}</tbody></table>`
 }
+
+/// The public signatures of the facade, from `blood map --sig`, one block for each namespace.
+const FACADE = ['marrow', 'pulse', 'clot', 'assay', 'dialysis']
+export function signatures(map) {
+  const items = map.split('\n').filter((line) => line.startsWith('  ')).map((line) => line.trim())
+  const out = {}
+  for (const name of [...FACADE, 'fault']) {
+    const own = name === 'fault' ? /^sanguine\.Fault\b/ : new RegExp(`^sanguine\\.${name}\\.(?!harness\\b)`)
+    const mine = items.filter((line) => own.test(line.match(/^pub (?:linear )?(?:service|trait|enum|struct|const|fn|layer) (\S+)/)?.[1] ?? line.match(/^impl.* for (\S+)$/)?.[1] ?? ''))
+      .map((line) => line.replaceAll(/\bsanguine\.(?=[a-zA-Z])/g, '').replace(/\( /, '(').replace(/, \)/g, ')').replace(/, >/g, '>'))
+    if (!mine.length) throw new Error(`signatures.txt has nothing of ${name}`)
+    const order = (line) => ['pub service', 'pub trait', 'pub enum', 'pub linear', 'pub struct', 'pub const', 'pub fn', 'pub layer'].findIndex((k) => line.startsWith(k)) >>> 0
+    const text = [...new Set(mine)].sort((x, y) => order(x) - order(y) || (x < y ? -1 : 1)).map((line) => wrap(line)).join('\n')
+    out[`signatures_${name}`] = `<pre tabindex="0"><code>${text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')}</code></pre>`
+  }
+  return out
+}
+
+// A long signature gets its `needs` and `fails` on lines of their own.
+const wrap = (line) => (line.length <= 88 ? line : line.replace(/ (needs|fails) /g, '\n    $1 '))

@@ -30,6 +30,7 @@ node --test 'tools/wasm-host/*.test.mjs'        # needs sanguine.wasm and the ve
 blood build sanguine.bench.main -o sanguine-bench && (cd bench/host && npm ci --ignore-scripts)
 node bench/host/run.mjs --target native --plan pr --out bench/out/bench-native.json
 node bench/host/run.mjs --target wasm32 --plan pr --out bench/out/bench-wasm32.json   # needs sanguine.wasm
+node site/stage.mjs --partial && node site/build.mjs --serve   # needs sanguine.wasm; see site/README.md
 (cd bench/host && node --test)                  # needs sanguine-bench, sanguine.wasm and a document in bench/out/
 node tools/wasm-host/check.mjs sanguine.wasm vectors/golden/ --coverage all
 node tools/wasm-host/kat.mjs vectors/shrincs --module sanguine.wasm

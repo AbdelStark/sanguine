@@ -1,5 +1,10 @@
 // What build.mjs needs to know about this project.
-import { card, lattice, tree } from './figures.mjs'
+import { readdirSync } from 'node:fs'
+import { card, lattice, signatures, tree } from './figures.mjs'
+import { escape } from './markdown.mjs'
+
+// A file of the examples without its namespace line. `blood check` compiles it, so a listing cannot drift.
+const listing = (source) => `<pre tabindex="0"><code>${escape(source.replace(/^namespace .*\n+/, '').trimEnd())}</code></pre>`
 
 export default {
   name: 'sanguine',
@@ -7,30 +12,45 @@ export default {
   ground: 'paper',
   // The banner of RFC-0020, word for word.
   warning: ['sanguine is a reference implementation for study and testing.', 'It is not audited, makes no constant-time guarantees, and must not be used to protect real data. Keys and signatures shown on this site are demonstration values.'],
-  status: 'under construction, not for production',
+  status: 'not for production',
   // RFC-0020 has no search and no syntax highlighting.
   plain: true,
-  nav: [['Docs', 'docs/index.html'], ['Profiles', 'index.html#profiles'], ['Status', 'docs/status.html']],
-  copy: [['sanguine.wasm', 'wasm/sanguine.wasm']],
+  nav: [['Documentation', 'docs/index.html'], ['Benchmarks', 'benchmarks.html'], ['Playground', 'playground.html']],
+  // site/stage.mjs fills site/in. The record of the module is data/build.json, and the record of the site is beside it.
+  copy: [
+    ['site/in/sanguine.wasm', 'wasm/sanguine.wasm'], ['site/in/sanguine.mjs', 'js/sanguine.mjs'],
+    ...['build', 'bench-native', 'bench-wasm32', 'axioms'].map((name) => [`site/in/${name}.json`, `data/${name}.json`]),
+  ],
+  record: 'data/site.json',
   modules: ['wasm/sanguine.wasm'],
   values: (read) => ({
     lattice: lattice(), tree: tree(),
+    negative: readdirSync(new URL('../tests/negative', import.meta.url), { withFileTypes: true }).filter((e) => e.isDirectory()).length,
     card: card(read('docs/rfcs/RFC-0003-profile-dispatch.md')),
+    ...Object.fromEntries(['key_exchange', 'signature', 'state_loss'].map((name) => [`code_${name}`, listing(read(`examples/${name}.blood`))])),
+    ...signatures(read('site/in/signatures.txt')),
   }),
   pages: [
     { file: 'index.html', out: 'index.html', title: 'sanguine: post-quantum cryptography, typed like blood', className: 'landing',
       description: 'A clean-room reference library for post-quantum cryptography in Blood, with a Lean 4 specification. For study and testing only.',
       css: ['theme.css', 'landing.css'], scripts: ['landing.mjs'] },
+    { file: 'playground.html', out: 'playground.html', title: 'Playground · sanguine', className: 'work', nav: 'Playground',
+      description: 'Run ML-KEM, ML-DSA, SLH-DSA and SHRINCS in your browser. Damage a ciphertext, lose a counter, replay the randomness.',
+      css: ['theme.css', 'playground.css'], scripts: ['playground.mjs'] },
+    { file: 'benchmarks.html', out: 'benchmarks.html', title: 'Benchmarks · sanguine', className: 'work', nav: 'Benchmarks',
+      description: 'The benchmark documents of the deployed commit, native and WebAssembly, with the runner that made them.',
+      css: ['theme.css', 'playground.css'], scripts: ['bench.mjs'] },
   ],
   docs: [
     { title: 'Guides', pages: [
-      ['site/docs/index.md', 'index'], ['site/docs/start.md', 'start'], ['site/docs/profiles.md', 'profiles'],
-      ['site/docs/services-and-layers.md', 'services-and-layers'], ['site/docs/wholeblood.md', 'wholeblood'],
-      ['site/docs/lean-architecture.md', 'lean-architecture'], ['site/docs/demo.md', 'demo'], ['site/docs/status.md', 'status'],
-      ['CONTRIBUTING.md', 'contributing'], ['SECURITY.md', 'security'],
+      ['site/docs/index.md', 'index'], ['site/docs/installation.md', 'installation'], ['site/docs/examples.md', 'examples'],
+      ['site/docs/profiles.md', 'profiles'], ['site/docs/services-and-layers.md', 'services-and-layers'],
+      ['site/docs/wholeblood.md', 'wholeblood'], ['site/docs/lean-architecture.md', 'lean-architecture'],
+      ['site/docs/shrincsplus.md', 'shrincsplus'], ['site/docs/webassembly.md', 'webassembly'], ['site/docs/status.md', 'status'],
     ] },
+    { title: 'Reference', pages: [['site/docs/api-reference.md', 'api-reference'], ['CHANGELOG.md', 'changelog']] },
+    { title: 'Project', pages: [['CONTRIBUTING.md', 'contributing'], ['SECURITY.md', 'security']] },
     { title: 'Specification', folder: 'docs/spec', out: 'spec' },
     { title: 'Design records', folder: 'docs/rfcs', out: 'rfcs' },
-    { title: 'Reference', pages: [['CHANGELOG.md', 'changelog']] },
   ],
 }
