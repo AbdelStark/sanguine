@@ -69,7 +69,13 @@ The last command ends with `passed 152, failed 0, skipped 1047, result pass`. Th
 
 ### Use it
 
-There is no release to depend on yet. Inside this workspace, a package that depends on `sanguine` can write:
+Add the [first pre-alpha version](https://github.com/AbdelStark/sanguine/releases/tag/v0.1.0-alpha.0) to your package. Any interface can still change.
+
+```sh
+blood pkg add github:AbdelStark/sanguine@v0.1.0-alpha.0 --path pkg/sanguine
+```
+
+Then write:
 
 ```blood
 let digest = sanguine.hash.sha3_256(b"abc")
@@ -137,7 +143,7 @@ The Lean part needs [elan](https://github.com/leanprover/elan), which installs t
 
 ## Citation
 
-To cite sanguine, use the "Cite this repository" button on GitHub, or [CITATION.cff](CITATION.cff). There is no release yet, so name the commit that you used.
+To cite sanguine, use the "Cite this repository" button on GitHub, or [CITATION.cff](CITATION.cff). Name the version or the commit that you used.
 
 ## Licence
 

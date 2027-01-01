@@ -1,6 +1,12 @@
 # Build from source
 
-There is no release, so there is no dependency to add yet. You can build the workspace, run the gates and build the Lean models.
+To use the library from your own package, add the pre-alpha version. Any interface can still change.
+
+```sh
+blood pkg add github:AbdelStark/sanguine@v0.1.0-alpha.0 --path pkg/sanguine
+```
+
+From a clone, you can build the workspace, run the gates and build the Lean models.
 
 ## What you need
 
