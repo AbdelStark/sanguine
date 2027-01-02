@@ -44,11 +44,9 @@ function isRecordOf(record, id, { warmup, iterations, batch }) {
     typeof record.output_hex === 'string' && /^([0-9a-f]{2})+$/.test(record.output_hex) && record.sizes !== null && typeof record.sizes === 'object'
 }
 
-function runCase(command, item, repeat) {
-  const counts = catalogue.classes[item.class]
-  const [program, ...first] = command
-  const child = spawnSync(program, [...first, '--case', item.id, '--warmup', counts.warmup, '--iterations', counts.iterations].map(String), { encoding: 'utf8' })
-  const at = `${item.id}, repeat ${repeat}`
+// Runs a case in a process of its own and returns the record that it prints.
+function runCase([program, ...first], at, args, isRecord) {
+  const child = spawnSync(program, [...first, ...args].map(String), { encoding: 'utf8' })
   const said = child.error?.message ?? (child.stderr.trim() || 'no message')
   if (child.status === 1) throw new Stop(1, `${at}: an operation failed: ${said}`)
   if (child.status !== 0) throw new Stop(2, `${at}: the runner stopped with ${child.status ?? child.signal ?? 'no exit code'}: ${said}`)
@@ -58,11 +56,20 @@ function runCase(command, item, repeat) {
   } catch {
     // Handled below, with the other records that are none.
   }
-  if (!isRecordOf(record, item.id, counts)) throw new Stop(2, `${at}: no run record`)
+  if (!isRecord(record)) throw new Stop(2, `${at}: no run record`)
   return record
 }
 
-function caseEntry(target, { id, group, profile, class: name, experimental }, records) {
+function timedRun(command, { id, class: name }, repeat) {
+  const counts = catalogue.classes[name]
+  const args = ['--case', id, '--warmup', counts.warmup, '--iterations', counts.iterations]
+  return runCase(command, `${id}, repeat ${repeat}`, args, (record) => isRecordOf(record, id, counts))
+}
+
+const stackPeak = (command, { id }) =>
+  runCase(command, `${id}, stack`, ['--case', id, '--stack'], (record) => record?.case === id && Number.isInteger(record.stack_peak_bytes) && record.stack_peak_bytes > 0).stack_peak_bytes
+
+function caseEntry(stack, { id, group, profile, class: name, experimental }, records) {
   const runs = records.map((record) => runFigures(record.samples_ns))
   const figure = (field, of) => (records.some((record) => record[field] === null) ? null : of(records.map((record) => record[field])))
   return {
@@ -71,8 +78,8 @@ function caseEntry(target, { id, group, profile, class: name, experimental }, re
       heap_bytes_per_op: figure('heap_bytes_per_op', median),
       peak_rss_bytes: figure('peak_rss_bytes', median),
       linear_memory_bytes: figure('linear_memory_bytes', (sizes) => Math.max(...sizes)),
-      stack_peak_bytes: null,
-      stack_peak_reason: target === 'native' ? 'not measured on native' : 'method pending (OQ-2)',
+      stack_peak_bytes: stack,
+      stack_peak_reason: stack === null ? 'not measured on native' : null,
     },
     sizes: records[0].sizes,
     fixture_digest: createHash('sha256').update(records[0].output_hex).digest('hex'),
@@ -134,7 +141,7 @@ function run(args) {
   const failures = new Set()
   for (let repeat = 1; repeat <= REPEATS; repeat += 1) {
     for (const item of cases) {
-      const record = runCase(command, item, repeat)
+      const record = timedRun(command, item, repeat)
       const earlier = records.get(item.id)
       for (const line of wrongSizes(item, record.sizes)) failures.add(line)
       if (earlier.length > 0 && earlier[0].output_hex !== record.output_hex) failures.add(`${item.id}: the output of repeat ${repeat} differs from the first`)
@@ -143,7 +150,7 @@ function run(args) {
     console.log(`repeat ${repeat} of ${REPEATS}: ${cases.length} cases`)
   }
   if (failures.size > 0) throw new Stop(1, [...failures].join('\n'))
-  const document = { schema: 'sanguine.bench/v1', target, plan, repeats: REPEATS, runner, module, cases: cases.map((item) => caseEntry(target, item, records.get(item.id))) }
+  const document = { schema: 'sanguine.bench/v1', target, plan, repeats: REPEATS, runner, module, cases: cases.map((item) => caseEntry(target === 'wasm32' ? stackPeak(command, item) : null, item, records.get(item.id))) }
   const invalid = violations(document)
   if (invalid.length > 0) throw new Stop(2, `the document is not valid:\n${invalid.join('\n')}`)
   mkdirSync(dirname(resolve(out)), { recursive: true })

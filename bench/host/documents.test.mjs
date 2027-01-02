@@ -34,7 +34,9 @@ test('a document has the module and the memory figures of its target', () => {
     for (const { id, memory } of document.cases) {
       const { heap_bytes_per_op: heap, peak_rss_bytes: peak, linear_memory_bytes: linear } = memory
       assert.deepEqual([heap !== null, linear !== null, peak !== null && !native], [native, !native, false], `${name}: ${id}`)
-      assert.equal(memory.stack_peak_reason, native ? 'not measured on native' : 'method pending (OQ-2)')
+      assert.equal(memory.stack_peak_reason, native ? 'not measured on native' : null)
+      // The linked stack has 1 MiB.
+      assert.ok(native ? memory.stack_peak_bytes === null : memory.stack_peak_bytes > 0 && memory.stack_peak_bytes < 1048576, `${name}: ${id}`)
     }
   }
 })

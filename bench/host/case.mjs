@@ -3,7 +3,9 @@
 import { readFileSync } from 'node:fs'
 import { parseArgs } from 'node:util'
 import { PROFILES, Sanguine } from '../../tools/wasm-host/sanguine.mjs'
+import { stackTop, watched } from './stack.mjs'
 
+const USAGE = 'usage: case.mjs --wasm FILE --case ID --warmup W --iterations N | --wasm FILE --case ID --stack | --list'
 const NONE = new Uint8Array()
 const [REPLAY, BALANCED, LOSE, STATEFUL] = [1, 1, 1, 0]
 const LEAF_DEPTH = 8
@@ -154,7 +156,8 @@ const REGISTRY = new Map([
 
 const hex = (parts) => Buffer.concat(parts).toString('hex')
 
-function measure(host, id, { warmup, iterations, batch }) {
+// Makes the setup of a case and returns its function of the unit.
+function prepare(host, id, batch) {
   const h = host.sessionNew()
   host.marrowMode(h, REPLAY)
   const fed = new Map()
@@ -163,7 +166,16 @@ function measure(host, id, { warmup, iterations, batch }) {
     fed.set(purpose, k + 1)
     host.marrowFeed(h, purpose, Uint8Array.from({ length }, (_, i) => drawByte(purpose, k, i)))
   }
-  const next = REGISTRY.get(id)({ host, h, batch, feed })
+  return REGISTRY.get(id)({ host, h, batch, feed })
+}
+
+function measureStack({ host, peak }, id, batch) {
+  const next = prepare(host, id, batch)
+  return { case: id, stack_peak_bytes: peak((unit) => next(unit).call) }
+}
+
+function measure(host, id, { warmup, iterations, batch }) {
+  const next = prepare(host, id, batch)
   const samples_ns = []
   let first
   for (let unit = 0; unit < (warmup + iterations) / batch; unit += 1) {
@@ -190,25 +202,29 @@ function main(args) {
   let values
   try {
     const string = { type: 'string' }
-    ;({ values } = parseArgs({ args, options: { list: { type: 'boolean' }, wasm: string, case: string, warmup: string, iterations: string } }))
+    ;({ values } = parseArgs({ args, options: { list: { type: 'boolean' }, stack: { type: 'boolean' }, wasm: string, case: string, warmup: string, iterations: string } }))
   } catch (error) {
     return refuse(2, error.message)
   }
   if (values.list) return console.log([...REGISTRY.keys()].join('\n'))
-  const { wasm, case: id } = values
-  const [warmup, iterations] = [values.warmup, values.iterations].map((text) => (/^\d{1,7}$/.test(text) ? Number(text) : NaN))
-  if (!wasm || !id || Number.isNaN(warmup + iterations)) return refuse(2, 'usage: case.mjs --wasm FILE --case ID --warmup W --iterations N | --list')
+  const { wasm, stack, case: id } = values
+  // The stack is measured apart from the timed calls and has no counts.
+  if (stack && (values.warmup ?? values.iterations) !== undefined) return refuse(2, USAGE)
+  const [warmup, iterations] = (stack ? ['0', '100'] : [values.warmup, values.iterations]).map((text) => (/^\d{1,7}$/.test(text) ? Number(text) : NaN))
+  if (!wasm || !id || Number.isNaN(warmup + iterations)) return refuse(2, USAGE)
   if (!REGISTRY.has(id)) return refuse(2, `unknown case ${id}`)
   const batch = /^(hash|ntt)\./.test(id) ? 100 : 1
   if (iterations === 0 || warmup % batch !== 0 || iterations % batch !== 0) return refuse(2, `${id}: the counts are multiples of ${batch}, and there is at least one iteration`)
   let host
   try {
-    host = new Sanguine(new WebAssembly.Module(readFileSync(wasm)))
+    const bytes = readFileSync(wasm)
+    const create = () => new Sanguine(new WebAssembly.Module(bytes))
+    host = stack ? watched(stackTop(bytes), create) : create()
   } catch (error) {
     return refuse(2, `${wasm}: ${error.message}`)
   }
   try {
-    console.log(JSON.stringify(measure(host, id, { warmup, iterations, batch })))
+    console.log(JSON.stringify(stack ? measureStack(host, id, batch) : measure(host, id, { warmup, iterations, batch })))
   } catch (error) {
     refuse(1, `${id}: ${error.message}`)
   }
