@@ -512,6 +512,52 @@ jobs:
             echo "- result: ${{ job.status }}"
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
+  # The comparison with other libraries (RFC-0023). Results are compared, times are not.
+  versus:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      BLOOD_WASM_LD: wasm-ld-18
+      FULL: ${{ inputs.plan == 'nightly' || contains(github.event.pull_request.labels.*.name, 'bench-full') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: ./.github/actions/setup-blood
+      - name: Tests of the statistics and the tables
+        run: |
+          node --test 'bench/versus/test/*.test.mjs'
+          node bench/versus/report.mjs --check
+      - name: Fixtures
+        run: |
+          npm ci --ignore-scripts --prefix bench/versus/harness/js
+          node bench/versus/fixtures.mjs --out bench/versus/.work/fixtures
+      - name: sanguine
+        run: |
+          bench/versus/harness/blood/build
+          node bench/versus/check-harness.mjs blood | tee versus.log
+      - name: All libraries
+        if: env.FULL == 'true'
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal && rustup default 1.100.1
+          for harness in js c rust zig go java; do
+            echo "::group::$harness"
+            bench/versus/harness/$harness/build
+            echo "::endgroup::"
+          done
+          node bench/versus/check-harness.mjs js c rust zig go java | tee -a versus.log
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### versus"
+            grep -E '^FAIL|failed$' versus.log | sed 's/^/- /'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
   # The site (RFC-0020): built from the artefacts of this run, then tested in Node and in a browser.
   site:
     needs: [lean, wasm, bench]

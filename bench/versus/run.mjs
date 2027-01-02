@@ -11,11 +11,10 @@ import { parseArgs } from "node:util";
 import { compareOutputs } from "./lib/agree.mjs";
 import { listCases, readFixtures, readImplementations, runCase } from "./lib/harness.mjs";
 import { generator, median, plan, shuffled } from "./lib/stats.mjs";
+import { CONTROL } from "./lib/tables.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const SETTINGS = { sampleMs: 1, budgetMs: 50 };
-/** The control: the same program as `sanguine`, measured as if it were another library. */
-const CONTROL = "sanguine.again";
 
 const cycleOf = (id) => (id.startsWith("mldsa.") && id.includes(".sign") ? 64 : 1);
 

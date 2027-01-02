@@ -111,6 +111,7 @@ changing a decision afterwards takes an amendment or a successor RFC.
 | [RFC-0020](docs/rfcs/RFC-0020-site-docs-and-playground.md) | Site, Docs and Playground | M6 | A static site with no third-party resource. The playground runs the module built from the same commit in a Worker over the protocol `sanguine.playground/v1`. |
 | [RFC-0021](docs/rfcs/RFC-0021-ci-gates-and-change-isolation.md) | CI Gates and Change Isolation | M0 | Three workflows, nine required jobs, gate scripts that fail closed, label-based separation of optimisation from specification change, and deployment only from a gated commit. |
 | [RFC-0022](docs/rfcs/RFC-0022-versioning-licensing-and-release-policy.md) | Versioning, Licensing and Release Policy | M0 | Semantic Versioning over three stability tiers, licence Apache-2.0, and release only from a commit on which every gate and the nightly run pass. |
+| [RFC-0023](docs/rfcs/RFC-0023-comparison-with-other-implementations.md) | Comparison With Other Implementations | after 0.1 | `bench/versus/` runs sanguine next to other libraries on the same inputs and compares every result byte by byte. Three lanes, separate processes in random order, intervals, and a control. Never a gate. |
 
 ## Open questions
 

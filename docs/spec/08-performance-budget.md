@@ -8,7 +8,8 @@ the specification does not invent any.
 
 sanguine 0.1 optimises for clarity and conformance. Performance work is welcome only when it
 leaves every trace point byte-identical ([Optimisation policy](#optimisation-policy)). The PRD
-asks for measurement and regression reporting (FR9), not for a speed target.
+asks for measurement and regression reporting (FR9), not for a speed target. How the library compares with
+others is measured separately ([RFC-0023](../rfcs/RFC-0023-comparison-with-other-implementations.md)).
 
 Budgets come in three kinds:
 

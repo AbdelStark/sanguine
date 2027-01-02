@@ -311,6 +311,7 @@ full field list and JSON Schema.
 | `sanguine.golf-input/v1` | NDJSON | `sanguine-spec cost` | `sanguine-harness golf` | [RFC-0014](../rfcs/RFC-0014-shrincsplus-profile-slot-and-checker.md) |
 | `sanguine.golf-report/v1` | JSON | `sanguine-harness golf` | CI summary | [RFC-0014](../rfcs/RFC-0014-shrincsplus-profile-slot-and-checker.md) |
 | `sanguine.bench/v1` | JSON | Benchmark runners | CI summary, site | [RFC-0019](../rfcs/RFC-0019-benchmark-harness-and-schema.md) |
+| `sanguine.versus/v1` | JSON | `bench/versus/run.mjs` | `RESULTS.md`, site | [RFC-0023](../rfcs/RFC-0023-comparison-with-other-implementations.md) |
 | `sanguine.playground/v1` | Structured-clone messages | Page and Worker | Worker and page | [RFC-0020](../rfcs/RFC-0020-site-docs-and-playground.md) |
 
 ### Trace record
