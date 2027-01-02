@@ -1,6 +1,6 @@
 # Status
 
-The code for version 0.1 is complete. The [releases](https://github.com/AbdelStark/sanguine/releases) show what has a tag, and the [issues](https://github.com/AbdelStark/sanguine/issues) show what is open.
+Version 0.1.0 is the first milestone release. The [changelog](../../CHANGELOG.md) says what it has and what it does not, and the [issues](https://github.com/AbdelStark/sanguine/issues) show what is open.
 
 ## What exists
 

@@ -20,7 +20,7 @@ CI runs on Ubuntu 24.04, x86-64. Development also happens on macOS with Apple Si
 blood pkg add github:AbdelStark/sanguine@v0.1.0 --path pkg/sanguine
 ```
 
-Blood has no central registry, so a git tag names the version. [The releases](https://github.com/AbdelStark/sanguine/releases) list the tags that exist. Until `v0.1.0` is among them, use the newest tag of the list.
+Blood has no central registry, so a git tag names the version. [The releases](https://github.com/AbdelStark/sanguine/releases) list the tags that exist.
 
 The library declares no capability and has no dependency outside the standard library.
 

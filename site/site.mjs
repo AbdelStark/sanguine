@@ -1,5 +1,5 @@
 // What build.mjs needs to know about this project.
-import { readdirSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { card, lattice, signatures, tree } from './figures.mjs'
 import { escape } from './markdown.mjs'
 
@@ -8,6 +8,7 @@ const listing = (source) => `<pre tabindex="0"><code>${escape(source.replace(/^n
 
 export default {
   name: 'sanguine',
+  version: /version: "([^"]+)"/.exec(readFileSync(new URL('../pkg/sanguine/package.blood', import.meta.url), 'utf8'))[1],
   description: 'A clean-room reference library for post-quantum cryptography in Blood, with a Lean 4 specification. For study and testing only.',
   ground: 'paper',
   // The banner of RFC-0020, word for word.
