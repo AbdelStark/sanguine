@@ -1,6 +1,6 @@
 # API reference
 
-The facade of sanguine: five namespaces and one error type. The signatures at the end come from the compiler, so they cannot differ from the code.
+Five namespaces and one error type. New to the names? [This table](index.md#the-names) maps them to the usual terms. The [signatures](#signatures) at the end are printed by the compiler.
 
 | Tier | Contents | Promise |
 |---|---|---|
@@ -8,7 +8,7 @@ The facade of sanguine: five namespaces and one error type. The signatures at th
 | B, conformance surface | `sanguine.hash`, `sanguine.ntt`, engines and their `derand` namespaces | None before 1.0 |
 | C, Wasm ABI | Exports of `sanguine.wasm` | Versioned by `sg_abi_version()` |
 
-Experimental profiles are outside all tiers.
+Experimental profiles carry no promise.
 
 ## Profiles
 
@@ -60,7 +60,7 @@ Name the profile where no argument carries it: in `keygen<P>()` and in `from_byt
 
 ## Signing functions
 
-A Blood function has one row of needs, and the schemes need different things. So there are three functions:
+There are three, because a function in Blood declares its needs up front and the schemes need different things:
 
 | Function | Row | Accepts | Result |
 |---|---|---|---|
@@ -68,7 +68,7 @@ A Blood function has one row of needs, and the schemes need different things. So
 | `clot.seal_deterministic` | none | `SigProfile` | `Signature<P>` |
 | `clot.seal_vein` | `needs { Marrow, VeinState }` | `VeinProfile`: SHRINCS family | `Sealed<P>`, which reports the path taken |
 
-A SHRINCS key does not fit `clot.seal`. The entry point that counts is the only public way to sign with one.
+A SHRINCS key does not fit `clot.seal`. `seal_vein`, which counts, is the only public way to sign with one.
 
 ## Typed values
 
@@ -82,11 +82,11 @@ A SHRINCS key does not fit `clot.seal`. The entry point that counts is the only 
 | `clot.Context` | 0 to 255 bytes that keep two applications apart | `from_bytes`, `empty` | `as_bytes` |
 | `clot.Structure` | The shape and depth of a SHRINCS key | `unbalanced`, `balanced` | `capacity` |
 
-A view from `expose` borrows from the secret and cannot outlive it. Compare secrets with `dialysis.ct_eq`.
+`expose` lends you the bytes of a secret for as long as the secret lives. Compare secrets with `dialysis.ct_eq`, not with `==`.
 
 ## Compile-time guarantees
 
-Each row is a program in `tests/negative/` that must not compile, with the code that the compiler must give.
+Each row is a program in [`tests/negative/`](../../tests/negative) that CI tries to compile. It has to fail, with exactly this code.
 
 | Guarantee | Fixture | Diagnostic |
 |---|---|---|

@@ -1,8 +1,8 @@
 <section class="bench-head">
 <div>
 <h1>The playground</h1>
-<p>Real exchanges, real signatures and a counter that you can break. Everything below is computed by <code>sanguine.wasm</code>, built from the same commit as this page, in a Worker of your browser. Nothing you type leaves it.</p>
-<p class="small">The values are demonstration values. sanguine 0.1 is for study: do not use a key from here anywhere else, and do not protect real data, keys or funds with it.</p>
+<p>Run post-quantum cryptography in your browser, then try to break it. This is the library itself, compiled to WebAssembly. Nothing you type leaves the page.</p>
+<p class="small">It is for study: do not use a key from here anywhere else, and do not protect real data, keys or funds with it.</p>
 </div>
 <div class="specimen-box">
 <h2>The module</h2>
@@ -14,8 +14,8 @@
 <div><dt>Build</dt><dd id="module-match"></dd></div>
 </dl>
 <details><summary>What the hash tells you</summary>
-<p>Your browser computed it from the bytes that it runs, and compared it with the record of the build. A difference means that the page and the module come from different deployments, usually a stale cache, and then the module does not start.</p>
-<p>The same server sends both, so this does not protect you from a malicious host. For an independent check, compare the hash with the summary of the <code>wasm</code> job of the commit, or with the file of a release.</p>
+<p>Your browser computed it from the bytes that it runs. If it differs from the record of the build, usually because of a stale cache, the module does not start.</p>
+<p>One server sends both, so this does not protect you from a malicious host. For that, compare the hash with the <code>wasm</code> job of the commit, or with the file of a release.</p>
 </details>
 <button type="button" id="retry" hidden>Try again</button>
 </div>
@@ -25,8 +25,8 @@
 <a href="#exchange">Key exchange</a>
 <a href="#lattice">Lattice signature</a>
 <a href="#hash">Hash signature</a>
-<a href="#counter">A counter to lose</a>
-<a href="#replay">Replay</a>
+<a href="#counter">Broken counter</a>
+<a href="#replay">Fixed randomness</a>
 </nav>
 
 <div class="room">
@@ -35,7 +35,7 @@
 <section id="exchange" class="experiment" aria-labelledby="exchange-title">
 <div class="intro">
 <h2 id="exchange-title">Agree on a secret, then damage the message</h2>
-<p>Alice publishes a key. Bob answers with a ciphertext. Both end up with the same 32 bytes, and nobody else has them. Then change the ciphertext on its way and see what ML-KEM does about it.</p>
+<p>Alice publishes a key. Bob answers with a ciphertext. Both now hold the same 32 bytes. Then flip one bit of the ciphertext on its way, and look at what Alice gets.</p>
 </div>
 <form id="kem-form" class="controls">
 <div class="field"><label for="kem-profile">Parameter set</label><select id="kem-profile"><option value="257">ML-KEM-512</option><option value="258" selected>ML-KEM-768</option><option value="259">ML-KEM-1024</option></select></div>
@@ -65,7 +65,7 @@
 <section id="lattice" class="experiment" aria-labelledby="lattice-title">
 <div class="intro">
 <h2 id="lattice-title">Sign with lattices</h2>
-<p>ML-DSA signs the message together with a context, which keeps two applications apart. After signing, change a letter of either and verify again. Or select a byte of the signature to damage it.</p>
+<p>Sign, then cheat. Change a letter of the message, or select a byte of the signature to damage it, and verify again. The context is a label that stops a signature for one application from working in another.</p>
 </div>
 <form id="dsa-form" class="controls">
 <div class="field"><label for="dsa-profile">Parameter set</label><select id="dsa-profile"><option value="513">ML-DSA-44</option><option value="514" selected>ML-DSA-65</option><option value="515">ML-DSA-87</option></select></div>
@@ -95,7 +95,7 @@
 <section id="hash" class="experiment" aria-labelledby="hash-title">
 <div class="intro">
 <h2 id="hash-title">Sign with nothing but hashes</h2>
-<p>SLH-DSA rests on hash functions alone. The price is size and time: a signature of a small set costs about two million hash calls. The page stays usable while the Worker computes, and you can stop it.</p>
+<p>SLH-DSA needs only a hash function. You pay in size and time. Sets that end in <b>f</b> are faster and have larger signatures. Sets that end in <b>s</b> have smaller ones and take about two million hash calls to sign. You can cancel at any time.</p>
 </div>
 <form id="slh-form" class="controls">
 <div class="field"><label for="slh-profile">Parameter set</label><select id="slh-profile"><option value="771" selected>SLH-DSA-SHA2-128f</option><option value="772">SLH-DSA-SHAKE-128f</option><option value="775">SLH-DSA-SHA2-192f</option><option value="776">SLH-DSA-SHAKE-192f</option><option value="779">SLH-DSA-SHA2-256f</option><option value="780">SLH-DSA-SHAKE-256f</option><option value="769">SLH-DSA-SHA2-128s (slow)</option><option value="770">SLH-DSA-SHAKE-128s (slow)</option><option value="773">SLH-DSA-SHA2-192s (slow)</option><option value="774">SLH-DSA-SHAKE-192s (slow)</option><option value="777">SLH-DSA-SHA2-256s (slow)</option><option value="778">SLH-DSA-SHAKE-256s (slow)</option></select></div>
@@ -113,8 +113,8 @@
 
 <section id="counter" class="experiment" aria-labelledby="counter-title">
 <div class="intro">
-<h2 id="counter-title">Lose the counter</h2>
-<p>A SHRINCS key holds a few one-time keys and counts which ones are used. If one signs twice, an observer can forge. So damage the counter in any way you like: the signer must fall back to a longer signature that needs no counter, and never repeat a leaf.</p>
+<h2 id="counter-title">Break the counter</h2>
+<p>A SHRINCS key is a set of one-time keys and a counter of the used ones. If one of them signs twice, an observer can forge. Sign a few times, then damage the counter any way you like. The signer should switch to a longer signature that needs no counter, and never use a key twice.</p>
 </div>
 <form id="vein-form" class="controls">
 <div class="field"><label for="vein-profile">Profile</label><select id="vein-profile"><option value="1025" selected>SHRINCS, draft BIP-363</option><option value="1265">ShrincsPlusRef, experimental</option></select></div>
@@ -143,20 +143,20 @@
 <section id="replay" class="experiment" aria-labelledby="replay-title">
 <div class="intro">
 <h2 id="replay-title">Give it the same randomness twice</h2>
-<p>All randomness enters through one service. Here a script takes the place of your system’s entropy, and the library cannot tell. This is how the official test vectors check the code that applications call. A key from a typed seed is a key that anybody can make: never use one.</p>
+<p>Type the random bytes yourself. The same bytes give the same key, every time. The official test vectors work this way, and they check the same code that applications call. Anybody can make a key from a seed that was typed, so never use one.</p>
 </div>
 <form id="replay-form" class="controls">
 <div class="field"><label for="replay-operation">Operation</label><select id="replay-operation"><option value="keygen">Key generation</option><option value="transfuse">Encapsulation</option><option value="seal">Signing, hedged</option><option value="keygen_vein">Key generation, SHRINCS</option><option value="seal_vein">Signing, SHRINCS</option></select></div>
 <div class="field"><label for="replay-profile">Parameter set</label><select id="replay-profile"></select></div>
 <div class="seeds" id="replay-seeds"></div>
-<button type="button" id="replay-fill">Fill with demonstration seed</button>
-<label class="choice"><input type="checkbox" id="replay-omit"> omit the last segment</label>
-<button class="button main run" type="submit">Run with this script</button>
+<button type="button" id="replay-fill">Fill with demonstration bytes</button>
+<label class="choice"><input type="checkbox" id="replay-omit"> leave out the last one, to see it fail</label>
+<button class="button main run" type="submit">Run with these bytes</button>
 </form>
 <div class="result" id="replay-result" hidden>
 <p class="verdict" id="replay-verdict"></p>
 <p class="note" id="replay-note"></p>
-<div class="table" tabindex="0" role="region" aria-label="Draw log"><table id="replay-draws"><caption>What the module drew</caption><thead><tr><th scope="col">Operation</th><th scope="col">Purpose</th><th scope="col">Length</th><th scope="col">Offset</th></tr></thead><tbody></tbody></table></div>
+<div class="table" tabindex="0" role="region" aria-label="Draw log"><table id="replay-draws"><caption>What the library asked for</caption><thead><tr><th scope="col">Operation</th><th scope="col">Purpose</th><th scope="col">Length</th><th scope="col">Offset</th></tr></thead><tbody></tbody></table></div>
 <div class="flow" id="replay-values"></div>
 </div>
 </section>
@@ -169,11 +169,11 @@
 <p class="alert" id="alert" role="alert"></p>
 </div>
 <form id="layers">
-<div class="field"><label for="marrow">Marrow, the entropy</label><select id="marrow"><option value="live">Live: your browser</option><option value="replay">KatReplay: a script (test layer)</option></select></div>
-<div class="field"><label for="assay">Assay, the refusals</label><select id="assay"><option value="strict">Strict: only the class</option><option value="audit">Audit: the detail</option></select></div>
+<div class="field"><label for="marrow">Randomness (Marrow)</label><select id="marrow"><option value="live">Live: from your browser</option><option value="replay">KatReplay: typed by you (test layer)</option></select></div>
+<div class="field"><label for="assay">Refused input (Assay)</label><select id="assay"><option value="strict">Strict: the kind of problem</option><option value="audit">Audit: every detail</option></select></div>
 </form>
 <h2>Last run</h2>
 <div class="table" tabindex="0" role="region" aria-label="Requests of the last run"><table id="log"><thead><tr><th scope="col">Request</th><th scope="col">Time</th><th scope="col">Draws</th><th scope="col">Refusals</th></tr></thead><tbody><tr><td colspan="4">Nothing ran yet.</td></tr></tbody></table></div>
-<p class="hint">The live layer keeps no log of its draws. Choose KatReplay in the replay experiment to see them. Times are what this browser needed once, not a benchmark.</p>
+<p class="hint">The live layer does not record what it drew. Run <a href="#replay">fixed randomness</a> to see the draws. The times are one run in this browser, not a benchmark.</p>
 </aside>
 </div>

@@ -1,57 +1,59 @@
 # Services and layers
 
-A Blood function says in its signature which outside services it needs. The program that calls it chooses a layer for each one with `provide`. sanguine has three services.
+A function in Blood says in its signature what it needs from outside. Whoever calls it picks the provider, called a layer, with `provide`. sanguine has three such services: randomness, refusals and counters.
 
 ## Marrow
 
-All randomness comes in through one operation, `Marrow.draw`. It fills the whole buffer, or it fails and leaves the buffer zero.
+`Marrow` is where random bytes come from. It has one operation, `draw`, which fills the whole buffer or fails and leaves it zero.
 
 | Layer | What it does |
 |---|---|
-| `Marrow.Live` | Asks the platform. If the platform cannot answer, the operation fails and nothing weaker takes its place |
-| `Marrow.KatReplay` | Returns bytes from a script. It fails if the purpose or the length differs from what the script expects |
+| `Marrow.Live` | Asks the operating system or the browser. If that fails, the call fails. There is no weaker source to fall back to |
+| `Marrow.KatReplay` | Returns bytes that a test wrote down. It fails if the library asks for anything the script does not expect |
 
-`Marrow.ReplayControl` belongs to the second layer. `feed` adds a segment, `remaining` counts what is left, and `log` lists the draws.
+The library cannot tell the two apart. That is the point: the official test vectors fix the random bytes, and they check the same code that applications call.
+
+Tests control the script with `Marrow.ReplayControl`: `feed` adds bytes, `remaining` counts what is left, and `log` lists what was drawn. [The playground](../playground.html#replay) lets you write a script yourself.
 
 > [!WARNING]
-> `Marrow.KatReplay` is a test layer. Whoever knows the script knows the key. Use it for nothing but tests.
+> `Marrow.KatReplay` is for tests only. Whoever knows the script knows the key.
 
-The second layer is why the official test vectors can check the same code that applications call. The library has no test-only branch. [Replay in the playground](../playground.html#replay) lets you write a script yourself. Design: [RFC-0005](../../docs/rfcs/RFC-0005-marrow-entropy-service.md).
+Design: [RFC-0005](../../docs/rfcs/RFC-0005-marrow-entropy-service.md).
 
 ## Assay
 
-Malformed public input is refused in the constructors that turn bytes into typed values, and only there. They call `Assay.reject`.
+`Assay` decides what you learn when input is refused. Refusal happens in one kind of place only: the constructors that turn bytes into typed values, such as `PublicKey.from_bytes`.
 
 | Layer | What the caller learns |
 |---|---|
-| `Assay.Strict` | The class of the problem: length, encoding, range or structure |
-| `Assay.Audit` | The detail, and a log of at most 1,024 entries |
+| `Assay.Strict` | The kind of problem: length, encoding, range or structure |
+| `Assay.Audit` | The detail as well, and a log of up to 1,024 entries |
 
-`Assay.AuditControl` belongs to the second layer: `drain` empties the log and `count` gives its length. A layer decides how much is reported. It cannot decide to accept the input.
+Neither layer can accept what the constructor refused. `Assay.AuditControl` reads the log: `drain` empties it and `count` gives its length.
 
-ML-KEM decapsulation is a special case. FIPS 203 requires it to return a different secret for a bad ciphertext, without an error. That function does not declare `Assay`, so it has no way to report the difference. Design: [RFC-0006](../../docs/rfcs/RFC-0006-assay-rejection-service.md).
+ML-KEM decapsulation is different. For a damaged ciphertext of the right length, FIPS 203 wants another secret and no error. An error would tell an attacker something. So `pulse.absorb` does not declare `Assay`, and has no way to report the difference. Design: [RFC-0006](../../docs/rfcs/RFC-0006-assay-rejection-service.md).
 
 ## VeinState
 
-SHRINCS signs with one-time keys. If one of them signs twice, an observer can forge. `VeinState` owns the counter of each key and has two operations:
+A SHRINCS key holds many one-time keys. If one of them signs twice, an observer can forge signatures. `VeinState` keeps count, with two operations:
 
-1. `enroll` creates the record of a new key. It never resets an existing one.
-2. `reserve` gives out the next position. The layer stores the new counter before it answers.
+1. `enroll` starts the record of a new key. It never resets an existing one.
+2. `reserve` hands out the next one-time key. It stores the new count first and answers second, so a crash wastes a key instead of using it twice.
 
-If the record is missing, uncertain or used up, the signer takes the stateless path. The signature is longer and still valid.
+If the record is missing, uncertain or used up, the signer does not guess. It signs on a path that needs no counter. That signature is longer, and just as valid.
 
 | Layer | What it keeps |
 |---|---|
-| `VeinState.Volatile` | Records in memory. For tests, demonstrations and the playground |
+| `VeinState.Volatile` | Counters in memory, gone when the program ends. For tests and demonstrations |
 | `VeinState.Absent` | Nothing. Every signature is stateless |
 
-`VeinState.VolatileControl` belongs to the first layer and injects faults: `lose`, `mark_uncertain`, `exhaust`, `fail_next_write`, `seek` and `peek`. [The playground](../playground.html#counter) has a button for each.
+Version 0.1 has no layer that survives a restart. If you need one, write it, and let the [conformance kit](../../docs/rfcs/RFC-0013-veinstate-and-safe-fallback.md#layer-conformance-kit) test it.
 
-Version 0.1 has no durable layer. A program that must keep the counter on disk writes its own, and the [conformance kit](../../docs/rfcs/RFC-0013-veinstate-and-safe-fallback.md#layer-conformance-kit) tests it. Design: [RFC-0013](../../docs/rfcs/RFC-0013-veinstate-and-safe-fallback.md).
+To see what happens when a counter breaks, use `VeinState.VolatileControl`. It can `lose` the record, `mark_uncertain`, `exhaust` it, make the next write fail or `seek` forward. [The playground](../playground.html#counter) has a button for each. Design: [RFC-0013](../../docs/rfcs/RFC-0013-veinstate-and-safe-fallback.md).
 
 ## Capability rows
 
-This table is a contract. A gate compares it with the output of the compiler on every pull request.
+What each public function asks for and how it can fail. A gate compares this table with the compiler on every pull request.
 
 | Function | Type bounds | `needs` | `fails` |
 |---|---|---|---|
@@ -70,8 +72,8 @@ This table is a contract. A gate compares it with the output of the compiler on 
 | Every `to_bytes`, `as_bytes`, `expose`, `retire`; `dialysis.scrub*`; `dialysis.ct_*` | as declared | none | none |
 | `pulse.ProfileId.from_code`, `pulse.sizes_of`, `clot.Context.empty`, `clot.Structure.capacity`, `assay.Rejection.class`; `dialysis.WholeBlood.zeroed`, `from_bytes`, `len`, `expose_mut`, `fill` | none | none | none |
 
-Three things follow from the rows alone:
+You can read three facts from it without opening the code:
 
-- `pulse.absorb` and `clot.verify` cannot call `Assay`. They have no way to say why an input is bad.
-- No stable function needs `VeinState` except the two entry points of SHRINCS.
-- No function needs a clock, the file system or the network.
+- `pulse.absorb` and `clot.verify` have no way to say why an input is bad.
+- Only the two SHRINCS functions touch a counter.
+- Nothing needs a clock, the file system or the network.

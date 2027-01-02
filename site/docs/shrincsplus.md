@@ -1,8 +1,8 @@
 # ShrincsPlusRef
 
-This profile is experimental. It is outside all stability tiers, and it may change or disappear in any release.
+This profile is experimental. It may change or disappear in any release.
 
-It sits in a slot that sanguine keeps for other members of the SHRINCS family. It joins the stateful half of SHRINCS, unchanged, to the reference parameter set of the [shrincspl.us](https://shrincspl.us) challenge contract.
+It answers one question: how does SHRINCS behave with other parameters? It keeps the half that signs with a counter as it is, and takes the parameters of the other half from the [shrincspl.us](https://shrincspl.us) challenge contract.
 
 ## What it is not
 
@@ -38,7 +38,7 @@ blood build sanguine.assay.harness.main -o sanguine-harness
 ./sanguine-harness golf vectors/shrincs/golf.ndjson --report golf-report.json
 ```
 
-It exits with 0 if every enforced check holds, with 1 if one fails and with 2 if it could not run. Its report for the committed vectors:
+It exits with 0 if every enforced check holds, 1 if one fails and 2 if it could not run. For the committed vectors it reports:
 
 | Profile | Path | Enforced | Records | In scope | Within | Above the ceiling | Least compressions | Most compressions |
 |---|---|---|---|---|---|---|---|---|
@@ -47,7 +47,7 @@ It exits with 0 if every enforced check holds, with 1 if one fails and with 2 if
 | ShrincsPlusRef | stateful | yes | 4 | 4 | 4 | 0 | 255 | 257 |
 | ShrincsPlusRef | stateless | no | 17 | 17 | 1 | 16 | 3,826 | 4,708 |
 
-The last row is reported and not enforced. The ceiling of the contract is the average of this very parameter set, and the contract applies it to every run. So most honest signatures are above it: by the model, about 40 percent are within.
+The last row is reported and not enforced, because most honest signatures miss it. The ceiling is the average cost of this very parameter set, yet the contract applies it to every single run. By the model, about 40 percent are within.
 
 ## Overlap with SHRINCS
 
@@ -60,15 +60,15 @@ The stateful half and the key layout are the same, so some bytes fit both profil
 | Stateless signature | Not valid, because the length is wrong |
 | Stateful signature | Valid, because the computation is identical |
 
-An application that uses both must store the profile code next to the key. Both keys made from one seed also share one counter record, so they never sign with the same leaf.
+If you use both, store the profile code next to the key. Two keys made from one seed share one counter, so they never sign with the same leaf.
 
-## Is AD-4 met?
+## What confirms it
 
-AD-4 is the item of the admission checklist that asks for equal vectors from two independent implementations. It is met for the bytes: the Lean model and the pinned BIP-363 reference, run with this parameter set, give the same keys, signatures and verdicts. No implementation outside of this project signs with this set in the format of BIP-363.
+A new profile needs equal vectors from two independent implementations. Here they are the Lean model and the pinned BIP-363 reference, run with this parameter set. They give the same keys, signatures and verdicts. No implementation outside this project signs with this set in the format of BIP-363.
 
-## The slot
+## Adding another one
 
-An occupant is data. It adds a marker type, one parameter record, vectors and this page. It adds no engine code.
+A profile of this kind is data: a marker type, one parameter record, vectors and a page like this. It adds no code that signs or verifies. The rules:
 
 | Rule | In short |
 |---|---|

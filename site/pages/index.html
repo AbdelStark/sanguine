@@ -1,27 +1,28 @@
 <section class="sheet" aria-labelledby="title">
 <div class="words">
 <h1 id="title">Post-quantum cryptography, typed like blood.</h1>
-<p>ML-KEM, ML-DSA, SLH-DSA and SHRINCS, written in Blood from the standards, next to an executable specification in Lean 4. Mix two parameter sets, or forget to wipe a secret, and your program does not compile.</p>
-<p>Version 0.1 exists to be read, tested and learned from. It is not a shield for real data.</p>
-<p><a class="button main" href="playground.html">Open the playground</a> <a class="button" href="docs/installation.html">Build it</a></p>
+<p>ML-KEM, ML-DSA, SLH-DSA and SHRINCS, written in Blood from the standards. If you mix two parameter sets, or forget to wipe a key, your program does not compile.</p>
+<p>Version 0.1 is for study and testing. It has had no audit.</p>
+<p><a class="button main" href="playground.html">Open the playground</a> <a class="button" href="docs/index.html">Read the docs</a></p>
 </div>
 <figure>
 {{lattice}}
-<figcaption><b>Fig. 1.</b> A lattice, and one point that is off. Lattice schemes hide a secret behind small errors like this one. In two dimensions your eye finds the nearest lattice point. ML-KEM-768 works in 768.</figcaption>
+<figcaption><b>Fig. 1.</b> A lattice, and one point that is off. Small errors like this one hide the secret in ML-KEM and ML-DSA. In two dimensions your eye finds the nearest lattice point. ML-KEM-768 works in 768.</figcaption>
 </figure>
 <div class="draw">
-<p>Your browser has just run an ML-KEM-768 exchange in <code>sanguine.wasm</code>. Two bytes of its ciphertext place the red point. That part is a drawing, not cryptography.</p>
+<p>This page runs a real ML-KEM-768 exchange in your browser. Alice and Bob end up with the same secret. Two bytes of the ciphertext place the red point, which is only a drawing.</p>
 <p class="bytes" id="exchange" aria-live="polite">The exchange needs JavaScript and WebAssembly.</p>
-<button type="button" id="again" disabled>Exchange again</button>
+<button type="button" id="again" disabled>Run it again</button>
 <p class="module" id="module"></p>
 </div>
 </section>
 
 <section class="profiles" id="profiles" aria-labelledby="profiles-title">
 <div class="intro">
-<h2 id="profiles-title">Twenty profiles, and no mixing</h2>
-<p>A blood group decides which transfusions work. A profile decides which calls compile. It is a type with a tier, an Rh marker and a scheme, so a key of one profile will not fit an operation of another.</p>
-<p class="small"><b>Fig. 2.</b> The area of a circle is its size in bytes: solid for the public key, open for the ciphertext or the largest signature. The numbers come from <a href="docs/rfcs/RFC-0003-profile-dispatch.html#profiles">RFC-0003</a>. All twenty work. ShrincsPlusRef is experimental.</p>
+<h2 id="profiles-title">Twenty parameter sets, and no mixing</h2>
+<p>In most libraries a key is a string of bytes, and nothing stops you from handing it to the wrong algorithm. Here each parameter set is a type, called a profile. A key of one does not fit an operation of another, and the compiler says so.</p>
+<p class="small"><b>Fig. 2.</b> The area of a circle is its size in bytes: solid for the public key, open for the ciphertext or the largest signature. ShrincsPlusRef is experimental. <a href="docs/profiles.html">How profiles work</a></p>
+<p class="small">The sizes come from <a href="docs/rfcs/RFC-0003-profile-dispatch.html#profiles">RFC-0003</a>.</p>
 </div>
 <div class="table" tabindex="0" role="region" aria-label="The twenty profiles">{{card}}</div>
 </section>
@@ -29,43 +30,45 @@
 <section class="hashes" aria-labelledby="hashes-title">
 <figure>{{tree}}<figcaption><b>Fig. 3.</b> A hash tree. The dark path leads from one leaf to the root. A signature carries the four open neighbours, and the verifier computes the rest.</figcaption></figure>
 <div>
-<h2 id="hashes-title">Two families, two kinds of trust</h2>
-<p>ML-KEM and ML-DSA rest on lattice problems. SLH-DSA and SHRINCS rest only on hash functions, so their drawing is a tree.</p>
-<p>SHRINCS also counts. If a leaf signs twice, an observer can forge. So the counter is a service of its own, and the signer falls back to a path without a counter when it cannot trust the record.</p>
+<h2 id="hashes-title">If lattices fall, hashes remain</h2>
+<p>ML-KEM and ML-DSA rest on lattice problems. SLH-DSA and SHRINCS need nothing but a hash function that holds. You pay for that with larger or slower signatures.</p>
+<p>SHRINCS keeps signatures small by counting. Each leaf may sign once, and if one signs twice, an observer can forge. So when sanguine cannot trust its counter, it stops using it and signs a longer way.</p>
 <p><a href="playground.html#counter">Try to break the counter</a></p>
 </div>
 </section>
 
 <section class="code" aria-labelledby="code-title">
 <div>
-<h2 id="code-title">The whole exchange</h2>
-<p>This file is in the repository and compiles on every change. The profile is a type. The needs and the failures are in the signature. Remove one of the three <code>defer</code> lines and the compiler refuses the program, because a secret would be left behind.</p>
+<h2 id="code-title">A whole key exchange</h2>
+<p>The parameter set appears once. The first line says that the function needs randomness, and how it can fail. Remove one of the three <code>defer</code> lines and it does not compile, because a secret would stay in memory.</p>
+<p>CI compiles and runs this file on every change.</p>
 <p><a href="docs/examples.html">More examples</a></p>
 </div>
 <div class="listing">{{code_key_exchange}}</div>
 </section>
 
 <section class="plan" aria-labelledby="plan-title">
-<h2 id="plan-title">What the types are for</h2>
+<h2 id="plan-title">Mistakes that do not compile</h2>
 <ol>
-<li><h3>Randomness is a visible need.</h3><p>A function that draws entropy says so in its signature. Tests can replace the source with a script and get the same key each time.</p><a href="docs/services-and-layers.html">Services and layers</a></li>
-<li><h3>A secret must be consumed.</h3><p>Secret bytes live in a linear value. If a path can lose it, also an error path, the program does not compile.</p><a href="docs/wholeblood.html">WholeBlood</a></li>
-<li><h3>No additives.</h3><p>No unsafe code, no foreign bindings. A gate checks this on every pull request, and {{negative}} programs that must not compile are kept as tests.</p><a href="docs/contributing.html#gates">The gates</a></li>
+<li><h3>Losing a secret</h3><p>A secret has one owner, who has to wipe it. That includes the error path in the middle of a function, where it is usually forgotten.</p><a href="docs/wholeblood.html">Secrets</a></li>
+<li><h3>Hiding randomness</h3><p>A function that draws random bytes says so in its signature. Tests pass fixed bytes to the same code and get the same key each time.</p><a href="docs/services-and-layers.html">Services and layers</a></li>
+<li><h3>Reaching outside</h3><p>The library has no unsafe code and no foreign bindings. CI checks that, and tries to compile {{negative}} programs that have to fail.</p><a href="docs/contributing.html#gates">The gates</a></li>
 </ol>
 </section>
 
 <section class="state" aria-labelledby="state-title">
-<h2 id="state-title">What was checked, and how</h2>
+<h2 id="state-title">How we know that it works</h2>
+<p>Version 0.1.0 passes all 5,552 official NIST cases that it covers. Another 5,499 test features that it does not have, and they are <a href="docs/status.html#what-was-tested">counted as skipped</a>.</p>
 <div class="evidence">
 <div>
-<h3>Eight theorems about the Lean models</h3>
-<p>The list comes from the axiom report of this build. A theorem is about a model, not about the library. Tests compare the two, byte for byte.</p>
+<h3>Eight theorems about the models</h3>
+<p>Each scheme also exists as a model in Lean 4. The theorems are about the models, not about the library. Tests compare the two byte for byte.</p>
 <div class="table" tabindex="0" role="region" aria-label="Theorems"><table><thead><tr><th scope="col">Theorem</th><th scope="col">Axioms it uses</th></tr></thead><tbody id="theorems"><tr><td colspan="2"><a href="data/axioms.json">axioms.json</a></td></tr></tbody></table></div>
 <p class="small"><a href="docs/lean-architecture.html">What they state, and what they leave out</a>. The raw file: <a href="data/axioms.json">axioms.json</a></p>
 </div>
 <div>
-<h3>Six figures from a shared CI runner</h3>
-<p>Medians of portable code without intrinsics, measured for this commit. The two columns are two documents, not a race.</p>
+<h3>Speed, measured for this commit</h3>
+<p>Median times of portable code, without assembly or vector instructions, on a shared CI runner. Expect other numbers on your machine.</p>
 <div class="table" tabindex="0" role="region" aria-label="Six benchmark cases"><table><thead><tr><th scope="col">Case</th><th scope="col">Native</th><th scope="col">Wasm</th></tr></thead><tbody id="figures"><tr><td colspan="3">The figures need JavaScript.</td></tr></tbody></table></div>
 <p class="small"><a href="benchmarks.html">All cases, with the runner</a>. The raw files: <a href="data/bench-native.json">native</a>, <a href="data/bench-wasm32.json">Wasm</a></p>
 </div>
@@ -73,7 +76,7 @@
 </section>
 
 <section class="limits" aria-labelledby="limits-title">
-<h2 id="limits-title">What sanguine is not</h2>
-<p>Nobody outside of the project has audited it. The source avoids branches and table lookups on secrets, but nobody has shown that the machine code does too. SHRINCS follows a draft. So version 0.1 must not protect real data, keys or funds.</p>
-<p><a href="docs/status.html">What exists, and what is missing</a> <a href="docs/shrincsplus.html">The experimental profile</a> <a href="docs/services-and-layers.html">Services</a> <a href="docs/wholeblood.html">Secrets</a> <a href="docs/api-reference.html">API reference</a></p>
+<h2 id="limits-title">Do not use it for real data</h2>
+<p>Nobody outside the project has audited sanguine. The source avoids branches and table lookups on secrets, but nobody has measured whether the machine code does too. SHRINCS follows a draft. Version 0.1 must not protect real data, keys or funds.</p>
+<p><a href="docs/status.html">What is missing</a> <a href="docs/installation.html">Install</a> <a href="docs/examples.html">Examples</a> <a href="docs/api-reference.html">API reference</a></p>
 </section>

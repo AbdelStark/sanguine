@@ -54,7 +54,7 @@ function describe(module) {
 
 function failed(failure) {
   $('module').hidden = true
-  $('module-state').textContent = failure.kind === 'reload' ? 'The module was not started, because it does not belong to this page.' : 'The module was not started.'
+  $('module-state').textContent = failure.kind === 'reload' ? 'The module was not started. It does not belong to this page.' : 'The module was not started.'
   say(`${failure.message} ${failure.kind === 'reload' ? 'Reload the page to get files of one deployment.' : 'Try again.'}`, true)
   $('retry').textContent = failure.kind === 'reload' ? 'Reload the page' : 'Try again'
   $('retry').hidden = false
@@ -104,7 +104,7 @@ async function run(work, { problem, layers = true } = {}) {
       const detail = failure.audit.map(refusal).join('; ')
       const status = failure.status == null ? '' : ` (status ${failure.status})`
       if (failure.code === 'rejected' && problem) $(problem).textContent = `Refused: ${detail || failure.message}`
-      say(failure.code === 'marrow' ? `No output: ${failure.message}${status}. ${$('marrow').value === 'replay' ? 'The script of KatReplay has no bytes for this draw.' : 'Your browser did not supply entropy.'}`
+      say(failure.code === 'marrow' ? `No output: ${failure.message}${status}. ${$('marrow').value === 'replay' ? 'KatReplay has no bytes for this draw. Switch the randomness back to Live.' : 'Your browser did not supply entropy.'}`
         : `Refused: ${failure.message}${status}. ${detail ? `The audit says ${detail}.` : 'Choose Audit to see the detail.'}`, true)
     }
   } finally {
@@ -155,11 +155,11 @@ async function open(change) {
     drawCiphertext(ciphertext, change.kind === 'flip' ? change.at : -1)
     $('kem-secrets').replaceChildren(secret('Bob', exchange.sent.shared), secret('Alice', shared))
     return $('kem-verdict').textContent = same ? 'Both have the same secret.'
-      : `The secrets differ, because bit 0 of byte ${number(change.at)} changed. Alice gets no error: ML-KEM answers a damaged ciphertext with a secret that is useless, so that an attacker learns nothing from a refusal. This is implicit rejection.`
+      : `The secrets differ, because one bit of byte ${number(change.at)} changed. Alice gets no error. ML-KEM gives her a useless secret instead, so that an attacker learns nothing from a refusal. This is called implicit rejection.`
   } catch (failure) {
     drawCiphertext(change.kind === 'drop' ? exchange.sent.ciphertext.slice(0, -1) : exchange.sent.ciphertext)
     $('kem-secrets').replaceChildren(secret('Bob', exchange.sent.shared))
-    $('kem-verdict').textContent = 'Alice has no secret. A ciphertext of the wrong length is malformed, and it is refused before any key is used.'
+    $('kem-verdict').textContent = 'Alice has no secret. The ciphertext has the wrong length, so it was refused before any key was used.'
     throw failure
   }
 }
@@ -192,8 +192,8 @@ const signLattice = (again) => run(async () => {
   $('dsa-result').hidden = false
   const drawn = signed.seal.draws.length ? `Signing drew ${signed.seal.draws.map(line).join(', ')}.` : ''
   $('dsa-note').textContent = [
-    again && equal(before, signature) ? 'The same bytes as before: nothing random went in.' : again ? 'Other bytes than before.' : '',
-    deterministic ? 'Deterministic signing draws nothing.' : 'Hedged signing mixes 32 fresh bytes into each signature.',
+    again && equal(before, signature) ? 'The same signature as before, because nothing random went in.' : again ? 'A different signature than before.' : '',
+    deterministic ? 'Deterministic signing uses no randomness.' : 'Hedged signing mixes 32 fresh bytes into each signature.',
     drawn,
   ].filter(Boolean).join(' ')
   show($('dsa-public'), 'Public key', signed.keys.public)
@@ -268,16 +268,16 @@ on('vein-form', 'submit', () => run(async () => {
 
 on('vein-sign', 'click', () => run(async () => {
   const s = await vein.sign()
-  const why = { missing: 'there is no record of the counter', uncertain: 'the record cannot be trusted', exhausted: 'every one-time key is used', out_of_range: 'the record lies outside of the tree' }[s.reason]
-  $('vein-note').textContent = s.path === 'stateful' ? `Signed with leaf ${s.counter}.` : `Signed without a counter, because ${why}.`
+  const why = { missing: 'the counter is gone', uncertain: 'the counter cannot be trusted', exhausted: 'every one-time key is used', out_of_range: 'the counter points outside the tree' }[s.reason]
+  $('vein-note').textContent = s.path === 'stateful' ? `Signed with one-time key ${s.counter}.` : `Signed the longer way, because ${why}.`
   drawVein()
   return $('vein-note').textContent
 }))
 const fault = (kind, counter) => run(async () => {
   const applied = await vein.fault(kind, counter)
-  $('vein-note').textContent = !applied ? `Seek to ${counter}: not applied. The counter only moves forward.` : {
-    lose: 'The record of the counter is gone.', mark_uncertain: 'The record is marked as uncertain.', exhaust: 'The record says that every leaf is used.',
-    fail_next_write: 'The next write of the counter will fail. The signer writes before it signs.', seek: `The counter moved to ${counter}. The leaves before it are given up.`,
+  $('vein-note').textContent = !applied ? `The counter did not move to ${counter}. It only moves forward.` : {
+    lose: 'The counter is gone. Sign again.', mark_uncertain: 'The counter is marked as uncertain. Sign again.', exhaust: 'The counter says that every one-time key is used. Sign again.',
+    fail_next_write: 'The next write of the counter will fail. The signer writes before it signs, so it will notice.', seek: `The counter moved to ${counter}. The one-time keys before it are given up.`,
   }[kind]
   drawVein()
   return $('vein-note').textContent
@@ -286,7 +286,7 @@ for (const button of document.querySelectorAll('[data-fault]')) button.addEventL
 on('vein-seek', 'submit', () => {
   const counter = $('vein-counter').value
   if (/^\d{1,19}$/.test(counter)) fault('seek', counter)
-  else $('vein-note').textContent = 'Seek needs a number of 0 or more.'
+  else $('vein-note').textContent = 'Enter a number of 0 or more.'
 })
 
 // The tree of one-time keys: a vine for the unbalanced shape, a row otherwise.
@@ -313,12 +313,12 @@ function leaves() {
 
 function drawVein() {
   const more = vein.capacity > 32 ? ` The first 32 of ${number(vein.capacity)} are drawn.` : ''
-  $('vein-leaves').replaceChildren(leaves(), el('figcaption', {}, el('b', {}, vein.next === null ? 'Next counter: null. ' : `Next counter: ${vein.next}. `),
-    vein.next === null ? 'The store has no active record, so the next signature is stateless.' : 'Crossed leaves are used, and the filled one is next.', more))
+  $('vein-leaves').replaceChildren(leaves(), el('figcaption', {}, el('b', {}, vein.next === null ? 'No counter to trust. ' : `Next counter: ${vein.next}. `),
+    vein.next === null ? 'The next signature will not use it.' : 'Crossed keys are used. The filled one is next.', more))
   $('vein-table').tBodies[0].replaceChildren(...vein.signatures.map((s, i) => el('tr', {}, el('th', { scope: 'row' }, String(i + 1)), el('td', {}, s.path),
     el('td', {}, s.counter ?? s.reason), el('td', {}, number(s.signature.length)), el('td', {}, s.valid ? 'yes' : 'no'))))
   const counters = vein.counters
-  $('vein-verdict').textContent = counters.length === 0 ? 'No counter was used yet.'
+  $('vein-verdict').textContent = counters.length === 0 ? 'Nothing signed yet.'
     : vein.repeats ? `Counters used: ${counters.join(', ')}. One of them repeats. This is a defect: please report it.` : `Counters used: ${counters.join(', ')}. None repeats.`
 }
 
@@ -379,9 +379,9 @@ on('replay-form', 'submit', () => {
     const output = values.map(([, bytes]) => toHex(bytes)).join()
     const before = replayed.get(key)
     replayed.set(key, output)
-    $('replay-note').textContent = last.value.path ? `Path ${last.value.path}, ${last.value.counter === null ? `reason ${last.value.reason}` : `counter ${last.value.counter}`}. The store keeps the counter of this key while the Worker lives, so a second run does not sign with the same leaf.` : ''
-    return $('replay-verdict').textContent = before === undefined ? 'Run it again: the same script gives the same bytes.'
-      : before === output ? 'Byte for byte the same as the last run with this script.' : 'Other bytes than the last run with this script.'
+    $('replay-note').textContent = last.value.path ? `Path ${last.value.path}, ${last.value.counter === null ? `reason ${last.value.reason}` : `counter ${last.value.counter}`}. The counter of this key is still in memory, so a second run does not use the same one-time key.` : ''
+    return $('replay-verdict').textContent = before === undefined ? 'Run it again. The same input gives the same output.'
+      : before === output ? 'Byte for byte the same as the last run with this input.' : 'Not the same as the last run with this input.'
   }, { layers: false })
 })
 
