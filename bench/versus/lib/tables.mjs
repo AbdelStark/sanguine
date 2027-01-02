@@ -2,7 +2,7 @@
 
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { ratio, summary } from "./stats.mjs";
+import { geometricMean, ratio, summary } from "./stats.mjs";
 
 export const CONTROL = "sanguine.again";
 export const LANE_TITLES = {
@@ -32,7 +32,29 @@ export function rows(document, id, lane) {
       const { runs_ns: runs, check } = measured[entry.id];
       return { entry, check, own: entry.id === OWN[lane], ...summary(runs), relative: ratio(runs, own.runs_ns) };
     })
-    .sort((a, b) => a.median - b.median);
+    .sort((a, b) => a.time - b.time);
+}
+
+export const FAMILIES = [
+  ["ML-KEM", "mlkem."], ["ML-DSA", "mldsa."], ["SLH-DSA with SHA-2", "slhdsa.sha2-"], ["SLH-DSA with SHAKE", "slhdsa.shake-"], ["Hash functions", "hash."],
+];
+
+/**
+ * The libraries of one lane on one family, fastest first. `score` is the geometric mean of the relative times over the
+ * cases that start from encoded keys and that the library has. 1 is sanguine.
+ */
+export function standings(documents, prefix, lane) {
+  const found = new Map();
+  for (const document of documents) {
+    for (const id of Object.keys(document.cases)) {
+      if (!id.startsWith(prefix) || id.endsWith(".ready")) continue;
+      for (const { entry, own, relative } of rows(document, id, lane)) {
+        if (!found.has(entry.id)) found.set(entry.id, { entry, own, ratios: [] });
+        found.get(entry.id).ratios.push(relative.ratio);
+      }
+    }
+  }
+  return [...found.values()].map(({ ratios, ...rest }) => ({ ...rest, cases: ratios.length, score: geometricMean(ratios) })).sort((a, b) => a.score - b.score);
 }
 
 /** How far apart the two measurements of the same program are, over all cases. */

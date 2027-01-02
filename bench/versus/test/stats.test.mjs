@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { generator, geometricMean, median, plan, ratio, shuffled, summary } from "../lib/stats.mjs";
+import { generator, geometricMean, median, plan, quartile, ratio, shuffled, summary } from "../lib/stats.mjs";
 
 const noisy = (centre, n, seed) => {
   const random = generator(seed);
@@ -13,6 +13,13 @@ test("median of odd and even lists", () => {
   assert.throws(() => median([]));
 });
 
+test("first quartile by nearest rank", () => {
+  assert.equal(quartile([4, 1, 3, 2]), 1);
+  assert.equal(quartile([7, 6, 5, 4, 3, 2, 1]), 2);
+  assert.equal(quartile([10, 9, 8, 7, 6, 5, 4, 3, 2, 1]), 3);
+  assert.throws(() => quartile([]));
+});
+
 test("the same seed gives the same order and the same interval", () => {
   const list = [1, 2, 3, 4, 5, 6, 7];
   assert.deepEqual(shuffled(list, generator(7)), shuffled(list, generator(7)));
@@ -20,8 +27,8 @@ test("the same seed gives the same order and the same interval", () => {
   assert.deepEqual(summary(noisy(100, 10, 1)), summary(noisy(100, 10, 1)));
 });
 
-test("an interval contains its median and grows with the noise", () => {
-  const { median: m, interval: [low, high] } = summary(noisy(100, 12, 3));
+test("an interval contains its time and grows with the noise", () => {
+  const { time: m, interval: [low, high] } = summary(noisy(100, 12, 3));
   assert.ok(low <= m && m <= high && low > 96 && high < 104);
   assert.deepEqual(summary([5, 5, 5]).interval, [5, 5]);
 });
@@ -35,9 +42,9 @@ test("the interval of a ratio covers the true ratio about as often as it says", 
   assert.ok(covered >= 180, `${covered} of 200`);
 });
 
-test("one disturbed run does not move the ratio", () => {
+test("disturbed runs do not move the ratio, even if they are the majority", () => {
   const a = noisy(100, 11, 5);
-  a[3] *= 2;
+  for (const i of [0, 2, 3, 5, 8, 9]) a[i] *= 2;
   const { ratio: r } = ratio(a, noisy(100, 11, 6));
   assert.ok(Math.abs(r - 1) < 0.04);
 });

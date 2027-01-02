@@ -28,6 +28,13 @@ export function median(values) {
   return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
 }
 
+/** The first quartile by nearest rank. Interference from outside only ever makes a run slower, so the slow half of the runs
+ * says more about the machine than about the library. */
+export function quartile(values) {
+  if (!values.length) throw new Error("no values");
+  return [...values].sort((a, b) => a - b)[Math.ceil(values.length / 4) - 1];
+}
+
 const RESAMPLES = 2000;
 
 /** The 2.5 and 97.5 percent points of `statistic` over resampled lists of round numbers. */
@@ -43,16 +50,16 @@ function interval(rounds, statistic, seed) {
   return [values[Math.floor(0.025 * RESAMPLES)], values[Math.ceil(0.975 * RESAMPLES) - 1]];
 }
 
-/** The median of the runs with its 95 percent bootstrap interval. */
+/** The time of a library on a case: the first quartile of its runs, with a 95 percent bootstrap interval. */
 export const summary = (runs, seed = 1) => ({
-  median: median(runs),
-  interval: interval(runs.length, (picked) => median(picked.map((i) => runs[i])), seed),
+  time: quartile(runs),
+  interval: interval(runs.length, (picked) => quartile(picked.map((i) => runs[i])), seed),
 });
 
 /** How many times the time of `b` is the time of `a`. Run `i` of both belongs to the same round and is resampled with it. */
 export function ratio(a, b, seed = 1) {
   if (a.length !== b.length) throw new Error("a ratio needs the same rounds on both sides");
-  const of = (picked) => median(picked.map((i) => a[i])) / median(picked.map((i) => b[i]));
+  const of = (picked) => quartile(picked.map((i) => a[i])) / quartile(picked.map((i) => b[i]));
   return { ratio: of([...a.keys()]), interval: interval(a.length, of, seed) };
 }
 

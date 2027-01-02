@@ -37,9 +37,9 @@ sanguine is in all three. It has no assembly and no vector code, so its entry in
 
 **Separate processes, in random order.** A run is one process for one library and one case, pinned to one processor. It warms up, then times batches of at least a millisecond. One round runs everything once, in a new random order. So a slow minute of the machine hits all libraries alike, and the memory layout of one lucky process does not decide a result.
 
-**Intervals, not only numbers.** A time is the median over the rounds. Its interval comes from resampling the rounds (bootstrap, 95 percent). A ratio is resampled with both libraries from the same round.
+**Intervals, not only numbers.** A time is the first quartile over the rounds: one run in four is faster, three are slower. On a shared host other tenants can slow a run down to half its speed, and nothing ever speeds one up, so the slow runs say more about the machine than about the library. The interval comes from resampling the rounds (bootstrap, 95 percent). A ratio is resampled with both libraries from the same round.
 
-**A control.** sanguine takes part twice, as the same program under two names. The difference between the two is the error of the method, and RESULTS.md reports it above each set of tables. Smaller differences between libraries mean nothing.
+**A control.** sanguine takes part twice, as the same program under two names. The difference between the two is the error of the method, and RESULTS.md reports it above each set of tables. Smaller differences between libraries mean nothing. The control also decided how a time is computed: we started with the median, and in the SLH-DSA run, which had busier neighbours, it put the two sanguines up to 76 percent apart. With the first quartile it is 4 percent. All runs are in [results/](results), so you can compute it your way.
 
 ## What to keep in mind
 

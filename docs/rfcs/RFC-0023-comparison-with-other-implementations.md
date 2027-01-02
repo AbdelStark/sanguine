@@ -52,11 +52,12 @@ A time without a reference does not tell a reader whether it is good. People who
 | VS-5 | The process is the unit of the statistics, and rounds are in random order | Samples of one process share its memory layout and its moment |
 | VS-6 | Batch sizes are calibrated. RFC-0019 has fixed counts | The same operation takes microseconds in one library and milliseconds in another |
 | VS-7 | sanguine takes part twice | The distance between the two is a measured error, not an assumed one |
-| VS-8 | Results are committed with the tree id of `pkg/sanguine`, not made in CI | Shared runners are too noisy for ratios, and a tree id stays valid after a squash |
+| VS-8 | The time of a library is the first quartile over the rounds | Interference only adds time. In the first SLH-DSA run the median put the control up to 76 percent off, and the first quartile 4 percent |
+| VS-9 | Results are committed with the tree id of `pkg/sanguine`, not made in CI | Shared runners are too noisy for ratios, and a tree id stays valid after a squash |
 
 ### Document
 
-`sanguine.versus/v1` holds the label, the tree ids of `pkg/sanguine` and `bench/versus`, the machine, the stolen processor time, the settings with the seed, the `implementations` entries, and `cases`: for each case and library the kind of check, the batch, the number of samples, the warmup and `runs_ns`, the time of one operation in each round. Medians and intervals are not stored. `report.mjs` computes them from `runs_ns`, so a reader can too.
+`sanguine.versus/v1` holds the label, the tree ids of `pkg/sanguine` and `bench/versus`, the machine, the stolen processor time, the settings with the seed, the `implementations` entries, and `cases`: for each case and library the kind of check, the batch, the number of samples, the warmup and `runs_ns`, the time of one operation in each round. Quartiles and intervals are not stored. `report.mjs` computes them from `runs_ns`, so a reader can too.
 
 ### CI
 
@@ -76,4 +77,4 @@ The job `versus` tests the statistics, regenerates the fixtures, compares `RESUL
 
 ## Testing Strategy
 
-`bench/versus/test/` covers the median, the intervals (including how often they contain a known ratio), the plan of batches and the comparison of results. `check-harness.mjs` covers the harnesses.
+`bench/versus/test/` covers the quartile, the intervals (including how often they contain a known ratio), the plan of batches and the comparison of results. `check-harness.mjs` covers the harnesses.
