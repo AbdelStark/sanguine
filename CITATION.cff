@@ -1,8 +1,10 @@
 cff-version: 1.2.0
-message: "If you use this work, please cite it as below, with the commit that you used."
+message: "If you use this work, please cite it as below, with the version or the commit that you used."
 title: "sanguine: Post-quantum cryptography in Blood, with a Lean 4 model"
 abstract: "A clean-room reference library for post-quantum cryptography, written in Blood without unsafe code or foreign bindings. A Lean 4 package serves as executable specification, proof carrier and test oracle. Pre-alpha: it must not be used to protect real data, keys or funds."
 type: software
+version: 0.1.0
+date-released: 2027-01-02
 authors:
   - alias: AbdelStark
     given-names: Abdel

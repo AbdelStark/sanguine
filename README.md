@@ -149,7 +149,7 @@ The Lean part needs [elan](https://github.com/leanprover/elan), which installs t
 
 ## Citation
 
-To cite sanguine, use the "Cite this repository" button on GitHub, or [CITATION.cff](CITATION.cff). There is no release yet, so name the commit that you used.
+To cite sanguine, use the "Cite this repository" button on GitHub, or [CITATION.cff](CITATION.cff). Name the version or the commit that you used.
 
 ## Licence
 

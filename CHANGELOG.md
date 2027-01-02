@@ -4,8 +4,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ## Unreleased
 
+## 0.1.0 - 2027-01-02
+
+The first milestone release. It is a reference for study and testing. It has had no audit, and it must not protect real data, keys or funds.
+
 ### Added
 
+- ML-KEM-512, 768 and 1024 (FIPS 203), ML-DSA-44, 65 and 87 (FIPS 204) and the 12 parameter sets of SLH-DSA (FIPS 205), behind one facade: `sanguine.marrow`, `sanguine.pulse`, `sanguine.clot`, `sanguine.dialysis` and `sanguine.assay`.
+- SHA-2, SHA-3, SHAKE, HMAC and MGF1 in `sanguine.hash`, and the transforms of both lattice rings in `sanguine.ntt`.
+- Linear secrets: a program that can forget to wipe a key does not compile.
+- A Lean 4 model of every scheme, with eight theorems about the models and the record replay that compares the library with them.
 - Apache License 2.0, which replaces the proposal `MIT OR Apache-2.0`.
 - Website with a landing page, guides, an API reference from the compiler, the benchmark documents and a playground, published from `main` after an identity check.
 - Worker protocol `sanguine.playground/v1` of the playground.
@@ -15,3 +23,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 - `sanguine-harness golf`: the checker of the shrincspl.us inequality, with the schemas `sanguine.golf-input/v1` and `sanguine.golf-report/v1` and the committed input `vectors/shrincs/golf.ndjson`.
 - Schema `sanguine.bench/v1` of the benchmark documents, in `bench/schema/`.
 - Lock file of the NIST ACVP vectors, tag `v1.1.0.44`, with `tools/vectors` to fetch and verify them.
+
+### Known limits
+
+- No claim of constant time for the machine code.
+- The five loop bounds of `spec/Sanguine/Basic.lean` have been compared with the standards by their author only. [Issue 201](https://github.com/AbdelStark/sanguine/issues/201) asks for a second person.
+
+Pins: Blood 0.0.27; Lean v4.37.0; ACVP v1.1.0.44; BIP-363 19e39029; shrincspl.us contract 717265a6

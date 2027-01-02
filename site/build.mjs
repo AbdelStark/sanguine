@@ -142,7 +142,7 @@ function header(up, current, plain = false) {
 function footer(up) {
   return `<footer class="foot">
 <dl class="specimen">
-<div><dt>Specimen</dt><dd>${site.name}, unreleased</dd></div>
+<div><dt>Specimen</dt><dd>${site.name}, ${site.version ?? 'unreleased'}</dd></div>
 <div><dt>Drawn</dt><dd><a href="${repo}/commit/${commit}">${commit.slice(0, 7)}</a> ${drawn}</dd></div>
 <div><dt>Toolchain</dt><dd>blood ${toolchain}</dd></div>
 <div><dt>Status</dt><dd>${site.status}</dd></div>
