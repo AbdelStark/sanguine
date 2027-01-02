@@ -114,7 +114,7 @@ function main() {
     label: values.label,
     // The tree ids stay valid after a squash merge: git rev-parse COMMIT:pkg/sanguine
     library_tree: git("rev-parse", "HEAD:pkg/sanguine"),
-    suite_tree: git("rev-parse", "HEAD:bench/versus"),
+    harness_tree: git("rev-parse", "HEAD:bench/versus/harness"),
     started_at: started.toISOString(),
     minutes: Math.round((Date.now() - started) / 60000),
     machine: machine(cpu),

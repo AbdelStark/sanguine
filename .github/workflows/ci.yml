@@ -544,6 +544,7 @@ jobs:
         if: env.FULL == 'true'
         run: |
           rustup toolchain install 1.100.1 --profile minimal && rustup default 1.100.1
+          export PATH="$JAVA_HOME_21_X64/bin:$PATH" # the runner's default is an older one
           for harness in js c rust zig go java; do
             echo "::group::$harness"
             bench/versus/harness/$harness/build
