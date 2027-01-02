@@ -266,7 +266,7 @@ KatReplay.
 | ML-DSA sign and verify | Parameter set; message; context; hedged or deterministic; "alter the message before verifying" | `keygen`, `seal`, `verify` | Signature length; `valid`; under KatReplay the draw log of `seal` shows `MlDsaRnd` when hedged and is empty when deterministic |
 | SLH-DSA signing | One of the 12 parameter sets (default an `f` set); `s` sets are labelled as slow | `keygen`, `seal`, `verify` | Elapsed time per call while the page stays usable; Cancel; signature length |
 | SHRINCS with state faults | Profile: SHRINCS, or ShrincsPlusRef with the word experimental in its label (rule XP-4 of [RFC-0014](RFC-0014-shrincsplus-profile-slot-and-checker.md)); Structure (default unbalanced, depth 4); Sign; buttons Lose state, Mark uncertain, Exhaust, Fail next write; Seek forward with a counter field | `keygen_vein`, `seal_vein`, `vein_fault`, `vein_peek`, `verify` | For each signature: path, counter or fallback reason, length, and the next counter of the store. After Lose state the next signature is stateless with reason `missing`. With the default structure (five leaves) the sixth signature is stateless with reason `exhausted`. The page lists the counters used and states that none repeats |
-| KatReplay inspection | Operation; one hexadecimal field per scheduled draw; "omit the last segment" | `configure`, `feed`, the operation | The draw log as a table of purpose, length and offset; identical output on every run, except that a SHRINCS key generated twice from one seed in one session meets its existing counter record, so its signatures continue at the stored counter; `marrow` errors when the script is short or out of order |
+| KatReplay inspection | Operation; one hexadecimal field per scheduled draw; "leave out the last one" | `configure`, `feed`, the operation | The draw log as a table of purpose, length and offset; identical output on every run, except that a SHRINCS key generated twice from one seed in one session meets its existing counter record, so its signatures continue at the stored counter; `marrow` errors when the script is short or out of order |
 
 Message and context fields are text and are sent as UTF-8. The SLH-DSA and SHRINCS examples sign a
 fixed demonstration message with the empty context.
@@ -292,7 +292,7 @@ Seed entry for KatReplay is validated on the page before anything is sent:
 The schedule (purpose and length per operation) comes from
 [RFC-0005](RFC-0005-marrow-entropy-service.md) and is data in `js/schedule.mjs`; test
 `playground.schedule` compares it with the draw log the module returns. Run is disabled while a
-field is invalid. A "fill with demonstration seed" button enters the bytes `00, 01, 02, ...`,
+field is invalid. A "fill with demonstration bytes" button enters the bytes `00, 01, 02, ...`,
 starting again at `00` in each field.
 
 ### Security posture

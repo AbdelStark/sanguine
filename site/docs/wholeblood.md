@@ -1,32 +1,31 @@
-# WholeBlood
+# Secrets
 
-Most leaked secrets are forgotten, not stolen: a buffer that stays in memory after an error. sanguine uses linear types to turn that mistake into a compile error.
-
-> [!NOTE]
-> A [review of 2026-12-31](../../docs/reviews/secret-lifecycle.md) read every function of the library against these rules. It was internal, not an audit.
+Wiping a key is easy. Wiping it on every path, including the one where the third call fails, is what people forget. In sanguine the compiler keeps track: a program that can lose a secret does not compile.
 
 ## Linear secrets
 
-`WholeBlood` holds secret bytes. It is a linear struct, so each value must be consumed exactly once:
+`WholeBlood` holds secret bytes. It is linear, which means that each value must be used up exactly once:
 
 ```blood
 pub linear struct WholeBlood { priv cell: Vec<u8> }
 ```
 
-If a function can return while it still owns a secret, it does not compile. That includes the hidden exits: a `?` that passes an error to the caller is an exit too, and the message points at it. Secret keys, shared secrets and the working memory of each scheme are linear as well.
+A function that can return while it still owns a secret is refused. A `?` that passes an error to the caller is such a return, and the compiler points at it. Secret keys, shared secrets and the working memory of each scheme are linear too.
 
-| Id | Rule | Enforced by |
-|---|---|---|
-| LN-1 | Every type in the table is declared `linear`. | Review; fixtures per type |
-| LN-2 | A linear secret is consumed by exactly one sink, and every sink that holds bytes overwrites them with `std.mem.volatile_zero` or `volatile_zero_slice` before releasing the cell. | Compiler (`linear_not_consumed`, `use_after_move`); ZU-7; scrub witness |
-| LN-3 | A function that owns linear secrets arranges their cleanup before the first operation that can fail. | Compiler: `linear_not_consumed` at the `?` |
-| LN-4 | Output buffers that may hold partial secret-derived data are zeroed on failure. | Pattern P4; `dialysis.errdefer_observed`; per-engine tests |
-| LN-5 | Secret types derive nothing: no `Show`, `Eq`, `Copy` or JSON encoding. Secret bytes are compared with `dialysis.ct_eq`. | Compiler: `derive_attr`, `invalid_copy`, `trait_impl` |
-| LN-6 | Secret bytes are stored in heap cells, so that there is one authoritative copy. Fixed arrays passed by value are avoided for secrets. | Review |
+These are the rules that the library follows, and what enforces each one. A [review on 2026-12-31](../../docs/reviews/secret-lifecycle.md) read every function against them. It was our own, not an audit.
+
+| Rule | Enforced by |
+|---|---|
+| Every type that holds a secret is `linear` | Review, and a program per type that must not compile |
+| One sink uses up each secret, and it overwrites the bytes before it frees them | The compiler, a gate on the generated code, and tests |
+| The cleanup of a secret is in place before the first call that can fail | The compiler, at the `?` |
+| An output buffer that may hold part of a secret is zeroed when the function fails | Tests |
+| A secret cannot be printed, copied, turned into JSON or compared with `==` | The compiler |
+| Secret bytes live on the heap, so that there is one copy to wipe | Review |
 
 ## Sinks
 
-A function that consumes a secret is called a sink. It overwrites the bytes with a primitive that the optimizer may not remove, and then releases the memory.
+A sink is the function that uses a secret up. It overwrites the bytes, with a write that the optimizer may not remove, and then frees the memory.
 
 | Value | Sink |
 |---|---|
@@ -35,15 +34,15 @@ A function that consumes a secret is called a sink. It overwrites the bytes with
 | `pulse.SharedSecret` | `SharedSecret.retire` |
 | Working memory of a scheme | A private sink, built on `scrub_u16`, `scrub_i32`, `scrub_u32` and `scrub_bytes` |
 
-Register the sink on the line after the secret appears. `defer` runs on every exit:
+Call the sink with `defer`, on the line after the secret appears. It then runs on every exit:
 
 {{code_key_exchange}}
 
-Use `errdefer` when the secret leaves the function on success: it runs only if the function fails.
+If the function hands the secret to its caller, use `errdefer`. It runs only when the function fails.
 
 ## What the compiler rejects
 
-Each row is a program in `tests/negative/` that must not compile, with the code that the compiler must give.
+Each row is a program in [`tests/negative/`](../../tests/negative) that CI tries to compile. It has to fail, with exactly this code.
 
 | Misuse | Fixture | Diagnostic |
 |---|---|---|
@@ -65,16 +64,18 @@ Each row is a program in `tests/negative/` that must not compile, with the code 
 
 ## What linearity does not guarantee
 
+The type system guards the container. It does not guard everything that a secret touches.
+
 | # | Limit |
 |---|---|
 | L1 | Copies through views. `expose` returns bytes that code can read and copy. The compiler does not track where they go. Review covers this. |
 | L2 | Copies made by generated code. Registers, stack spill slots and vector temporaries are not wiped. |
-| L3 | Traps. A trap skips `defer` and `errdefer`, so secrets live at that moment stay in memory until the process or Wasm instance is discarded. NT-1 keeps untrusted input from causing traps ([spec 04](../../docs/spec/04-error-model.md#traps)). |
+| L3 | Traps. A trap skips `defer` and `errdefer`, so secrets live at that moment stay in memory until the process or Wasm instance is discarded. Untrusted input must never cause one ([spec 04](../../docs/spec/04-error-model.md#traps)). |
 | L4 | History of adopted vectors. `from_bytes` wipes the cell it adopts when scrubbed. It cannot wipe earlier cells if the vector was grown before adoption. |
 | L5 | Non-linear working storage. Hash states and output buffers are wiped by convention; forgetting one is not a compile error. |
 | L6 | Reads inside the library package. The field is private to the package, not to one function. |
 | L7 | The host. A Wasm host can read all of linear memory at any time; a debugger, a core dump or swap can expose a native process. |
 | L8 | Timing. The helpers of `sanguine.dialysis` avoid branches on secret data at source level. The compiler may still emit a branch; no measurement is made in 0.1. |
-| L9 | Whether a sink ran. Linearity proves that every structured exit consumes the value through some sink. That the sink's body wipes is shown by tests and the scrub witness, not by the type system. |
+| L9 | Whether a sink ran. Linearity proves that every structured exit consumes the value through some sink. That the sink wipes is shown by tests and by a gate on the generated code, not by the type system. |
 
-Linearity says nothing about timing. There is no constant-time claim. [RFC-0004](../../docs/rfcs/RFC-0004-wholeblood-and-dialysis.md) has the design.
+[RFC-0004](../../docs/rfcs/RFC-0004-wholeblood-and-dialysis.md) has the design.

@@ -1,35 +1,35 @@
 # Profiles
 
-A profile is one parameter set of one scheme. It is a type with three parts:
+A profile is one parameter set, written as a type:
 
 ```blood
-pub struct Profile<A, R, S> {}
+sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlKem>   // ML-KEM-768
 ```
 
 | Part | Meaning | Values |
 |---|---|---|
-| `A` | Tier, named after ABO groups | `TypeO` for NIST categories 1 and 2, `TypeA` for 3, `TypeAB` for 5 |
-| `R` | Rh marker | `RhNeg`: post-quantum only. `RhPos` is reserved for hybrids and not defined |
-| `S` | Scheme | `MlKem`, `MlDsa`, four markers for SLH-DSA, `Shrincs`, `ShrincsPlusRef` |
+| Tier | How strong | `TypeO` for NIST categories 1 and 2, `TypeA` for 3, `TypeAB` for 5 |
+| Rh marker | Post-quantum alone, or a hybrid | `RhNeg` for post-quantum alone. `RhPos` is reserved for hybrids and does not exist yet |
+| Scheme | Which algorithm | `MlKem`, `MlDsa`, `SlhSha2S`, `SlhSha2F`, `SlhShakeS`, `SlhShakeF`, `Shrincs`, `ShrincsPlusRef` |
 
-The type has no values and costs nothing when the program runs. Its only job is to make wrong combinations fail to compile.
+The type exists only while compiling. It costs nothing when the program runs.
 
-## Why this helps
+## Why a type
 
-ML-KEM-768 and ML-KEM-1024 both use byte arrays for their keys. If a library passes them around as bytes, a mix-up is found at run time, or not at all. Here `PublicKey<P>` and `SecretKey<P>` carry the profile, and every operation asks for matching ones.
+Keys of ML-KEM-768 and ML-KEM-1024 are both byte strings. A library that passes them around as bytes finds a mix-up when the program runs, or never. Here a `PublicKey<P>` carries its profile, and every operation asks for values that match.
 
-Some operations do not exist for some profiles. A signature scheme has no decapsulation. SHRINCS keys need a counter, so they do not fit the plain signing function. The compiler refuses those calls too.
+Some calls make no sense at all, and those do not compile either. A signature scheme has no decapsulation. A SHRINCS key cannot go to the signing function that has no counter.
 
 ## The twenty profiles
 
-[The front page](https://abdelstark.github.io/sanguine/#profiles) draws them with their sizes, and [RFC-0003](../../docs/rfcs/RFC-0003-profile-dispatch.md#profiles) has the exact table. Exactly 20 combinations are valid.
+Twenty combinations exist. [The API reference](api-reference.md#profiles) lists them with their names and codes, and [the front page](https://abdelstark.github.io/sanguine/#profiles) draws their sizes.
 
 ## A tier is not a category
 
-ML-DSA-44 is in NIST category 2. It shares `TypeO` with the category 1 sets, so that every profile has a tier. Read the category from the table when you compare security levels.
+ML-DSA-44 is in NIST category 2, and ML-KEM-512 in category 1. Both are `TypeO`. When you compare security levels, compare the categories in [RFC-0003](../../docs/rfcs/RFC-0003-profile-dispatch.md#profiles), not the tiers.
 
-## In a program
+## In your code
 
-You write the full type once, where a key is made or where bytes come in. Keep the rest of your code generic in `P`. [Examples](examples.md) shows both.
+Write the full type where a key is made or where bytes come in. Keep everything else generic in `P`, and the algorithm stays easy to replace. [Signing](examples.md#sign) shows such a function.
 
-A program that receives the profile as a number, like the WebAssembly interface, selects it with a `match`. The codes are in [section 03](../../docs/spec/03-data-model.md#profile-identifiers).
+If the profile arrives as a number, as in the WebAssembly interface, select it with a `match` over [the codes](api-reference.md#profiles).

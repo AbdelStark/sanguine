@@ -12,64 +12,67 @@
 
 <p align="center">
   <a href="https://github.com/AbdelStark/sanguine/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/AbdelStark/sanguine/ci.yml?branch=main&label=CI&style=for-the-badge&labelColor=090909" alt="CI status of main"></a>
-  <a href="#status"><img src="https://img.shields.io/badge/status-pre--alpha-C20F25?style=for-the-badge&labelColor=090909" alt="Status: pre-alpha"></a>
+  <a href="#what-is-missing"><img src="https://img.shields.io/badge/status-pre--alpha-C20F25?style=for-the-badge&labelColor=090909" alt="Status: pre-alpha"></a>
   <a href="https://github.com/anomalyco/blood/releases"><img src="https://img.shields.io/badge/Blood-0.0.27-A8432D?style=for-the-badge&labelColor=090909" alt="Blood 0.0.27"></a>
   <a href="spec/"><img src="https://img.shields.io/badge/Lean-4.37.0-A8432D?style=for-the-badge&labelColor=090909" alt="Lean 4.37.0"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-Apache--2.0-A8432D?style=for-the-badge&labelColor=090909" alt="Licence: Apache-2.0"></a>
 </p>
 
 <p align="center">
+  <a href="https://abdelstark.github.io/sanguine/playground.html"><strong>Playground</strong></a> &middot;
+  <a href="https://abdelstark.github.io/sanguine/docs/index.html"><strong>Docs</strong></a> &middot;
+  <a href="https://abdelstark.github.io/sanguine/benchmarks.html"><strong>Benchmarks</strong></a> &middot;
   <a href="#quick-start"><strong>Quick start</strong></a> &middot;
-  <a href="#how-it-works"><strong>How it works</strong></a> &middot;
-  <a href="#status"><strong>Status</strong></a> &middot;
-  <a href="SPEC.md"><strong>Spec</strong></a> &middot;
-  <a href="https://abdelstark.github.io/sanguine/"><strong>Website</strong></a> &middot;
-  <a href="CONTRIBUTING.md"><strong>Contributing</strong></a> &middot;
-  <a href="SECURITY.md"><strong>Security</strong></a>
+  <a href="#what-is-missing"><strong>What is missing</strong></a>
 </p>
 
-sanguine is a clean-room reference library, written to be read and checked. It has no unsafe code and no foreign bindings. A Lean 4 package next to it serves as executable specification, carries the proofs, and produces the traces that the library is tested against.
+sanguine implements the three NIST post-quantum standards, and a draft signature scheme for Bitcoin, in [Blood](https://github.com/anomalyco/blood). There is no unsafe code and no foreign binding. Each scheme also exists as a Lean 4 model, and the library has to produce the same bytes.
 
 > [!WARNING]
-> **sanguine 0.1 must not be used to protect real data, keys or funds.** The toolchain is pre-alpha, nobody outside the project has reviewed the code, no constant-time claim is made for the machine code, and one scheme implements a draft. The reasons are in [docs/spec/06-security.md](docs/spec/06-security.md#non-production-status).
+> **sanguine 0.1 must not be used to protect real data, keys or funds.** Nobody outside the project has reviewed it, the Blood compiler is pre-alpha, and the timing of the machine code has not been measured. Use it to read, test and learn.
 
-Here is a function that makes room for a key and then forgets about it:
+## The idea
+
+This function makes room for a key and forgets about it:
 
 ```blood
 fn leaky() { let key = sanguine.dialysis.WholeBlood.zeroed(32) }
 ```
 
-The compiler will not have it:
+It does not compile:
 
 ```text
 rejected linear_not_consumed: linear value `key` must be consumed before scope exit
 ```
 
-Add `sanguine.dialysis.scrub(move key)`, which overwrites the bytes, and it compiles. Secrets live in a [`WholeBlood`](site/docs/wholeblood.md), so every path through the code has to say what happens to them. The compiler checks these containers only. Copies in registers, hash states and the memory that a host can read are outside, and [RFC-0004](docs/rfcs/RFC-0004-wholeblood-and-dialysis.md#what-linearity-does-not-guarantee) lists all the limits.
+Add `sanguine.dialysis.scrub(move key)`, which overwrites the bytes, and it does. Every key and every shared secret works this way, on error paths too.
+
+Two more mistakes are caught before the program runs:
+
+- **Mixing parameter sets.** An ML-KEM-768 key does not fit an ML-KEM-1024 ciphertext. They are different types.
+- **Hiding randomness.** A function that draws random bytes says so in its signature. Tests swap the source for fixed bytes and run the same code.
+
+The compiler guards the containers, not every copy. Registers, hash states and the host's view of memory are out of its reach. [The full list of limits](site/docs/wholeblood.md#what-linearity-does-not-guarantee) is short and worth reading.
 
 ## Quick start
 
-You need [Blood](https://github.com/anomalyco/blood) and a C compiler (Clang 16 or later on Linux), on Linux or an Apple Silicon Mac.
+To try it without installing anything, open [the playground](https://abdelstark.github.io/sanguine/playground.html). It runs the library in your browser, as WebAssembly.
+
+To build it you need [Blood](https://github.com/anomalyco/blood) and a C compiler (Clang 16 or later on Linux), on Linux or an Apple Silicon Mac:
 
 ```sh
 git clone https://github.com/AbdelStark/sanguine && cd sanguine
 blood toolchain install 0.0.27 && blood pkg fetch
-blood test --skip-tag slow
+blood run --release sanguine.examples.main
 ```
 
-Do not take a README's word for the hash functions. With Node.js 24, run them against the official NIST vectors (a download of about 91 MB, checked against a lock file):
+To use it in your own project:
 
 ```sh
-tools/vectors fetch
-blood build sanguine.assay.harness.main -o sanguine-harness
-./sanguine-harness kat vectors/cache/SHA3-256-2.0
+blood pkg add github:AbdelStark/sanguine@v0.1.0 --path pkg/sanguine
 ```
 
-The last command ends with `passed 152, failed 0, skipped 1047, result pass`. The skipped cases are messages that are not whole bytes and very large inputs, which the library does not take. Over all eight SHA-2, SHA-3, SHAKE and HMAC sets it is 4,175 passed, 0 failed and 4,773 skipped.
-
-### Use it
-
-Two parties agree on a secret with ML-KEM-768. This is a whole function of [`examples/`](examples):
+Here is a complete key exchange, from [`examples/`](examples):
 
 ```blood
 pub fn key_exchange() -> bool needs { sanguine.marrow.Marrow } fails { sanguine.marrow.Error, sanguine.Fault } {
@@ -89,25 +92,33 @@ pub fn key_exchange() -> bool needs { sanguine.marrow.Marrow } fails { sanguine.
 }
 ```
 
-The parameter set is a type, the randomness is a declared need, and every `defer` is mandatory: without it, the program does not compile. Run this one and three more with `blood run --release sanguine.examples.main`, or try them in [the playground](https://abdelstark.github.io/sanguine/playground.html) without installing anything. [Installation](site/docs/installation.md) says how to add the library to a project of yours, and [WebAssembly](site/docs/webassembly.md) how to call it from JavaScript.
+Remove a `defer` line and the compiler points at the exit where a secret would be left behind. [The docs](https://abdelstark.github.io/sanguine/docs/index.html) cover signing, parsing bytes from a network, and [calling the WebAssembly module](site/docs/webassembly.md) from JavaScript.
 
-## Status
+## What is in it
 
-ML-KEM, ML-DSA and SLH-DSA work in Blood. All official NIST cases that 0.1 covers pass: 240 of ML-KEM, 345 of ML-DSA and 792 of SLH-DSA. Every pull request runs them, except 168 slow signature cases of SLH-DSA, which so far run only by hand. The pre-hash mode and the external `mu` are not in 0.1, so their 726 cases are left out. SHRINCS signs and verifies too, and its vectors come from the pinned reference of the draft.
+| Scheme | For | Source | Parameter sets | Official cases passed |
+|---|---|---|---|---|
+| ML-KEM | Key exchange | FIPS 203 | 3 | 240 |
+| ML-DSA | Signatures, from lattices | FIPS 204 | 3 | 345 |
+| SLH-DSA | Signatures, from hashes alone | FIPS 205 | 12 | 792 |
+| SHRINCS | Small signatures, with a counter | Draft BIP-363, 0.2.0 | 1, and 1 experimental | No NIST cases exist |
+| SHA-2, SHA-3, SHAKE, HMAC | Used by the schemes above | FIPS 180-4, 202, 198-1 | | 4,175 |
 
-| Part | Lean model | Blood |
-|---|---|---|
-| SHA-256, SHA-512, SHA3-256, SHA3-512, SHAKE, HMAC, MGF1 | Yes | Yes |
-| Ring arithmetic and NTT for ML-KEM and ML-DSA | Yes | Yes |
-| Linear secrets and wiping | | Yes |
-| ML-KEM-512, -768, -1024 (FIPS 203) | Yes | Yes |
-| ML-DSA-44, -65, -87 (FIPS 204) | Yes | Yes |
-| SLH-DSA, 12 parameter sets (FIPS 205) | Yes | Yes |
-| SHRINCS (draft BIP-363, version 0.2.0) | Yes | Yes |
+All 5,552 NIST cases that 0.1 covers pass. The nightly run takes every one of them, and pull requests leave out 168 slow ones.
 
-[The benchmarks](https://abdelstark.github.io/sanguine/benchmarks.html) are made again for each commit on `main`. There is no audit. The [issues](https://github.com/AbdelStark/sanguine/issues) and the [implementation tracker](docs/roadmap/IMPLEMENTATION.md) show what comes next.
+Another 5,499 cases test what 0.1 does not have: messages that are not whole bytes, very large inputs, the pre-hash mode and the external `mu`. The reports count them as skipped. SHRINCS is checked against 270 records from the pinned reference of its draft.
 
-## How it works
+You can check the hash functions yourself. This downloads about 91 MB of vectors and compares them with a lock file first:
+
+```sh
+tools/vectors fetch
+blood build sanguine.assay.harness.main -o sanguine-harness
+./sanguine-harness kat vectors/cache/SHA3-256-2.0
+```
+
+It ends with `passed 152, failed 0, skipped 1047, result pass`. Any other folder in `vectors/cache` works the same way.
+
+## Why believe it
 
 ```mermaid
 flowchart LR
@@ -118,43 +129,47 @@ flowchart LR
     N[NIST vectors] --> T
 ```
 
-- **Two sources of truth, neither of them the code.** The library has to match the traces of the Lean model and the official NIST vectors. A gate keeps changes to the model and to the library in separate pull requests, so nobody can move the target and the arrow at once.
-- **Entropy comes from the caller.** It is a service that a function names in its signature, so a test can provide fixed bytes to the same code. The WebAssembly module asks its host for it.
-- **Programs that must not compile are tests.** [tests/negative](tests/negative) holds code that reaches for randomness, the host or foreign functions without permission, each with the diagnostic it has to produce.
+- **The code is judged from outside.** It has to match the NIST vectors and the traces of the Lean models, at points inside each computation and not only at the end.
+- **The judge and the code never change together.** A gate rejects a pull request that touches both.
+- **Programs that must not compile are tests.** [tests/negative](tests/negative) holds 73 of them, each with the error it has to produce.
 
-Eight theorems are proved, about the **models**: both NTTs invert, ML-KEM decapsulation is deterministic and rejects implicitly, and the SHRINCS signer never uses a leaf twice, among others. They do not cover the Blood code, which only testing connects to the model.
+Eight theorems are proved in Lean. Among them: both number theoretic transforms invert, ML-KEM answers a damaged ciphertext as the standard says, and the SHRINCS signer never uses a one-time key twice. They are about the **models**. Only testing connects the models to the library.
 
-## Repository layout
+## Speed
 
-| Directory | Contents |
+It is portable Blood, without assembly and without vector instructions. [The benchmarks](https://abdelstark.github.io/sanguine/benchmarks.html) are measured again for every commit on `main`, native and WebAssembly, with the machine that made them.
+
+## What is missing
+
+- **An audit.** There has been none.
+- **Evidence about timing.** The source avoids branches, indices and divisions on secrets. What the compiler makes of it has not been measured, so we do not claim constant time.
+- **A counter that survives a restart.** SHRINCS signs with a counter, and 0.1 keeps it in memory. You can write a durable store against [the conformance kit](docs/rfcs/RFC-0013-veinstate-and-safe-fallback.md#layer-conformance-kit).
+- **Hybrids** with classical schemes.
+
+[SECURITY.md](SECURITY.md) has the threat model and how to report a vulnerability. The [issues](https://github.com/AbdelStark/sanguine/issues) show what is being worked on.
+
+## Finding your way around
+
+| Path | What is there |
 |---|---|
-| `pkg/sanguine/` | The library: `hash`, `ntt`, `dialysis` (secrets), `marrow` (entropy), `pulse` (profiles), `clot` (signatures), `mlkem` (key exchange), `mldsa`, `slhdsa` and `shrincs` (parameter sets), `assay` (rejections, and the test harness in `assay/harness`), `wasm` |
-| `spec/` | Lean 4 models and proofs |
-| `vectors/` | Golden traces, and the lock file of the NIST vectors |
-| `tests/` | Programs that must not compile, and tests of the gates |
-| `tools/` | Gates, vector tools and version pins |
-| `examples/` | Four small programs that use the library |
-| `bench/` | Benchmark cases and the runners for both targets |
-| `docs/` | Specification, RFCs and roadmap |
-| `site/` | Website and playground |
+| [`pkg/sanguine/`](pkg/sanguine) | The library |
+| [`examples/`](examples) | Four small programs |
+| [`spec/`](spec) | The Lean models and proofs |
+| [`vectors/`](vectors), [`tests/`](tests) | Golden traces, the lock file of the NIST vectors, programs that must not compile |
+| [`docs/`](docs), [`SPEC.md`](SPEC.md) | The specification, and a record of each design decision |
+| [`bench/`](bench), [`tools/`](tools), [`site/`](site) | Benchmarks, gates and the website |
 
-## Development
+## Contributing
 
 ```sh
 blood check && blood lint && blood test --skip-tag slow
-(cd spec && lake build --wfail)
+(cd spec && lake build --wfail)    # only for changes of the models; needs elan
 ```
 
-The Lean part needs [elan](https://github.com/leanprover/elan), which installs the release named in `spec/lean-toolchain`. [CONTRIBUTING.md](CONTRIBUTING.md) lists every gate, and [AGENTS.md](AGENTS.md) is the short version for coding agents. [PRD.md](PRD.md) has the product intent, [CHANGELOG.md](CHANGELOG.md) what changed. Report vulnerabilities as [SECURITY.md](SECURITY.md) describes.
+[CONTRIBUTING.md](CONTRIBUTING.md) explains the gates and the review. [AGENTS.md](AGENTS.md) is the short version, for coding agents and people in a hurry.
 
-## Citation
+## Licence and citation
 
-To cite sanguine, use the "Cite this repository" button on GitHub, or [CITATION.cff](CITATION.cff). Name the version or the commit that you used.
+[Apache License 2.0](LICENSE). [NOTICE](NOTICE) lists third-party material. To cite sanguine, use [CITATION.cff](CITATION.cff) and name the version or the commit.
 
-## Licence
-
-[Apache License 2.0](LICENSE). [NOTICE](NOTICE) lists the third-party material.
-
-## The other four
-
-sanguine is one of five experiments in the same language, each with a Lean model beside the code: [bloodline](https://github.com/AbdelStark/bloodline) (simulation testing for distributed protocols), [bloodtorch](https://github.com/AbdelStark/bloodtorch) (neural-network inference), [hemoterm](https://github.com/AbdelStark/hemoterm) (a terminal coding agent), [hematome](https://github.com/AbdelStark/hematome) (a WebAssembly sandbox). Their [shared site](https://abdelstark.github.io/blood-arc/) shows them side by side.
+sanguine has four siblings in the same language: [bloodline](https://github.com/AbdelStark/bloodline) (simulation testing for distributed protocols), [bloodtorch](https://github.com/AbdelStark/bloodtorch) (neural-network inference), [hemoterm](https://github.com/AbdelStark/hemoterm) (a terminal coding agent) and [hematome](https://github.com/AbdelStark/hematome) (a WebAssembly sandbox).

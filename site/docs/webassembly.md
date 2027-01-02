@@ -1,12 +1,12 @@
 # WebAssembly
 
-`sanguine.wasm` is the same library with a small interface for a host. It needs one import, a function that supplies entropy. It has no access to files, the network or a clock.
+`sanguine.wasm` is the same library behind a small interface. It imports one function, which supplies random bytes. It cannot reach files, the network or a clock.
 
-[The playground](../playground.html) is its largest user. The page shows the SHA-256 of the module that it runs.
+[The playground](../playground.html) is built on it.
 
 ## Calling it from JavaScript
 
-[`tools/wasm-host/sanguine.mjs`](../../tools/wasm-host/sanguine.mjs) is the host side. It is one file without dependencies, and it runs in Node and in a browser. This program agrees on a secret:
+Copy [`tools/wasm-host/sanguine.mjs`](../../tools/wasm-host/sanguine.mjs). It is one file without dependencies, for Node and for browsers. This program agrees on a secret:
 
 ```js
 import { readFileSync } from 'node:fs'
@@ -32,10 +32,10 @@ Save it in the root of the repository, after [building the module](installation.
 
 ## What to know before you use it
 
-- **The host sees everything.** It can read the whole memory of the module, secrets included. The boundary is not a security boundary.
-- **Entropy is your job.** The wrapper uses `crypto.getRandomValues`. If your own function throws, the operation fails and returns no output.
-- **A session holds the layers and the SHRINCS keys.** Their counters end with the session, and the module has no durable store.
-- **A status below zero is an error.** The wrapper throws `StatusError` with the code. If an exception leaves an export, the instance is lost, and the wrapper refuses further calls with `InstanceLost`.
-- **A call is synchronous.** A signature with a small set of SLH-DSA takes seconds. In a browser, call the module from a Worker.
+- **The host sees everything.** JavaScript can read the whole memory of the module, secrets included. WebAssembly does not protect them from the page.
+- **Random bytes come from you.** The wrapper uses `crypto.getRandomValues`. If you pass your own function and it throws, the call fails and returns nothing.
+- **A SHRINCS key lives as long as its session.** So does its counter. Nothing is stored.
+- **Errors are exceptions.** The wrapper throws `StatusError` with the code. After a trap the instance is unusable, and every further call throws `InstanceLost`.
+- **Calls block.** Signing with an SLH-DSA set whose name ends in `s` can take seconds. In a browser, use a Worker.
 
 [RFC-0018](../../docs/rfcs/RFC-0018-wasm-abi-and-build.md) has every export, status code and record.

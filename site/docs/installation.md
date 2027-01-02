@@ -1,50 +1,47 @@
 # Installation
 
-Blood is young, and its compiler changes often. So every tool has an exact version, and a script compares it with what you have.
-
-## Toolchain pin
-
-| Tool | Version | Needed for |
-|---|---|---|
-| [Blood](https://github.com/anomalyco/blood) | exactly 0.0.27, tag `v0.0.27`, commit `635fdfc3b31d20361847ba01d5da6d3fd8193937` | Everything. The field `toolchain` of `workspace.blood` records it |
-| A C compiler | Clang 16 or later on Linux | Linking |
-| [Node.js](https://nodejs.org) | 24 | The gates, the WebAssembly host and this site |
-| Clang and `wasm-ld` | LLVM 18 or later | The WebAssembly module |
-| [Lean](https://github.com/leanprover/elan) | 4.37.0 | The models and the proofs |
-
-CI runs on Ubuntu 24.04, x86-64. Development also happens on macOS with Apple Silicon.
+You need Blood 0.0.27 and a C compiler to use the library. The other tools are for working on it.
 
 ## Adding the dependency
 
 ```sh
+blood toolchain install 0.0.27
 blood pkg add github:AbdelStark/sanguine@v0.1.0 --path pkg/sanguine
 ```
 
-Blood has no central registry, so a git tag names the version. [The releases](https://github.com/AbdelStark/sanguine/releases) list the tags that exist.
+Blood has no central registry, so a git tag names the version. [The releases](https://github.com/AbdelStark/sanguine/releases) list them. sanguine needs nothing but the standard library, and it asks for no capability: it cannot open a file or a connection.
 
-The library declares no capability and has no dependency outside the standard library.
+[Examples](examples.md) has the first program to write.
+
+## Toolchain pin
+
+Blood is young and changes often, so every version is exact. `tools/pins/check` compares them with what you have.
+
+| Tool | Version | Needed for |
+|---|---|---|
+| [Blood](https://github.com/anomalyco/blood) | 0.0.27, commit `635fdfc3b31d20361847ba01d5da6d3fd8193937` | Everything |
+| A C compiler | Clang 16 or later on Linux | Linking |
+| [Node.js](https://nodejs.org) | 24 | Gates, the WebAssembly host, this site |
+| Clang and `wasm-ld` | LLVM 18 or later | The WebAssembly module |
+| [Lean](https://github.com/leanprover/elan) | 4.37.0 | Models and proofs |
+
+CI runs on Ubuntu 24.04, x86-64. Development also happens on macOS with Apple Silicon.
 
 ## Building for native
 
 ```sh
-git clone https://github.com/AbdelStark/sanguine
-cd sanguine
-blood toolchain install 0.0.27
-tools/pins/check blood
-blood pkg fetch
-blood check
-blood lint
-blood test --skip-tag slow
+git clone https://github.com/AbdelStark/sanguine && cd sanguine
+blood pkg fetch                      # once
 blood run --release sanguine.examples.main
+blood check && blood lint && blood test --skip-tag slow
 ```
 
-`blood pkg fetch` is needed once. The tests with the tag `slow` take minutes and want `--release`.
+The slow tests take minutes. Run them with `blood test --release`.
 
-The Lean package is separate:
+The Lean package builds on its own:
 
 ```sh
-cd spec
-lake build --wfail
+(cd spec && lake build --wfail)
 ```
 
 ## Building for Wasm
@@ -56,7 +53,7 @@ BLOOD_CC=clang-18 BLOOD_WASM_LD=wasm-ld-18 \
 node tools/wasm-host/surface.mjs sanguine.wasm
 ```
 
-The second command compares the imports and exports of the module with the list that the design allows. [WebAssembly](webassembly.md) describes how to call it.
+The second command checks that the module imports and exports what the design allows, and nothing else. [WebAssembly](webassembly.md) shows how to call it.
 
 ### This site
 

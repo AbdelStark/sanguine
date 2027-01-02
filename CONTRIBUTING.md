@@ -1,6 +1,8 @@
 # Contributing
 
-[SPEC.md](SPEC.md) is the entry point: it links the specification section and the RFC behind every part of the code. An issue states what to build and how it is checked; the RFC it names states how. A change that contradicts an RFC amends the RFC in the same pull request.
+Pick an [issue](https://github.com/AbdelStark/sanguine/issues). It says what to build and how the result is checked, and names the RFC that says how. [SPEC.md](SPEC.md) links the RFC behind every part of the code. If your change contradicts one, amend it in the same pull request.
+
+A bug report, a question about a proof or a second pair of eyes on a standard helps as much as code. [Issue 201](https://github.com/AbdelStark/sanguine/issues/201) needs exactly that.
 
 ## Licensing
 
@@ -8,34 +10,58 @@ Contributions are accepted under the licence of the project, the [Apache License
 
 ## Build and test
 
-Pinned tools: Blood 0.0.27 (`workspace.blood`), Lean 4.37.0 (`spec/lean-toolchain`) and Node.js 24 for the scripts. `tools/pins/check` compares the installed versions with the pins.
+You need Blood 0.0.27 and Node.js 24. `tools/pins/check` compares what you have with the pins. Run this before every pull request:
 
 ```sh
-blood pkg fetch     # locked packages; needed once
+blood pkg fetch     # once
 blood check
 blood lint
 blood test --skip-tag slow   # the slow tests take minutes and want --release
 node --test '.github/scripts/*.test.mjs' 'tools/pins/*.test.mjs' 'tests/gates/*.test.mjs'
+```
+
+CI runs everything else. To run a part of it yourself, take the lines for what you changed.
+
+**The Lean models**, with Lean 4.37.0 from `spec/lean-toolchain`:
+
+```sh
 (cd spec && lake build --wfail)     # every warning is an error
-spec/.lake/build/bin/sanguine-spec golden --out vectors/golden   # after a change of the models
+spec/.lake/build/bin/sanguine-spec golden --out vectors/golden
 node --test 'tests/golden/*.test.mjs'
-tools/vectors fetch && tools/vectors verify     # NIST vectors, about 91 MB, into vectors/cache/
-node --test tools/vectors.test.mjs
+```
+
+**A scheme or a hash function**, against the official vectors:
+
+```sh
+tools/vectors fetch && tools/vectors verify     # about 91 MB, into vectors/cache/
 blood build sanguine.assay.harness.main -o sanguine-harness
-./sanguine-harness kat vectors/shrincs          # the SHRINCS vectors; --subset full takes about a minute
-node --test 'tests/harness/*.test.mjs'         # needs sanguine-harness and the Lean build
+./sanguine-harness kat vectors/cache/ML-KEM-keyGen-FIPS203
+./sanguine-harness kat vectors/shrincs          # --subset full takes about a minute
 ./sanguine-harness golf vectors/shrincs/golf.ndjson && node --test tests/golf/golf.test.mjs
-blood build sanguine.wasm --target wasm32-unknown-unknown --emit cdylib --release --wasm-stack-size 1048576 -o sanguine.wasm   # needs clang and wasm-ld: BLOOD_CC, BLOOD_WASM_LD
-node --test 'tools/wasm-host/*.test.mjs'        # needs sanguine.wasm and the vectors
-blood build sanguine.bench.main -o sanguine-bench && (cd bench/host && npm ci --ignore-scripts)
-node bench/host/run.mjs --target native --plan pr --out bench/out/bench-native.json
-node bench/host/run.mjs --target wasm32 --plan pr --out bench/out/bench-wasm32.json   # needs sanguine.wasm
-node site/stage.mjs --partial && node site/build.mjs --serve   # needs sanguine.wasm; see site/README.md
-(cd bench/host && node --test)                  # needs sanguine-bench, sanguine.wasm and a document in bench/out/
+node --test 'tests/harness/*.test.mjs' tools/vectors.test.mjs         # needs the Lean build
+```
+
+**The WebAssembly module**, with clang and `wasm-ld`, named in `BLOOD_CC` and `BLOOD_WASM_LD`:
+
+```sh
+blood build sanguine.wasm --target wasm32-unknown-unknown --emit cdylib --release --wasm-stack-size 1048576 -o sanguine.wasm
+node --test 'tools/wasm-host/*.test.mjs'        # needs the vectors
 node tools/wasm-host/check.mjs sanguine.wasm vectors/golden/ --coverage all
 node tools/wasm-host/kat.mjs vectors/shrincs --module sanguine.wasm
-PATH="$PWD/spec/.lake/build/bin:$PATH" tools/vectors lock --tag TAG   # change of the ACVP pin; needs the Lean build
 ```
+
+**The benchmarks**, which need the module too:
+
+```sh
+blood build sanguine.bench.main -o sanguine-bench && (cd bench/host && npm ci --ignore-scripts)
+node bench/host/run.mjs --target native --plan pr --out bench/out/bench-native.json
+node bench/host/run.mjs --target wasm32 --plan pr --out bench/out/bench-wasm32.json
+(cd bench/host && node --test)
+```
+
+**The website**: see [site/README.md](site/README.md).
+
+**The pin of the NIST vectors**: `PATH="$PWD/spec/.lake/build/bin:$PATH" tools/vectors lock --tag TAG`, after the Lean build.
 
 ## Gates
 
