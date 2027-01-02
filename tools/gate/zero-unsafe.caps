@@ -4,4 +4,5 @@ pkg/sanguine/assay/harness/package.blood .Fs .Stdio .Env
 pkg/sanguine/wasm/package.blood
 pkg/sanguine/wasm/abi/package.blood
 bench/package.blood .Fs .Stdio .Env .Clock
+bench/versus/harness/blood/package.blood .Fs .Stdio .Env .Clock
 examples/package.blood .Stdio .Random

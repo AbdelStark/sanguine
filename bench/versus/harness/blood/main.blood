@@ -1,0 +1,51 @@
+namespace sanguine.versus
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, sanguine.assay.Assay.Strict } { execute(std.os.args()) }
+}
+
+priv fn execute(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs, sanguine.assay.Assay } {
+    if args.len() == 1 && args[0] == "list" { return print(std.text.join(case_ids(), "\n")) }
+    if args.len() != 6 || args[0] != "run" { return refuse("usage: HARNESS list | HARNESS run CASE FIXTURES WARMUP_MS BATCH SAMPLES") }
+    let id = args[1].clone()
+    if !case_ids().contains(id) { return refuse("unknown case $id") }
+    let (warmup, batch, samples) = (count(args[3]), count(args[4]), count(args[5]))
+    let cycle = if id.starts_with("mldsa.") && id.contains(".sign") { 64u64 } else { 1 }
+    if warmup is .None || batch == .Some(0) || samples == .Some(0) || (batch ?? 1) % cycle != 0 { return refuse("$id: bad counts") }
+    let clock = Clock.new(warmup ?? 0, batch ?? 0, samples ?? 0)
+    try {
+        let fixtures = Fixtures.read(args[2])?
+        let outputs = run_case(id, fixtures, mut clock)?
+        print(clock.record(id, outputs))
+    } catch {
+        Failed { message } => refuse("$id: $message"),
+        sanguine.Fault.LoopBound { .. } => refuse("$id: a loop reached its bound"),
+        sanguine.Fault.GrindExhausted => refuse("$id: no counter was found"),
+        sanguine.assay.Rejected { .. } => refuse("$id: an input was refused"),
+        sanguine.marrow.Error.Exhausted { .. } => refuse("$id: the script is too short"),
+        sanguine.marrow.Error.Mismatch { .. } => refuse("$id: the script has another draw"),
+        sanguine.marrow.Error.Unavailable { .. } => refuse("$id: no entropy"),
+    }
+}
+
+priv fn count(text: str) -> Option<u64> {
+    try {
+        let n = std.num.parse_u64(text)?
+        if n <= 1000000000 { .Some(n) } else { .None }
+    } catch {
+        std.Malformed { .. } => .None,
+        std.Overflow { .. } => .None,
+    }
+}
+
+priv fn print(line: str) -> u8 needs { std.sys.Stdio } {
+    try {
+        std.sys.Stdio.write_out("$line\n")?
+        0
+    } catch { std.sys.IoError { .. } => 2 }
+}
+
+priv fn refuse(message: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("sanguine-versus: $message")
+    2
+}

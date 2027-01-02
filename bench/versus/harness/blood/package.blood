@@ -1,0 +1,7 @@
+Package {
+    name: "sanguine.versus"
+    version: "0.1.0"
+    entry: "sanguine.versus.main"
+    caps: [.Fs, .Stdio, .Env, .Clock]
+    deps: [Dep { name: "sanguine" }]
+}

@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Builds the sanguine harness twice into bench/versus/.work/blood: for the default CPU of Blood, x86-64-v3, and for the
+# CPU of this machine. Both are the same source, which has no assembly, and the release build of the quick start.
+set -euo pipefail
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)
+work=$root/bench/versus/.work/blood
+export BLOOD_CC=${BLOOD_CC:-clang-18}
+
+mkdir -p "$work"
+cd "$root"
+env -u BLOOD_CPU blood --frozen build sanguine.versus.main --release -o "$work/sanguine-portable"
+BLOOD_CPU=native blood --frozen build sanguine.versus.main --release -o "$work/sanguine-native"

@@ -1,0 +1,258 @@
+#!/usr/bin/env bash
+# Downloads, checks and builds the C libraries of `pins`, and one harness per entry of implementations.json.
+# Output: bench/versus/.work/c. A finished part is skipped until its pin, its flags, its sources or the compiler change.
+#
+# Variables: CC (clang-18), JOBS (2). A `native` build fits the CPU that it was built on.
+
+set -euo pipefail
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+work=$(cd "$here/../.." && pwd)/.work/c
+CC=${CC:-clang-18}
+JOBS=${JOBS:-2}
+compiler=$($CC --version | head -n 1)
+
+# The `portable` lane compiles everything for the same target. The `native` lane uses each library's own flags.
+portable=(-O3 -march=x86-64-v3) # also the floor of the native lane
+warnings=(-std=c11 -Wall -Wextra -Werror)
+
+unset CFLAGS CXXFLAGS CPPFLAGS LDFLAGS # OpenSSL and CMake would add them
+
+mkdir -p "$work/download" "$work/source" "$work/build"
+
+say() { printf '%s\n' "$*" >&2; }
+
+pin() { # NAME FIELD
+  awk -v name="$1" -v field="$2" '$1 == name { print $field }' "$here/pins"
+}
+
+source_of() { # NAME: prints the directory of the unpacked source, which depends on the digest
+  local digest
+  digest=$(pin "$1" 3)
+  printf '%s/source/%s-%s' "$work" "$1" "${digest:0:12}"
+}
+
+fetch() { # NAME
+  local name=$1 digest url archive dir
+  digest=$(pin "$name" 3) url=$(pin "$name" 4)
+  archive=$work/download/$name-${digest:0:12}.tar.gz dir=$(source_of "$name")
+  [[ -d $dir ]] && return
+  if [[ ! -f $archive ]]; then
+    say "download $name $(pin "$name" 2)"
+    curl --fail --silent --show-error --location --retry 3 --output "$archive.part" "$url"
+    mv "$archive.part" "$archive"
+  fi
+  echo "$digest  $archive" | sha256sum --check --quiet || { rm -f "$archive"; say "$name: wrong digest"; exit 1; }
+  rm -rf "$dir.part" && mkdir "$dir.part"
+  tar -xzf "$archive" -C "$dir.part" --strip-components=1
+  mv "$dir.part" "$dir"
+}
+
+# part NAME TEXT COMMAND...: runs COMMAND with a new directory build/NAME, unless it finished before with the same TEXT.
+part() {
+  local name=$1 text=$2 stamp=$work/build/$1.done status
+  shift 2
+  text="$compiler"$'\n'"$text"$'\n'"$(declare -f "$1")"
+  [[ -f $stamp && $(<"$stamp") == "$text" ]] && return
+  say "build $name"
+  rm -rf "$stamp" "${work:?}/build/$name" && mkdir "$work/build/$name"
+  set +e # bash ignores `set -e` in a command that `if` tests, so the status is taken by hand
+  (set -e; "$@" "$work/build/$name") >"$work/build/$name.log" 2>&1
+  status=$?
+  set -e
+  if ((status)); then
+    tail -n 30 "$work/build/$name.log" >&2
+    say "$name failed: see $work/build/$name.log"
+    exit 1
+  fi
+  printf '%s' "$text" >"$stamp"
+}
+
+digest_of() { cat "$@" | sha256sum; } # the text of a part that depends on files of this directory
+
+cpu_has() { # FLAG...: does this CPU have all of them?
+  local flag
+  for flag; do grep -qw "$flag" /proc/cpuinfo || return 1; done
+}
+
+common() { # OUTPUT-DIRECTORY FLAGS...: the protocol code, the same source for every harness
+  local out=$1
+  shift
+  "$CC" "${warnings[@]}" "$@" -c "$here/common.c" -o "$out/common.o"
+}
+
+none() { # WHAT GREP-COMMAND...: fails if the command finds something
+  local what=$1
+  shift
+  if "$@"; then
+    echo "$what in a portable build"
+    return 1
+  fi
+}
+
+# No assembly file, no header of intrinsics: read from the dependency files that the compiler wrote.
+check_portable() { # DIRECTORY...
+  local files
+  files=$(find "$@" -name '*.d')
+  [[ -n $files ]] || { echo "no dependency files in $*"; return 1; }
+  none "assembly or intrinsics" xargs grep -E '(intrin|arm_neon)\.h|\.(s|S|asm)\b' <<<"$files"
+}
+
+# ---- mlkem-native and mldsa-native: one translation unit per parameter set, as in their examples/monolithic_build* ----
+
+pq_code_package() { # SCHEME LANE FLAGS... OUT
+  local scheme=$1 lane=$2 out=${!#} prefix first set
+  local flags=("${@:3:$#-3}")
+  local dir
+  dir=$(source_of "$scheme-native")/$scheme
+  case $scheme in
+    mlkem) prefix=MLK first=512 sets=(512 768 1024) ;;
+    mldsa) prefix=MLD first=44 sets=(44 65 87) ;;
+  esac
+  flags+=(-I "$dir" "-D${prefix}_CONFIG_MULTILEVEL_BUILD" "-D${prefix}_CONFIG_NAMESPACE_PREFIX=$scheme" "-D${prefix}_CONFIG_NO_RANDOMIZED_API")
+  if [[ $lane == native ]]; then
+    flags+=("-D${prefix}_CONFIG_USE_NATIVE_BACKEND_ARITH" "-D${prefix}_CONFIG_USE_NATIVE_BACKEND_FIPS202")
+  fi
+  for set in "${sets[@]}"; do
+    local shared=NO_SHARED
+    [[ $set == "$first" ]] && shared=WITH_SHARED
+    local instance=("-D${prefix}_CONFIG_PARAMETER_SET=$set" "-D${prefix}_CONFIG_MULTILEVEL_$shared")
+    "$CC" "${flags[@]}" "${instance[@]}" -MD -c "$dir/${scheme}_native.c" -o "$out/$set.o"
+    if [[ $lane == native ]]; then
+      "$CC" "${flags[@]}" "${instance[@]}" -c "$dir/${scheme}_native_asm.S" -o "$out/$set-asm.o"
+    fi
+  done
+  [[ $lane == native ]] || check_portable "$out"
+  common "$out" "${flags[@]}"
+  "$CC" "${warnings[@]}" "${flags[@]}" -c "$here/${scheme}_native.c" -o "$out/harness.o"
+  "$CC" "$out"/*.o -o "$work/$scheme-native-$lane"
+}
+
+# The flags that the libraries' test/mk/auto.mk chooses on x86-64, above the floor.
+pq_native=("${portable[@]}" -fomit-frame-pointer -mavx2 -mbmi2)
+if cpu_has avx512f avx512vl avx512dq; then
+  pq_native+=(-mavx512f -mavx512vl -mavx512dq -mprefer-vector-width=256)
+fi
+
+for scheme in mlkem mldsa; do
+  fetch "$scheme-native"
+  text="$(pin "$scheme-native" 3) $(digest_of "$here/${scheme}_native.c" "$here"/common.*)"
+  part "$scheme-native-portable" "$text ${portable[*]}" pq_code_package "$scheme" portable "${portable[@]}" -fomit-frame-pointer
+  part "$scheme-native-native" "$text ${pq_native[*]}" pq_code_package "$scheme" native "${pq_native[@]}"
+done
+
+# ---- slhdsa-c: portable C only ----
+
+slhdsa_c() { # OUT
+  local out=$1 dir file
+  dir=$(source_of slhdsa-c)
+  for file in "$dir"/*.c; do
+    "$CC" "${portable[@]}" -fomit-frame-pointer -std=c99 -MD -c "$file" -o "$out/$(basename "$file" .c).o"
+  done
+  check_portable "$out"
+  common "$out" "${portable[@]}"
+  "$CC" "${warnings[@]}" "${portable[@]}" -I "$dir" -c "$here/slhdsa_c.c" -o "$out/harness.o"
+  "$CC" "$out"/*.o -o "$work/slhdsa-c-portable"
+}
+
+fetch slhdsa-c
+part slhdsa-c "$(pin slhdsa-c 3) $(digest_of "$here/slhdsa_c.c" "$here"/common.*) ${portable[*]}" slhdsa_c
+
+# ---- sphincsplus: the directories sha2-avx2 and shake-avx2, with the sources and the flags of their makefiles ----
+
+cpu=$(grep -m 1 '^flags' /proc/cpuinfo) # -march=native depends on it
+sphincsplus_flags=(-O3 -std=c99 -march=native -fomit-frame-pointer -flto)
+
+sphincsplus() { # OUT
+  local out=$1 hash set dir sources file
+  for hash in sha2 shake; do
+    dir=$(source_of sphincsplus)/$hash-avx2
+    sources=(address randombytes merkle wots utils fors sign)
+    case $hash in
+      sha2) sources+=(hash_sha2 hash_sha2x8 thash_sha2_simple thash_sha2_simplex8 sha2 sha256x8 sha512x4 sha256avx utilsx8) ;;
+      shake) sources+=(hash_shake hash_shakex4 thash_shake_simple thash_shake_simplex4 fips202 fips202x4 utilsx4
+        keccak4x/KeccakP-1600-times4-SIMD256) ;;
+    esac
+    for set in 128s 128f 192s 192f 256s 256f; do
+      local name=${hash}_$set
+      mkdir "$out/$name"
+      for file in "${sources[@]}"; do
+        "$CC" "${sphincsplus_flags[@]}" "-DPARAMS=sphincs-$hash-$set" -c "$dir/$file.c" -o "$out/$name/$(basename "$file").o"
+      done
+      "$CC" "${warnings[@]}" "${sphincsplus_flags[@]}" "-DPARAMS=sphincs-$hash-$set" "-DSPX_SET=spx_$name" -I "$dir" -I "$here" \
+        -c "$here/sphincsplus_set.c" -o "$out/$name/set.o"
+      # Link-time optimisation happens here, once per parameter set. After it only one symbol stays visible.
+      "$CC" "${sphincsplus_flags[@]}" -fuse-ld=lld -nostdlib -r "$out/$name"/*.o -o "$out/$name.o"
+      llvm-objcopy-18 "--keep-global-symbol=spx_$name" "$out/$name.o"
+    done
+  done
+  common "$out" -O3 -march=native
+  "$CC" "${warnings[@]}" -O3 -march=native -c "$here/sphincsplus.c" -o "$out/harness.o"
+  "$CC" "$out"/*.o -o "$work/sphincsplus-native"
+}
+
+fetch sphincsplus
+part sphincsplus "$(pin sphincsplus 3) $(digest_of "$here"/sphincsplus* "$here"/common.*) ${sphincsplus_flags[*]} $cpu" sphincsplus
+
+# ---- OpenSSL: static libcrypto ----
+
+openssl_library() { # CONFIGURE-ARGUMENTS... OUT
+  local out=${!#}
+  local options=("${@:1:$#-1}")
+  cd "$out"
+  CC=$CC "$(source_of openssl)/Configure" linux-x86_64-clang no-shared no-tests no-docs "${options[@]}"
+  make -j"$JOBS" build_generated
+  make -j"$JOBS" libcrypto.a
+  [[ " ${options[*]} " != *" no-asm "* ]] || check_portable "$out/crypto" "$out/providers"
+}
+
+openssl_harness() { # LANE FLAGS... OUT
+  local lane=$1 out=${!#}
+  local flags=("${@:2:$#-2}") library=$work/build/openssl-$lane
+  common "$out" "${flags[@]}"
+  "$CC" "${warnings[@]}" "${flags[@]}" -I "$library/include" -I "$(source_of openssl)/include" -c "$here/openssl.c" -o "$out/harness.o"
+  "$CC" "$out"/*.o "$library/libcrypto.a" -ldl -pthread -o "$work/openssl-$lane"
+}
+
+fetch openssl
+text="$(pin openssl 3) $(digest_of "$here/openssl.c" "$here"/common.*)"
+part openssl-portable "$(pin openssl 3) ${portable[*]}" openssl_library no-asm "${portable[@]}"
+part openssl-portable-harness "$text $(<"$work/build/openssl-portable.done") ${portable[*]}" openssl_harness portable "${portable[@]}"
+part openssl-native "$(pin openssl 3) ${portable[*]}" openssl_library "${portable[@]}"
+part openssl-native-harness "$text $(<"$work/build/openssl-native.done")" openssl_harness native "${portable[@]}"
+
+# ---- AWS-LC: static libcrypto ----
+
+aws_lc_library() { # CMAKE-ARGUMENTS... OUT
+  local out=${!#}
+  cmake -GNinja -S "$(source_of aws-lc)" -B "$out" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER="$CC" \
+    -DCMAKE_CXX_COMPILER="${CC/clang/clang++}" -DBUILD_TESTING=OFF -DBUILD_LIBSSL=OFF -DBUILD_TOOL=OFF \
+    -DENABLE_SOURCE_MODIFICATION=OFF "${@:1:$#-1}"
+  ninja -C "$out" -j"$JOBS" crypto
+  if [[ " $* " == *" -DOPENSSL_NO_ASM=1 "* ]]; then
+    # bcm.c is one translation unit for many algorithms, AES among them, so the check is by source file: the intrinsics
+    # are in files that no case of this harness runs, and there is no assembly.
+    ninja -C "$out" -t deps | grep -oE '/\S+/source/aws-lc-\S+' | sort -u >"$out/sources"
+    none "assembly file" grep -E '\.(s|S|asm)$' "$out/sources"
+    xargs grep -lE '^ *# *include +<\w+intrin\.h>' <"$out/sources" >"$out/intrinsics"
+    none "unexpected file with intrinsics" grep -vE '/(aes_nohw|gcm_nohw|cpu_intel|hrss|poly1305_vec)\.c$' "$out/intrinsics"
+  fi
+}
+
+aws_lc_harness() { # LANE FLAGS... OUT
+  local lane=$1 out=${!#} dir
+  local flags=("${@:2:$#-2}")
+  dir=$(source_of aws-lc)
+  common "$out" "${flags[@]}"
+  "$CC" "${warnings[@]}" "${flags[@]}" -I "$dir/include" -I "$dir" -c "$here/aws_lc.c" -o "$out/harness.o"
+  "$CC" "$out"/*.o "$(find "$work/build/aws-lc-$lane" -name libcrypto.a)" -pthread -o "$work/aws-lc-$lane"
+}
+
+fetch aws-lc
+text="$(pin aws-lc 3) $(digest_of "$here/aws_lc.c" "$here"/common.*)"
+part aws-lc-portable "$(pin aws-lc 3) ${portable[*]}" aws_lc_library -DOPENSSL_NO_ASM=1 "-DCMAKE_C_FLAGS=${portable[*]}"
+part aws-lc-portable-harness "$text $(<"$work/build/aws-lc-portable.done") ${portable[*]}" aws_lc_harness portable "${portable[@]}"
+part aws-lc-native "$(pin aws-lc 3) ${portable[*]}" aws_lc_library "-DCMAKE_C_FLAGS=${portable[*]}"
+part aws-lc-native-harness "$text $(<"$work/build/aws-lc-native.done")" aws_lc_harness native "${portable[@]}"
+
+say "built: $work"

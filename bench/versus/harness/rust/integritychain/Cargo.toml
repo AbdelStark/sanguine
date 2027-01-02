@@ -1,0 +1,16 @@
+[package]
+name = "versus-integritychain"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+protocol = { package = "versus-protocol", path = "../protocol" }
+fips203 = "=0.5.0"
+fips204 = "=0.5.2"
+fips205 = "=0.5.0"
+# Not used directly. fips205 hashes with this crate, and the feature takes its SHA-NI path away.
+sha2 = { version = "=0.10.9", features = ["force-soft"] }

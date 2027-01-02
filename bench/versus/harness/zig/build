@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Builds the Zig harnesses into bench/versus/.work/zig. The compiler and its standard library, which is the library
+# under test, come from the PyPI package ziglang. requirements.txt pins it by version and SHA-256.
+set -euo pipefail
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+work=$(cd "$here/../.." && pwd)/.work/zig
+toolchain=0.17.1
+compiler=$work/toolchain-$toolchain
+zig=$compiler/ziglang/zig
+
+if [[ ! -x $zig ]]; then
+  rm -rf "$compiler" "$compiler.part"
+  python3 -m pip install --quiet --disable-pip-version-check --root-user-action=ignore --no-deps --only-binary :all: \
+    --require-hashes --requirement "$here/requirements.txt" --target "$compiler.part"
+  mv "$compiler.part" "$compiler"
+fi
+[[ $("$zig" version) == "$toolchain" ]] || { echo "the harnesses need Zig $toolchain" >&2; exit 1; }
+
+export ZIG_GLOBAL_CACHE_DIR=$work/cache ZIG_LOCAL_CACHE_DIR=$work/cache
+
+# build LANE CPU
+build() {
+  "$zig" build-exe "$here/main.zig" -O ReleaseFast -fstrip "-mcpu=$2" -j2 \
+    "-femit-bin=$work/std-crypto-$1"
+}
+build portable x86_64_v3
+build native native

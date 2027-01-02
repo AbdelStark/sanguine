@@ -1,0 +1,58 @@
+namespace sanguine.versus
+
+/// The batches of one run, as bench/versus/PROTOCOL.md defines them. The caller loops over `next`, and `start` and
+/// `stop` stand directly around the batch.
+struct Clock {
+    batch: u64
+    samples: u64
+    warmup_ns: u64
+    opened: u64
+    warm: bool
+    began: u64
+    times: Vec<u64>
+    sink: u64
+}
+
+fn Clock.new(warmup_ms: u64, batch: u64, samples: u64) -> Clock {
+    Clock { batch, samples, warmup_ns: warmup_ms * 1000000, opened: 0, warm: false, began: 0, times: Vec.with_capacity<u64>(samples), sink: 0 }
+}
+
+/// `false` after the last sample.
+fn Clock.next(mut c: Clock) -> bool {
+    if !c.warm {
+        let now = std.perf.now_ns()
+        if c.opened == 0 { c.opened = now }
+        c.warm = now - c.opened >= c.warmup_ns
+    }
+    c.times.len() < c.samples
+}
+
+fn Clock.start(mut c: Clock) { c.began = std.perf.now_ns() }
+
+fn Clock.stop(mut c: Clock) {
+    let ns = std.perf.now_ns() - c.began
+    if c.warm { c.times.push(ns) }
+}
+
+/// Keeps a result alive.
+fn Clock.keep(mut c: Clock, bytes: [u8]) { c.sink = c.sink ^ bytes[bytes.len() - 1].to_u64() }
+
+struct Output { name: str, bytes: Vec<u8> }
+
+fn Clock.record(c: Clock, id: str, outputs: Vec<Output>) -> str {
+    let _ = c.sink.black_box()
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("case", id)
+    w.field_u64("batch", c.batch)
+    w.key("samples_ns")
+    w.begin_array()
+    for ns in c.times { w.u64(ns) }
+    w.end_array()
+    w.key("outputs")
+    w.begin_object()
+    for output in outputs { w.field_str(output.name, std.enc.hex_str(output.bytes)) }
+    w.end_object()
+    w.end_object()
+    w.finish()
+}

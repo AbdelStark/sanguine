@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Builds the Rust harnesses into bench/versus/.work/rust. Cargo.lock pins every crate by version and SHA-256.
+#
+# The profile is in Cargo.toml: opt-level 3, fat LTO, one codegen unit, panic = abort.
+set -euo pipefail
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+work=$(cd "$here/../.." && pwd)/.work/rust
+toolchain=1.100.1
+
+# The results name this compiler, so another one is an error.
+version=$(cd "$here" && rustc --version)
+if [[ $version != "rustc $toolchain "* ]]; then
+  echo "the harnesses need rustc $toolchain, and this is $version" >&2
+  exit 1
+fi
+
+# Flags from the caller's environment would change what is measured.
+unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS CARGO_BUILD_TARGET
+unset LIBCRUX_ENABLE_SIMD128 LIBCRUX_ENABLE_SIMD256 LIBCRUX_DISABLE_SIMD128 LIBCRUX_DISABLE_SIMD256
+
+# build LANE HARNESS...
+build() {
+  local lane=$1 packages=() name
+  shift
+  for name in "$@"; do packages+=(--package "versus-$name"); done
+  (cd "$here" && CARGO_TARGET_DIR=$work/target-$lane cargo build --release --locked --jobs 2 "${packages[@]}")
+  for name in "$@"; do install -D "$work/target-$lane/release/versus-$name" "$work/$name-$lane"; done
+}
+
+# Native: what each library selects at run time, above the floor of both lanes.
+export RUSTFLAGS='-C target-cpu=x86-64-v3'
+build native libcrux rustcrypto graviola
+
+# Portable: the documented switches that take the intrinsics out. libcrux reads an environment variable in its build
+# script, and RustCrypto reads `cfg` values. The sha2 crate of fips205 has a Cargo feature (integritychain/Cargo.toml).
+export LIBCRUX_DISABLE_SIMD256=1
+export RUSTFLAGS='-C target-cpu=x86-64-v3 --cfg versus_portable --cfg sha2_backend="soft" --cfg keccak_backend="soft"'
+build portable libcrux rustcrypto integritychain

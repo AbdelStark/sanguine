@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Downloads Bouncy Castle and compiles the Java harness against it.
+set -euo pipefail
+
+version=1.87
+sha256=12d2d3dd82a9ec15e92ec7c7943ee64f6097c6dc12c07e984f1693b77565b9aa
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+work=$(cd "$here/../.." && pwd)/.work/java
+jar=bcprov-jdk18on-$version.jar
+mkdir -p "$work"
+
+matches() { echo "$sha256  $1" | sha256sum --check --status; }
+if ! [ -f "$work/$jar" ] || ! matches "$work/$jar"; then
+  curl --fail --silent --show-error --location --retry 3 -o "$work/$jar.part" \
+    "https://repo1.maven.org/maven2/org/bouncycastle/bcprov-jdk18on/$version/$jar"
+  matches "$work/$jar.part" || { echo "java: $jar has another digest" >&2; exit 1; }
+  mv "$work/$jar.part" "$work/$jar"
+fi
+
+rm -rf "$work/classes"
+javac -Xlint:all,-serial -Werror --release 21 -cp "$work/$jar" -d "$work/classes" "$here"/*.java
+printf 'Main-Class: Harness\nClass-Path: %s\n' "$jar" > "$work/manifest"
+jar --create --file "$work/harness.jar" --manifest "$work/manifest" -C "$work/classes" .

@@ -1,0 +1,36 @@
+[
+  {
+    "id": "zig-std-crypto.portable",
+    "library": "Zig std.crypto",
+    "version": "0.17.1",
+    "language": "Zig",
+    "lane": "portable",
+    "command": [
+      ".work/zig/std-crypto-portable"
+    ],
+    "warmup_ms": 100,
+    "build": "zig 0.17.1 build-exe -O ReleaseFast -mcpu=x86_64_v3",
+    "source": "https://ziglang.org/",
+    "licence": "MIT",
+    "private_key": "expanded",
+    "randomised": [],
+    "notes": "std.crypto has no SLH-DSA. Reading an ML-KEM private key does not check the hash of the public key inside it. ML-KEM, ML-DSA, SHA-512 and Keccak have neither assembly nor vector types in their source. SHA-256 has assembly for SHA-NI, chosen at compile time, and x86_64_v3 does not include it."
+  },
+  {
+    "id": "zig-std-crypto.native",
+    "library": "Zig std.crypto",
+    "version": "0.17.1",
+    "language": "Zig",
+    "lane": "native",
+    "command": [
+      ".work/zig/std-crypto-native"
+    ],
+    "warmup_ms": 100,
+    "build": "zig 0.17.1 build-exe -O ReleaseFast -mcpu=native",
+    "source": "https://ziglang.org/",
+    "licence": "MIT",
+    "private_key": "expanded",
+    "randomised": [],
+    "notes": "std.crypto has no SLH-DSA. Reading an ML-KEM private key does not check the hash of the public key inside it. -mcpu=native is the compiler's default. SHA-256 uses SHA-NI if the CPU has it. For the rest the difference from the portable entry is what the compiler does with more instructions."
+  }
+]

@@ -1,0 +1,11 @@
+{
+  "name": "sanguine-versus-js",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@noble/hashes": "2.5.1",
+    "@noble/post-quantum": "0.8.2",
+    "mlkem": "4.0.0",
+    "mlkem-wasm": "0.0.7"
+  }
+}

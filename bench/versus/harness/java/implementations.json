@@ -1,0 +1,20 @@
+[
+  {
+    "id": "bouncycastle.java",
+    "library": "Bouncy Castle",
+    "version": "1.87",
+    "language": "Java",
+    "lane": "portable",
+    "command": [
+      "java", "-XX:UseAVX=2", "-XX:-UseSHA", "-XX:+UseSerialGC", "-Xms512m", "-Xmx512m", "-XX:+AlwaysPreTouch",
+      "-XX:ActiveProcessorCount=1", "-jar", ".work/java/harness.jar"
+    ],
+    "warmup_ms": 3000,
+    "build": "OpenJDK 21, HotSpot C2, -XX:UseAVX=2 -XX:-UseSHA, serial collector, heap of 512 MiB",
+    "source": "https://github.com/bcgit/bc-java",
+    "licence": "MIT",
+    "private_key": "expanded",
+    "randomised": [],
+    "notes": "The lightweight interface of the unchanged jar, which has no native code. The SHA and SHA-3 intrinsics of HotSpot belong to the classes of the JDK, which are not called here; -XX:-UseSHA makes that certain. -XX:UseAVX=2 keeps the compiler at the vector width of x86-64-v3. Key generation and encapsulation take the fixed bytes from a SecureRandom that replays them. Reading an encoded ML-DSA private key derives the public key again to check it, and mldsa.S.sign includes that. In the ready cases the signer or extractor is initialised before the clock starts."
+  }
+]

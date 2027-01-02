@@ -1,0 +1,80 @@
+[
+  {
+    "id": "noble.js",
+    "library": "@noble/post-quantum",
+    "version": "0.8.2",
+    "language": "JavaScript",
+    "lane": "javascript",
+    "command": [
+      ".work/js/node/bin/node",
+      "harness/js/harness.mjs",
+      "noble"
+    ],
+    "warmup_ms": 1000,
+    "build": "Node.js 24.24.0, the npm packages @noble/post-quantum 0.8.2 and @noble/hashes 2.5.1 as published",
+    "source": "https://github.com/paulmillr/noble-post-quantum",
+    "licence": "MIT",
+    "private_key": "expanded",
+    "randomised": [],
+    "notes": "The fixtures were generated with this library. The ready cases of ML-KEM use prepare(), which its documentation calls experimental; decapsulation with it still reads the private key on every call."
+  },
+  {
+    "id": "mlkem.js",
+    "library": "mlkem",
+    "version": "4.0.0",
+    "language": "JavaScript",
+    "lane": "javascript",
+    "command": [
+      ".work/js/node/bin/node",
+      "harness/js/harness.mjs",
+      "mlkem"
+    ],
+    "warmup_ms": 1000,
+    "build": "Node.js 24.24.0, the npm package mlkem 4.0.0 as published",
+    "source": "https://github.com/dajiaji/webpqc",
+    "licence": "MIT",
+    "private_key": "expanded",
+    "randomised": [],
+    "notes": "ML-KEM only. By default the package calls the Web Cryptography API, which is OpenSSL in Node.js; forceFallback selects its own TypeScript code. The interface returns promises, and the loop awaits each one. Key generation returns the seed as the private key, and decapsulation reads the expanded form."
+  },
+  {
+    "id": "mlkem-wasm.wasm",
+    "library": "mlkem-wasm",
+    "version": "0.0.7",
+    "language": "C (WebAssembly)",
+    "lane": "javascript",
+    "command": [
+      ".work/js/node/bin/node",
+      "harness/js/harness.mjs",
+      "mlkem-wasm"
+    ],
+    "warmup_ms": 1000,
+    "build": "Node.js 24.24.0, the module inside the npm package mlkem-wasm 0.0.7 as published, without Wasm SIMD",
+    "source": "https://github.com/dchest/mlkem-wasm",
+    "licence": "MIT",
+    "private_key": "seed",
+    "randomised": [
+      "encaps"
+    ],
+    "notes": "mlkem-native compiled with Emscripten, ML-KEM-768 only. The interface follows the Web Cryptography API: it returns promises, and the loop awaits each one. Encapsulation draws 32 bytes from the system inside the clock."
+  },
+  {
+    "id": "sanguine.wasm",
+    "library": "sanguine",
+    "version": "0.1.0",
+    "language": "Blood (WebAssembly)",
+    "lane": "javascript",
+    "command": [
+      ".work/js/node/bin/node",
+      "harness/js/harness.mjs",
+      "sanguine"
+    ],
+    "warmup_ms": 1000,
+    "build": "Node.js 24.24.0, blood 0.0.27 and clang 18, --release --target wasm32-unknown-unknown, the command of ci.yml",
+    "source": "https://github.com/AbdelStark/sanguine",
+    "licence": "Apache-2.0",
+    "private_key": "expanded",
+    "randomised": [],
+    "notes": "Called through tools/wasm-host/sanguine.mjs, which copies every argument into the module and clears it after the call. The source has no vector code, but the compiler emits Wasm SIMD. Randomness comes from an import that replays the fixed bytes."
+  }
+]
