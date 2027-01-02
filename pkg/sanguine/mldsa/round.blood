@@ -14,6 +14,7 @@ priv fn rounding(params: sanguine.mldsa.Params) -> Rounding {
 }
 
 // FIPS 204 Algorithm 36 for one coefficient. The low part is the signed value.
+@inline
 priv fn decompose_one(c: Rounding, r: i32) -> (i32, i32) {
     // The multiple of `2 * gamma2` nearest to `r`, the lower one of two.
     let high = ((((r + c.gamma2 - 1).to_u32() >> c.shift) * c.factor) >> 26).to_i32()

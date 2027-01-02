@@ -71,11 +71,17 @@ test "mldsa.bound.constants: the bounds are the least that FIPS 204 permits" {
 
 test "mldsa.kappa.range: the counter of the last iteration has two bytes" { assert sanguine.mldsa.MLDSA_SIGN_MAX_ITERATIONS * 7 - 1 < 65536 }
 
+fn half_byte(eta: u64, b: u32) -> Option<i32> {
+    let (x, accepted) = coeff_from_half_byte(eta, b)
+    assert accepted <= 1
+    if accepted == 1 { .Some(x) } else { .None }
+}
+
 test "mldsa.half_byte.all: every half byte gives the value of Algorithm 15" {
     for b in 0u32..16 {
         let two: Option<i32> = if b < 15 { .Some(sanguine.ntt.residue_8380417(2 - (b % 5).to_i32())) } else { .None }
         let four: Option<i32> = if b < 9 { .Some(sanguine.ntt.residue_8380417(4 - b.to_i32())) } else { .None }
-        assert coeff_from_half_byte(2, b) == two && coeff_from_half_byte(4, b) == four
+        assert half_byte(2, b) == two && half_byte(4, b) == four
     }
 }
 

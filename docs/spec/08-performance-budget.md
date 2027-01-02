@@ -169,7 +169,7 @@ nightly set in the lock file, never to drop a case from both.
    and Wasm.
 4. It must not weaken the source-level side-channel rules CT-1 to CT-4
    ([06 — Security](06-security.md#side-channels)).
-5. Representation changes inside a kernel (for example Montgomery form in the transforms) are
+5. Representation changes inside a kernel (for example the lazy reduction in the transforms) are
    allowed only if the kernel's inputs and outputs keep their specified canonical form (NTT-CANON).
 6. Platform-specific code paths (SIMD, intrinsics) are out of scope for 0.1: they would need
    unsafe code or foreign bindings, which rule SP-7 forbids.
