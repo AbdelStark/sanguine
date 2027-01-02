@@ -602,7 +602,7 @@ model are fixed by [RFC-0018](../rfcs/RFC-0018-wasm-abi-and-build.md).
 | `tools/wasm-host/kat.mjs`, `check.mjs`, `surface.mjs` | Node | Known-answer run, trace replay and export-surface check against `sanguine.wasm` | [RFC-0017](../rfcs/RFC-0017-kat-harness-and-vector-provenance.md), [RFC-0016](../rfcs/RFC-0016-traces-and-differential-conformance.md), [RFC-0018](../rfcs/RFC-0018-wasm-abi-and-build.md) |
 | `tools/vectors` | script | `fetch`, `verify`, `lock` | [RFC-0017](../rfcs/RFC-0017-kat-harness-and-vector-provenance.md) |
 | `vectors/shrincs/generate.py` | Python, run as `python3 -I` | Writes the SHRINCS vector files from the vendored reference; `--check` compares without writing | [RFC-0012](../rfcs/RFC-0012-shrincs-baseline.md), [RFC-0017](../rfcs/RFC-0017-kat-harness-and-vector-provenance.md) |
-| Site builder | `sanguine.site`, run as `blood run sanguine.site.main -- site site/dist` | Builds the static site from `site/` and the staged inputs | [RFC-0020](../rfcs/RFC-0020-site-docs-and-playground.md) |
+| Site builder | `node site/stage.mjs`, then `node site/build.mjs` | Builds the static site from `site/` and the staged inputs | [RFC-0020](../rfcs/RFC-0020-site-docs-and-playground.md) |
 | `tools/gate/*` | scripts | One per gate | [RFC-0021](../rfcs/RFC-0021-ci-gates-and-change-isolation.md) |
 
 Exit codes: [04 — Error model](04-error-model.md#exit-codes-of-command-line-programs).

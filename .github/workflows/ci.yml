@@ -144,6 +144,7 @@ jobs:
       - run: blood --frozen check
       - run: blood --frozen lint | tee lint.log
       - run: blood --frozen test --skip-tag slow | tee test.log
+      - run: blood --frozen run --release sanguine.examples.main
       # The wrapping arithmetic of the constant-time helpers, in the build mode that users run (dialysis.release_mode).
       - run: blood --frozen test --release -k dialysis.
       # The slow tests, in a release build. Except at night, only every sequence of six actions on the state layer.
@@ -511,12 +512,13 @@ jobs:
             echo "- result: ${{ job.status }}"
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
-  # The interim site (RFC-0020). Not a required check.
+  # The site (RFC-0020): built from the artefacts of this run, then tested in Node and in a browser.
   site:
+    needs: [lean, wasm, bench]
+    # A skipped job would count as a passed check. Without the artefacts this job fails.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.plan == 'nightly' && 360 || 60 }}
-    env:
-      BLOOD_WASM_LD: wasm-ld-18
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -525,10 +527,53 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+      - run: npm ci --ignore-scripts
+        working-directory: site
       - uses: ./.github/actions/setup-blood
-      - run: blood --frozen build sanguine.wasm --target wasm32-unknown-unknown --emit cdylib --release --wasm-stack-size 1048576 -o sanguine.wasm
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sanguine.wasm
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build.json
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: axioms
+          path: spec/.lake
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bench-native.json
+          path: bench/out
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bench-wasm32.json
+          path: bench/out
+      - run: node site/stage.mjs
       - run: node site/build.mjs | tee site.log
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: vectors/cache
+          key: vectors-${{ hashFiles('vectors/acvp.lock.json') }}
+      - name: Fetch and verify the vectors
+        run: |
+          tools/vectors fetch --subset pr
+          tools/vectors verify --subset pr
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ hashFiles('site/package-lock.json') }}
+      - run: npx playwright install --with-deps chromium
+        working-directory: site
+      - name: Tests
+        run: node --test 'site/tests/*.test.mjs' | tee tests.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: site-dist
+          path: site/dist
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        if: inputs.plan == 'main'
         with:
           path: site/dist
       - name: Summary
@@ -536,5 +581,7 @@ jobs:
         run: |
           {
             echo "### site"
-            sed 's/^/- /' site.log
-          } >> "$GITHUB_STEP_SUMMARY"
+            if [ -f site.log ]; then sed 's/^/- /' site.log; else echo "- not built"; fi
+            if [ -f tests.log ]; then grep -E '^ℹ (pass|fail) ' tests.log | sed 's/^ℹ /- tests: /'; fi
+            echo "- result: ${{ job.status }}"
+          } | tee -a "$GITHUB_STEP_SUMMARY"

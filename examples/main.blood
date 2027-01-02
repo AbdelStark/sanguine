@@ -1,0 +1,41 @@
+namespace sanguine.examples
+
+// blood run --release sanguine.examples.main
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        // The one place that chooses: entropy of the operating system, and no detail about refused input.
+        provide { sanguine.marrow.Marrow.Live, sanguine.assay.Assay.Strict, sanguine.clot.VeinState.Volatile } {
+            try { run()? } catch {
+                std.sys.IoError { .. } => 1u8,
+                sanguine.assay.Rejected { class, .. } => report("an input was refused: $class"),
+                sanguine.Fault.LoopBound { .. } => report("a loop reached its bound"),
+                sanguine.Fault.GrindExhausted => report("no counter was found"),
+                sanguine.marrow.Error.Exhausted { .. } => report("the script is too short"),
+                sanguine.marrow.Error.Mismatch { .. } => report("the script has another draw"),
+                sanguine.marrow.Error.Unavailable { .. } => report("the system gave no entropy"),
+            }
+        }
+    }
+}
+
+priv fn report(problem: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("examples: $problem")
+    1u8
+}
+
+priv fn run() -> u8
+    needs { std.sys.Stdio, sanguine.marrow.Marrow, sanguine.clot.VeinState, sanguine.assay.Assay }
+    fails { std.sys.IoError, sanguine.marrow.Error, sanguine.Fault, sanguine.assay.Rejected } {
+    line("key exchange   ML-KEM-768         same secret: ${key_exchange()?}")?
+    line("from the wire  ML-KEM-768         same secret: ${over_the_wire()?}")?
+    show("ML-DSA-65        ", sign_and_verify<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(b"hello")?)?
+    show("SLH-DSA-SHA2-192f", sign_and_verify<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F>>(b"hello")?)?
+    for path in state_loss()? { line("state loss     SHRINCS            $path")? }
+    0u8
+}
+
+priv fn show(name: str, s: Signed) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    line("signature      $name  key ${s.public_key} B, signature ${s.signature} B, valid: ${s.valid}, altered message: ${s.altered}")?
+}
+
+priv fn line(text: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$text\n")? }

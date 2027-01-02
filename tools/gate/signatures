@@ -87,7 +87,7 @@ function run(root, file) {
     throw new CannotRun(`the listing has no signatures: ${map?.message ?? map?.diagnostics?.[0] ?? "unknown form"}`);
 
   const used = new Set();
-  const functions = map.sigs.filter((s) => s.kind === "fn" && s.name.startsWith("sanguine.") && !packages.some((p) => s.file.startsWith(`pkg/sanguine/${p}/`)));
+  const functions = map.sigs.filter((s) => s.kind === "fn" && s.file.startsWith("pkg/sanguine/") && !packages.some((p) => s.file.startsWith(`pkg/sanguine/${p}/`)));
   for (const f of functions) {
     const seen = parse(f);
     // A name of the root namespace has no folder.

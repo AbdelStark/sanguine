@@ -1,0 +1,57 @@
+namespace sanguine.examples
+
+test "examples.key_exchange: both sides hold the same secret" {
+    provide { sanguine.marrow.Marrow.KatReplay } {
+        for purpose in [sanguine.marrow.Purpose.MlKemD, .MlKemZ, .MlKemM] { sanguine.marrow.Marrow.ReplayControl.feed(purpose, [7u8; 32]) }
+        assert key_exchange()?
+    }
+}
+
+test "examples.sign_and_verify: one function signs with lattices and with hashes" {
+    provide { sanguine.marrow.Marrow.KatReplay, sanguine.assay.Assay.Strict } {
+        sanguine.marrow.Marrow.ReplayControl.feed(.MlDsaXi, [1u8; 32])
+        sanguine.marrow.Marrow.ReplayControl.feed(.MlDsaRnd, [2u8; 32])
+        let lattice = sign_and_verify<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(b"hello")?
+        assert lattice == Signed { public_key: 1312, signature: 2420, valid: true, altered: false }
+
+        for purpose in [sanguine.marrow.Purpose.SlhSkSeed, .SlhSkPrf, .SlhPkSeed, .SlhAddRnd] { sanguine.marrow.Marrow.ReplayControl.feed(purpose, [3u8; 16]) }
+        let hashes = sign_and_verify<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F>>(b"hello")?
+        assert hashes == Signed { public_key: 32, signature: 17088, valid: true, altered: false }
+    }
+}
+
+test "examples.open_from_wire: a ciphertext of another length is refused, and a changed one is not reported" {
+    provide { sanguine.marrow.Marrow.KatReplay, sanguine.assay.Assay.Strict } {
+        for purpose in [sanguine.marrow.Purpose.MlKemD, .MlKemZ, .MlKemM] { sanguine.marrow.Marrow.ReplayControl.feed(purpose, [7u8; 32]) }
+        let (secret, public) = sanguine.marrow.keygen<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlKem>>()?
+        defer { sanguine.pulse.SecretKey.retire(move secret) }
+        let (sealed, sent) = sanguine.pulse.transfuse(public)?
+        defer { sanguine.pulse.SharedSecret.retire(move sent) }
+        let key = sanguine.pulse.SecretKey.expose(secret)
+        let bytes = sanguine.pulse.Ciphertext.to_bytes(sealed)
+
+        let opened = open_from_wire(key, bytes)?
+        defer { sanguine.pulse.SharedSecret.retire(move opened) }
+        assert sanguine.pulse.SharedSecret.expose(opened) == sanguine.pulse.SharedSecret.expose(sent)
+
+        bytes[0] = bytes[0] ^ 1u8
+        let other = open_from_wire(key, bytes)?
+        defer { sanguine.pulse.SharedSecret.retire(move other) }
+        assert sanguine.pulse.SharedSecret.expose(other) != sanguine.pulse.SharedSecret.expose(sent)
+
+        let refused = try { sanguine.pulse.SharedSecret.retire(open_from_wire(key, bytes[1..])?); false } catch {
+            sanguine.assay.Rejected { class, .. } => class == .Length,
+            sanguine.Fault.LoopBound { .. } => false,
+            sanguine.Fault.GrindExhausted => false,
+        }
+        assert refused
+    }
+}
+
+test "examples.state_loss: without a counter the signer takes the stateless path" {
+    provide { sanguine.marrow.Marrow.KatReplay, sanguine.assay.Assay.Strict, sanguine.clot.VeinState.Volatile } {
+        sanguine.marrow.Marrow.ReplayControl.feed(.ShrincsSeed, [9u8; 48])
+        sanguine.marrow.Marrow.ReplayControl.feed(.ShrincsOptRand, [9u8; 16])
+        assert state_loss()? == [.Stateful { counter: 0 }, .Stateful { counter: 1 }, .Stateless { reason: .Missing }]
+    }
+}

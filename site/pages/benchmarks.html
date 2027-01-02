@@ -1,0 +1,20 @@
+<section class="bench-head">
+<div>
+<h1>Benchmarks</h1>
+<p>What the deployed commit needs, measured by the pipeline that deployed it. Every case has a fixed input with a published digest, a warm-up and five separate runs, and both targets must produce the same output before a number counts.</p>
+<p>The library is portable Blood without intrinsics and without assembly. We compare it with nothing else, because a comparison needs the same machine and the same conditions.</p>
+</div>
+<div class="specimen-box">
+<h2>Read this first</h2>
+<p>These numbers come from a shared CI runner. Its neighbours change, so a difference of a few percent between two commits means nothing. Compare the order of magnitude, or run the cases on your own machine.</p>
+<p>The raw documents: <a href="data/bench-native.json">bench-native.json</a> and <a href="data/bench-wasm32.json">bench-wasm32.json</a>. <a href="docs/rfcs/RFC-0019-benchmark-harness-and-schema.html">How they are made</a></p>
+</div>
+</section>
+<section class="target" aria-labelledby="native-title">
+<h2 id="native-title">Native</h2>
+<div id="native"><p>The table needs JavaScript. The numbers are in <a href="data/bench-native.json">bench-native.json</a>.</p></div>
+</section>
+<section class="target" aria-labelledby="wasm-title">
+<h2 id="wasm-title">WebAssembly</h2>
+<div id="wasm32"><p>The table needs JavaScript. The numbers are in <a href="data/bench-wasm32.json">bench-wasm32.json</a>.</p></div>
+</section>

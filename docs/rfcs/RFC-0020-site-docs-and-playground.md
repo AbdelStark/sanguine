@@ -8,7 +8,7 @@
 ## Summary
 
 The project site is a static site with no client framework and no third-party resource at run
-time. It has a landing page, six documentation pages rendered from Markdown at build time, a
+time. It has a landing page, documentation pages rendered from Markdown at build time, a
 benchmark page that displays the `sanguine.bench/v1` documents of the deploying CI run, and a
 playground. The playground runs the `sanguine.wasm` built from the same commit inside a Web
 Worker and talks to it through a small message protocol, `sanguine.playground/v1`. This RFC fixes
@@ -63,11 +63,15 @@ a fixed banner on every page, and a site whose every byte comes from one commit 
 | `playground.html` | `site/pages/playground.html` | The five examples and the layer controls | FR10 |
 | `wasm/sanguine.wasm` | `wasm` job artefact | The module | FR10 |
 | `data/build.json`, `data/bench-native.json`, `data/bench-wasm32.json`, `data/axioms.json` | CI artefacts | Build identity, benchmark documents, axiom report | FR9, FR10 |
-| `js/*.mjs`, `assets/site.css` | `site/js/`, `site/assets/`, `tools/wasm-host/sanguine.mjs` | Scripts and one style sheet | |
+| `docs/index.html`, `docs/examples.html`, `docs/profiles.html`, `docs/webassembly.html`, `docs/status.html` | `site/docs/` | Introduction, the programs of `examples/`, the profile types, the host interface, what exists | Section 2 |
+| `docs/spec/`, `docs/rfcs/`, `docs/changelog.html`, `docs/contributing.html`, `docs/security.html` | The files of the repository | The specification, the design records and the project files | Section 2 |
+| `data/site.json` | Written by the builder | Commit and toolchain of the site | |
+| `js/*.mjs`, `assets/*` | `site/js/`, `site/assets/`, `branding/`, `tools/wasm-host/sanguine.mjs` | Scripts, style sheets, fonts and logos | |
 
 Every page has the same header (project name, four navigation links), the banner, and a footer
-with the commit. The links are Documentation (`docs/installation.html`), Benchmarks, Playground
-and Source (the repository). The commit is the member `commit` of `build.json`. The six cases of the landing page are
+with the commit. The links are Documentation (`docs/index.html`), Benchmarks, Playground
+and Source (the repository). The footer names the commit that the
+builder ran on. The playground names the member `commit` of `build.json`. The six cases of the landing page are
 `mlkem.768.transfuse`, `mlkem.768.absorb`, `mldsa.65.seal`, `mldsa.65.verify`,
 `slhdsa.sha2-128f.seal` and `shrincs.seal.stateful`. Their figure, and the length of the bars on
 the benchmark page, is `median_ns`. Documentation pages are complete without JavaScript. The benchmark page and the
@@ -83,32 +87,34 @@ dismissible:
 > constant-time guarantees, and must not be used to protect real data. Keys and signatures shown
 > on this site are demonstration values.
 
-The text lives in one file, `site/templates/banner.html`. Test `site.banner` compares every page
-with it.
+The text lives in one place, the member `warning` of `site/site.mjs`. Test `site.banner` compares
+it with the quote above and looks for it on every page.
 
 ### Build pipeline
 
-The site is built by a Blood program, package `sanguine.site` in `site/build/`, a workspace member
-with capabilities `[.Fs, .Stdio, .Env]`, one dependency (the first-party package `md`) and no
-dependency on the library.
+The site is built by `site/build.mjs`, a Node.js program without dependencies, with its own
+renderer for the part of Markdown that this repository uses, `site/markdown.mjs`. Five sibling
+projects share both files; what is particular to sanguine is in `site/site.mjs`. An earlier version
+of this RFC planned a Blood program, `sanguine.site`, with the package `md`. The Node program came
+first, for the interim site, and did everything that the plan asked for. A second builder would
+have added a package with file capabilities and no benefit for a reader.
 
 ```
-blood run sanguine.site.main -- site site/dist
+node site/stage.mjs && node site/build.mjs
 ```
 
 | Step | Input | Output | Failure |
 |---|---|---|---|
-| 1. Stage (CI or developer, before the build) | `sanguine.wasm`, the two benchmark documents, `axioms.json`, `signatures.txt` (output of `blood map --sig`), `build.json`, `tools/wasm-host/sanguine.mjs` | Files in `site/in/` (ignored by git) | A missing file fails step 2 |
-| 2. Check inputs | `site/in/` | none | Exit 1 naming the missing file |
-| 3. Render documentation | `site/docs/*.md`, `site/templates/doc.html` | `docs/*.html` through `md.to_html_with(source, md.Options.gfm())` | Exit 1 for a file without a first-level heading |
-| 4. Assemble pages | `site/pages/*.html`, templates | Pages with the placeholders `{{banner}}`, `{{nav}}`, `{{footer}}`, `{{title}}`, `{{content}}`, `{{signatures}}` replaced | Exit 1 for an unknown or unreplaced placeholder |
-| 5. Copy | `site/js/`, `site/assets/`, `site/in/` | `js/`, `assets/`, `wasm/`, `data/` | Exit 1 on a write error |
+| 1. Stage, `site/stage.mjs` | `sanguine.wasm` and `build.json` in the root, the two documents in `bench/out/`, `spec/.lake/axioms.json`, `tools/wasm-host/sanguine.mjs`, and the output of `blood map --sig` | Files in `site/in/` (ignored by git) | Exit 1 naming the missing file, or if `build.json` is the record of another module. With `--partial`, for development, a missing document becomes an empty one and `build.json` is made from the local module |
+| 2. Copy | `site/in/`, `site/js/`, `site/assets/`, `branding/` | `wasm/`, `data/`, `js/`, `assets/` | Exit 1 naming the missing file |
+| 3. Render documentation | `site/docs/*.md`, the specification, the RFCs and the project files that `site.mjs` lists | `docs/**/*.html` | Exit 1 for a file without a first-level heading, or for a link to a file that does not exist |
+| 4. Assemble pages | `site/pages/*.html` | Pages with header, banner and footer. A `{{name}}` in a page, or alone in a paragraph of a Markdown file, is replaced by a fragment that `site.mjs` makes from files of the repository | Exit 1 naming the unknown placeholder |
+| 5. Check links | `site/dist/` | none | Exit 1 naming each internal link or anchor that leads nowhere, and each page that loads something from another origin |
 
-Exit codes: 0 built, 1 content or input error, 2 usage error. `{{signatures}}` becomes a
-preformatted block with the public signatures of `sanguine.marrow`, `sanguine.pulse`,
-`sanguine.clot`, `sanguine.assay`, `sanguine.dialysis` and `sanguine.Fault`, filtered from
-`signatures.txt`, so the reference cannot drift from the code. Raw HTML in Markdown is escaped,
-which is the default of `md`.
+The fragments `signatures_marrow`, `signatures_pulse`, `signatures_clot`, `signatures_assay`,
+`signatures_dialysis` and `signatures_fault` are preformatted blocks with the public signatures of
+one namespace, filtered from `signatures.txt`, so the reference cannot drift from the code. The
+fragments `code_*` are the files of `examples/`. Raw HTML in Markdown is escaped.
 
 `data/build.json` is written by CI and copied unchanged:
 
@@ -116,15 +122,8 @@ which is the default of `md`.
 {"commit": "<40 hex digits>", "wasm_sha256": "<64 hex digits>", "wasm_bytes": 0, "abi_version": 1, "blood": "0.0.27", "lean": "v4.37.0"}
 ```
 
-(`0` is a placeholder.) The build writes no timestamp, so building twice from the same inputs
-gives identical output (SITE-4).
-
-RISK: `md` was read at the pinned toolchain tag but not compiled on the authoring machine. Its
-documentation lists pipe tables, fenced code and heading identifiers. Resolution: the first site
-issue runs test `site.build.markdown_fixture`. If it fails, the renderer becomes a Node script,
-`site/build/render.mjs`, using `markdown-it` pinned to an exact version as a development
-dependency, with the same inputs, placeholders, outputs and exit codes; nothing else in this RFC
-changes, and the RFC is amended to say which renderer is in use.
+(`0` is a placeholder.) The builder writes a record of its own to `data/site.json`. The build writes
+no timestamp, so building twice from the same inputs gives identical output (SITE-4).
 
 ### Worker architecture
 
@@ -167,7 +166,11 @@ Cancelling terminates the Worker and creates a new one.
 
 | File | Thread | Responsibility |
 |---|---|---|
-| `js/playground.mjs` | Main | Controls, validation of inputs, rendering, timer, Worker lifecycle |
+| `js/playground.mjs` | Main | Controls, validation of inputs, rendering |
+| `js/controller.mjs` | Main | The Worker lifecycle, the timer, the kinds of failure. No DOM access, so that Node can test it |
+| `js/examples.mjs` | Main, and Node in tests | The five examples as sequences of requests |
+| `js/bytes.mjs` | Main | Shows a byte string as a picture, its first bytes and its full value |
+| `js/landing.mjs` | Main | The exchange, the theorems and the six figures of the landing page |
 | `js/worker.mjs` | Worker | Binds `onmessage` to the handler; about ten lines |
 | `js/protocol.mjs` | Worker, and Node in tests | The request handler: validates a request, calls the wrapper, builds replies |
 | `js/sanguine.mjs` | Worker | The wrapper, copied unchanged from `tools/wasm-host/` |
@@ -303,7 +306,7 @@ Every page carries this policy as the first element after the character set decl
 | Rule | Statement |
 |---|---|
 | No inline code | No `<script>` without `src`, no event-handler attribute, no `<style>`, no `style` attribute. Bars are SVG elements created by script |
-| No third-party origin | No script, style, font, image or request from another origin. External links are plain `<a>` elements with `rel="noopener noreferrer"`; step 4 of the build adds the attribute to every `<a>` whose `href` is absolute, in pages and in rendered Markdown |
+| No third-party origin | No script, style, font, image or request from another origin. External links are plain `<a>` elements with `rel="noopener noreferrer"`; the build adds the attribute to every `<a>` whose `href` is absolute, in pages and in rendered Markdown |
 | Nothing stored | No `localStorage`, `sessionStorage`, `indexedDB`, cookie or cache API |
 | Nothing sent | After the page's own files and the module are loaded, no request is made |
 | Demonstration secrets | Next to its Run controls the playground states, in its own wording, that sanguine must not be used to protect real data and that keys generated there must not be used elsewhere. This is the statement that [06 — Security](../spec/06-security.md) requires inside the playground; the banner text itself stays unique on the page (`site.banner`) |
@@ -381,7 +384,7 @@ succeeded. Workflow files, permissions and the gate are fixed by
 | A static site generator (the Pages default, or a documentation generator) | Themes, navigation and search for free | Another toolchain to pin; themes that load third-party fonts and scripts; more than three page types are not needed |
 | A client framework | Familiar component model | A build step, runtime dependencies, and a larger surface to audit for a page with five forms |
 | Rendering Markdown in the browser | No build program | Ships a third-party parser at run time and makes the documentation depend on JavaScript |
-| A Node renderer as the primary build | `markdown-it` is mature | Adds a build dependency where a first-party Blood package exists; kept as the fallback |
+| A Blood program with the package `md` | The same language as the library | A second builder next to the one that five projects share, and a package with file capabilities in the workspace |
 | Calling exports on the main thread in slices | No Worker | An export is one synchronous call; an SLH-DSA `s` signature would freeze the tab |
 | Shared memory and `Atomics` for progress and soft cancellation | Progress inside an operation | Needs cross-origin isolation headers, which GitHub Pages cannot send, and progress hooks inside pure functions |
 | `WebAssembly.instantiateStreaming` | Faster start | The bytes that run could not be hashed first |
@@ -396,8 +399,8 @@ succeeded. Workflow files, permissions and the gate are fixed by
   [Security posture](#security-posture), and the Worker has no policy at all.
 - Cancelling loses the session, including SHRINCS keys and counter state.
 - No progress inside an operation: a long signature shows only a timer.
-- The build program is written in a pre-alpha language and depends on a package that was not
-  compiled during design; the fallback means two renderers may have to be understood.
+- The Markdown renderer is code of this project. It covers what the repository uses and no more, so a new
+  construct in a document can need a change of the renderer.
 - The playground is a wall of hexadecimal values. It is honest about what the library does and is
   not a friendly tutorial.
 - The draw schedule exists once more, in `js/schedule.mjs`.
@@ -411,16 +414,8 @@ succeeded. Workflow files, permissions and the gate are fixed by
 3. One example per engine as its exports land; the KatReplay example with the session exports.
 4. The benchmark page when the first benchmark documents exist
    ([RFC-0019](RFC-0019-benchmark-harness-and-schema.md)).
-5. Deployment is enabled when every job of RFC-0021 exists; until then only the interim
-   site below is published.
-
-**Interim site.** Until step 5 a smaller site is published. It has a landing page, guides, and
-every page of the specification and the RFCs. `site/build.mjs` renders them with a small renderer of
-its own and no dependency, and it fails on a broken link. It writes to `site/dist`.
-It is written for Node.js instead of `sanguine.site.main`. The front page asks `sanguine.wasm` for 16 bytes of
-entropy and shows them; there is no playground, no benchmark page and no proof report. It is published
-after every job of [RFC-0021](RFC-0021-ci-gates-and-change-isolation.md) that exists. The tests `site.*`
-below are not part of it.
+5. Deployment is enabled when every job of RFC-0021 exists. Before that an interim site without
+   playground, benchmark page and proof report was published from the same builder.
 
 A protocol change that an older page or Worker would misread becomes `sanguine.playground/v2`.
 Page and Worker are deployed together, so no compatibility period exists.

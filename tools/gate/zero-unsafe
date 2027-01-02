@@ -120,7 +120,7 @@ function checkWitness(root) {
 
 function run(root) {
   if (!existsSync(join(root, LIBRARY))) throw new CannotRun(`no ${LIBRARY} under ${root}`);
-  const files = sources(root, ["pkg", "bench", "site/build"]);
+  const files = sources(root, ["pkg", "bench", "examples"]);
   if (!files.includes(LIBRARY)) throw new CannotRun(`git does not list ${LIBRARY}`);
 
   const table = new Map();

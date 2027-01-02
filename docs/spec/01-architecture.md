@@ -52,7 +52,8 @@ Lean package.
 | Wasm ABI without exports | `pkg/sanguine/wasm/abi/` | Blood package `sanguine.wasm.abi` | Status codes, records, selectors, session journal | `caps: []`, no `ffi` |
 | Benchmark runners | `bench/`, `bench/host/` | Blood package `sanguine.bench`; Node ES modules | Fixed-count measurement, JSON emission | `[.Fs, .Stdio, .Env, .Clock]`, no `ffi` |
 | Lean package | `spec/` | Lake package | Executable models, theorems, `sanguine-spec` executable | n/a |
-| Site | `site/` | Static HTML, CSS, ES modules; Blood build program `sanguine.site` | Landing page, documentation, playground | build program `[.Fs, .Stdio, .Env]` |
+| Site | `site/` | Static HTML, CSS, ES modules; build program in Node.js without dependencies | Landing page, documentation, playground | none |
+| Examples | `examples/` | Blood package `sanguine.examples` | Programs that use the facade, run by CI and shown by the site | `[.Stdio, .Random]` |
 | Gates and tools | `tools/` | Shell and Node scripts | CI gates, vector fetch | n/a |
 
 The workspace manifest, package manifests and the directory tree are fixed by
@@ -218,7 +219,8 @@ constructs `Ciphertext<P>` from bytes.
 | Wasm module | `blood build sanguine.wasm --target wasm32-unknown-unknown --emit cdylib --release --wasm-stack-size 1048576 -o sanguine.wasm`, with the compiler and linker variables of [RFC-0018](../rfcs/RFC-0018-wasm-abi-and-build.md#build) | `sanguine.wasm` |
 | Benchmarks | `blood build sanguine.bench.main -o sanguine-bench`; `node bench/host/run.mjs` | `sanguine.bench/v1` JSON |
 | Lean | `lake build` in `spec/` | Libraries and `sanguine-spec` executable |
-| Site | `blood run sanguine.site.main -- site site/dist` | `site/dist/` |
+| Examples | `blood run --release sanguine.examples.main` | Output of the four programs |
+| Site | `node site/stage.mjs && node site/build.mjs` | `site/dist/` |
 
 The Wasm command was confirmed by the link spike with LLVM 18 and 23
 ([RFC-0018](../rfcs/RFC-0018-wasm-abi-and-build.md#build)).
@@ -229,12 +231,12 @@ Every dependency is pinned. "Reason" states why the dependency exists and why th
 
 | Dependency | Version constraint | Used by | Reason |
 |---|---|---|---|
-| Blood toolchain | exactly 0.0.27 (tag `v0.0.27`, commit `635fdfc3b31d20361847ba01d5da6d3fd8193937`) | Library, harness, Wasm, benchmarks, site build | Implementation language. Pre-alpha: an exact pin is the only way to keep builds and diagnostics stable. `workspace.blood` records it |
+| Blood toolchain | exactly 0.0.27 (tag `v0.0.27`, commit `635fdfc3b31d20361847ba01d5da6d3fd8193937`) | Library, harness, Wasm, benchmarks, examples | Implementation language. Pre-alpha: an exact pin is the only way to keep builds and diagnostics stable. `workspace.blood` records it |
 | Blood standard library | shipped with 0.0.27 | All Blood packages | `std.sync`, `std.mem` volatile zeroing, `std.sys.Random` (live entropy on native), `std.json`, `std.fs` (harness only). `std.crypto` is excluded from library code (LAY-3) |
 | Blood first-party package `verify` | shipped with 0.0.27 | Tests | Property tests and the model checker used by the `VeinState` layer conformance kit |
 | Lean 4 | exactly `leanprover/lean4:v4.37.0` (commit `8ace68f13a4e75a6379035dc8cb6366221ca8c1d`) | `spec/` | Specification and proofs. The required arithmetic proofs were checked on this release with the core library only (`grind`, `decide +kernel`). No Mathlib, no Batteries |
 | clang and wasm-ld | Clang 16 or later is the toolchain's stated minimum; CI uses the LLVM 18 packages of the runner image, which include the wasm32 backend; versions recorded in build logs | Wasm build | Required by the Blood Wasm backend (`BLOOD_CC`, `BLOOD_WASM_LD`) |
-| Node.js | 24.x LTS | Wasm host harness, benchmark host, site tests | Runs `sanguine.wasm` outside a browser with the same WebAssembly API as the playground |
+| Node.js | 24.x LTS | Wasm host harness, benchmark host, site build and tests | Runs `sanguine.wasm` outside a browser with the same WebAssembly API as the playground |
 | Python | 3.11 or later, standard library only | `vectors/shrincs/generate.py` | Runs the pinned SHRINCS reference to regenerate vectors. Not needed to build or test the library |
 | NIST ACVP-Server vectors | tag `v1.1.0.44` (commit `c719d09ba78c58c8a2083f0967c23fafb2e088bc`) | Known-answer tests | Official vectors for FIPS 203, 204, 205 and the hash functions. Fetched, hash-verified, not vendored |
 | BIP-363 draft and reference | `SHRINCS/bips` commit `19e39029f73ff8a1b096ec67798d8d9675955406`, document version 0.2.0 | SHRINCS engine, vectors | Normative definition of SHRINCS; the reference script is vendored for vector generation with its SHA-256 recorded |

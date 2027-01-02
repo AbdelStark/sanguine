@@ -1,0 +1,18 @@
+namespace sanguine.examples
+
+/// Two parties agree on a 32-byte secret with ML-KEM-768. `true` if both hold the same one.
+pub fn key_exchange() -> bool needs { sanguine.marrow.Marrow } fails { sanguine.marrow.Error, sanguine.Fault } {
+    // Alice makes a key pair and publishes `public`.
+    let (secret, public) = sanguine.marrow.keygen<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlKem>>()?
+    defer { sanguine.pulse.SecretKey.retire(move secret) }
+
+    // Bob makes a secret and a ciphertext that carries it. He sends the ciphertext.
+    let (ciphertext, bob) = sanguine.pulse.transfuse(public)?
+    defer { sanguine.pulse.SharedSecret.retire(move bob) }
+
+    // Alice opens the ciphertext.
+    let alice = sanguine.pulse.absorb(secret, ciphertext)?
+    defer { sanguine.pulse.SharedSecret.retire(move alice) }
+
+    sanguine.dialysis.ct_eq(sanguine.pulse.SharedSecret.expose(alice), sanguine.pulse.SharedSecret.expose(bob)) == 1u8
+}

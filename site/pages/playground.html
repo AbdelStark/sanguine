@@ -1,0 +1,179 @@
+<section class="bench-head">
+<div>
+<h1>The playground</h1>
+<p>Real exchanges, real signatures and a counter that you can break. Everything below is computed by <code>sanguine.wasm</code>, built from the same commit as this page, in a Worker of your browser. Nothing you type leaves it.</p>
+<p class="small">The values are demonstration values. sanguine 0.1 is for study: do not use a key from here anywhere else, and do not protect real data, keys or funds with it.</p>
+</div>
+<div class="specimen-box">
+<h2>The module</h2>
+<p id="module-state" class="state">This page needs JavaScript and WebAssembly.</p>
+<dl id="module" hidden>
+<div><dt>Commit</dt><dd id="module-commit"></dd></div>
+<div><dt>Size</dt><dd id="module-size"></dd></div>
+<div><dt>SHA-256</dt><dd id="module-hash"></dd></div>
+<div><dt>Build</dt><dd id="module-match"></dd></div>
+</dl>
+<details><summary>What the hash tells you</summary>
+<p>Your browser computed it from the bytes that it runs, and compared it with the record of the build. A difference means that the page and the module come from different deployments, usually a stale cache, and then the module does not start.</p>
+<p>The same server sends both, so this does not protect you from a malicious host. For an independent check, compare the hash with the summary of the <code>wasm</code> job of the commit, or with the file of a release.</p>
+</details>
+<button type="button" id="retry" hidden>Try again</button>
+</div>
+</section>
+
+<nav class="tabs" aria-label="Experiments">
+<a href="#exchange">Key exchange</a>
+<a href="#lattice">Lattice signature</a>
+<a href="#hash">Hash signature</a>
+<a href="#counter">A counter to lose</a>
+<a href="#replay">Replay</a>
+</nav>
+
+<div class="room">
+<div class="experiments">
+
+<section id="exchange" class="experiment" aria-labelledby="exchange-title">
+<div class="intro">
+<h2 id="exchange-title">Agree on a secret, then damage the message</h2>
+<p>Alice publishes a key. Bob answers with a ciphertext. Both end up with the same 32 bytes, and nobody else has them. Then change the ciphertext on its way and see what ML-KEM does about it.</p>
+</div>
+<form id="kem-form" class="controls">
+<div class="field"><label for="kem-profile">Parameter set</label><select id="kem-profile"><option value="257">ML-KEM-512</option><option value="258" selected>ML-KEM-768</option><option value="259">ML-KEM-1024</option></select></div>
+<button class="button main run" type="submit">Run the exchange</button>
+</form>
+<div class="result" id="kem-result" hidden>
+<div class="flow">
+<div class="value" id="kem-public"></div>
+<div class="value" id="kem-ciphertext"></div>
+</div>
+<form id="kem-tamper" class="controls">
+<fieldset><legend>On its way to Alice, the ciphertext</legend>
+<label class="choice"><input type="radio" name="tamper" value="none" checked> arrives as it is</label>
+<label class="choice"><input type="radio" name="tamper" value="flip"> has one bit flipped</label>
+<label class="choice"><input type="radio" name="tamper" value="drop"> loses its last byte</label>
+</fieldset>
+<div class="field"><label for="kem-at">Byte to flip</label><input type="number" id="kem-at" min="0" value="0" inputmode="numeric" aria-describedby="kem-at-hint"></div>
+<button class="run" type="submit">Open it again</button>
+<p class="hint" id="kem-at-hint">Or select a byte in the picture of the ciphertext.</p>
+</form>
+<div class="secrets" id="kem-secrets"></div>
+<p class="verdict" id="kem-verdict"></p>
+</div>
+<details class="source"><summary>The same exchange in Blood</summary>{{code_key_exchange}}</details>
+</section>
+
+<section id="lattice" class="experiment" aria-labelledby="lattice-title">
+<div class="intro">
+<h2 id="lattice-title">Sign with lattices</h2>
+<p>ML-DSA signs the message together with a context, which keeps two applications apart. After signing, change a letter of either and verify again. Or select a byte of the signature to damage it.</p>
+</div>
+<form id="dsa-form" class="controls">
+<div class="field"><label for="dsa-profile">Parameter set</label><select id="dsa-profile"><option value="513">ML-DSA-44</option><option value="514" selected>ML-DSA-65</option><option value="515">ML-DSA-87</option></select></div>
+<div class="field wide"><label for="dsa-message">Message, sent as UTF-8</label><textarea id="dsa-message" rows="2">The fever broke at four in the morning.</textarea></div>
+<div class="field"><label for="dsa-context">Context, sent as UTF-8</label><input type="text" id="dsa-context" value="ward 7" aria-describedby="dsa-context-problem"><p class="problem" id="dsa-context-problem"></p></div>
+<fieldset><legend>Randomness</legend>
+<label class="choice"><input type="radio" name="dsa-mode" value="hedged" checked> hedged, the default</label>
+<label class="choice"><input type="radio" name="dsa-mode" value="deterministic"> deterministic</label>
+</fieldset>
+<button class="button main run" type="submit">Make a key and sign</button>
+<button class="run" type="button" id="dsa-again" disabled>Sign again with this key</button>
+</form>
+<div class="result" id="dsa-result" hidden>
+<p class="verdict" id="dsa-verdict"></p>
+<p class="note" id="dsa-note"></p>
+<button class="run" type="button" id="dsa-verify">Verify again</button>
+<button class="run" type="button" id="dsa-alter">Alter the message and verify</button>
+<button type="button" id="dsa-restore">Repair the signature</button>
+<div class="flow">
+<div class="value" id="dsa-public"></div>
+<div class="value" id="dsa-signature"></div>
+</div>
+</div>
+<details class="source"><summary>The same signature in Blood</summary>{{code_signature}}</details>
+</section>
+
+<section id="hash" class="experiment" aria-labelledby="hash-title">
+<div class="intro">
+<h2 id="hash-title">Sign with nothing but hashes</h2>
+<p>SLH-DSA rests on hash functions alone. The price is size and time: a signature of a small set costs about two million hash calls. The page stays usable while the Worker computes, and you can stop it.</p>
+</div>
+<form id="slh-form" class="controls">
+<div class="field"><label for="slh-profile">Parameter set</label><select id="slh-profile"><option value="771" selected>SLH-DSA-SHA2-128f</option><option value="772">SLH-DSA-SHAKE-128f</option><option value="775">SLH-DSA-SHA2-192f</option><option value="776">SLH-DSA-SHAKE-192f</option><option value="779">SLH-DSA-SHA2-256f</option><option value="780">SLH-DSA-SHAKE-256f</option><option value="769">SLH-DSA-SHA2-128s (slow)</option><option value="770">SLH-DSA-SHAKE-128s (slow)</option><option value="773">SLH-DSA-SHA2-192s (slow)</option><option value="774">SLH-DSA-SHAKE-192s (slow)</option><option value="777">SLH-DSA-SHA2-256s (slow)</option><option value="778">SLH-DSA-SHAKE-256s (slow)</option></select></div>
+<button class="button main run" type="submit">Make a key, sign, verify</button>
+<p class="hint">It signs the message “sanguine demonstration message” with the empty context.</p>
+</form>
+<div class="result" id="slh-result" hidden>
+<p class="verdict" id="slh-verdict"></p>
+<div class="flow">
+<div class="value" id="slh-public"></div>
+<div class="value" id="slh-signature"></div>
+</div>
+</div>
+</section>
+
+<section id="counter" class="experiment" aria-labelledby="counter-title">
+<div class="intro">
+<h2 id="counter-title">Lose the counter</h2>
+<p>A SHRINCS key holds a few one-time keys and counts which ones are used. If one signs twice, an observer can forge. So damage the counter in any way you like: the signer must fall back to a longer signature that needs no counter, and never repeat a leaf.</p>
+</div>
+<form id="vein-form" class="controls">
+<div class="field"><label for="vein-profile">Profile</label><select id="vein-profile"><option value="1025" selected>SHRINCS, draft BIP-363</option><option value="1265">ShrincsPlusRef, experimental</option></select></div>
+<div class="field"><label for="vein-shape">Structure</label><select id="vein-shape"><option value="unbalanced" selected>unbalanced</option><option value="balanced">balanced</option></select></div>
+<div class="field"><label for="vein-depth">Depth</label><input type="number" id="vein-depth" min="1" max="255" value="4" aria-describedby="vein-depth-problem"><p class="problem" id="vein-depth-problem"></p></div>
+<button class="button main run" type="submit">Make a key</button>
+<p class="hint">The key signs the message “sanguine demonstration message” with the empty context.</p>
+</form>
+<div class="result" id="vein-result" hidden>
+<figure class="leaves" id="vein-leaves" tabindex="0" aria-label="The one-time keys"></figure>
+<div class="actions">
+<button class="button main run" type="button" id="vein-sign">Sign</button>
+<button class="run" type="button" data-fault="lose">Lose state</button>
+<button class="run" type="button" data-fault="mark_uncertain">Mark uncertain</button>
+<button class="run" type="button" data-fault="exhaust">Exhaust</button>
+<button class="run" type="button" data-fault="fail_next_write">Fail next write</button>
+<form id="vein-seek" class="inline"><label for="vein-counter">Seek forward to</label><input type="number" id="vein-counter" min="0" value="3"><button class="run" type="submit">Seek</button></form>
+</div>
+<p class="note" id="vein-note"></p>
+<div class="table" tabindex="0" role="region" aria-label="Signatures of this key"><table id="vein-table"><thead><tr><th scope="col">Signature</th><th scope="col">Path</th><th scope="col">Counter or reason</th><th scope="col">Bytes</th><th scope="col">Verifies</th></tr></thead><tbody></tbody></table></div>
+<p class="verdict" id="vein-verdict"></p>
+</div>
+<details class="source"><summary>The same loss in Blood</summary>{{code_state_loss}}</details>
+</section>
+
+<section id="replay" class="experiment" aria-labelledby="replay-title">
+<div class="intro">
+<h2 id="replay-title">Give it the same randomness twice</h2>
+<p>All randomness enters through one service. Here a script takes the place of your system’s entropy, and the library cannot tell. This is how the official test vectors check the code that applications call. A key from a typed seed is a key that anybody can make: never use one.</p>
+</div>
+<form id="replay-form" class="controls">
+<div class="field"><label for="replay-operation">Operation</label><select id="replay-operation"><option value="keygen">Key generation</option><option value="transfuse">Encapsulation</option><option value="seal">Signing, hedged</option><option value="keygen_vein">Key generation, SHRINCS</option><option value="seal_vein">Signing, SHRINCS</option></select></div>
+<div class="field"><label for="replay-profile">Parameter set</label><select id="replay-profile"></select></div>
+<div class="seeds" id="replay-seeds"></div>
+<button type="button" id="replay-fill">Fill with demonstration seed</button>
+<label class="choice"><input type="checkbox" id="replay-omit"> omit the last segment</label>
+<button class="button main run" type="submit">Run with this script</button>
+</form>
+<div class="result" id="replay-result" hidden>
+<p class="verdict" id="replay-verdict"></p>
+<p class="note" id="replay-note"></p>
+<div class="table" tabindex="0" role="region" aria-label="Draw log"><table id="replay-draws"><caption>What the module drew</caption><thead><tr><th scope="col">Operation</th><th scope="col">Purpose</th><th scope="col">Length</th><th scope="col">Offset</th></tr></thead><tbody></tbody></table></div>
+<div class="flow" id="replay-values"></div>
+</div>
+</section>
+</div>
+
+<aside class="instruments" aria-label="Instruments">
+<div class="dock">
+<div class="clock"><span id="step">Idle</span><b id="timer">0.0 s</b><button type="button" id="cancel" disabled>Cancel</button></div>
+<p class="status" id="status" aria-live="polite"></p>
+<p class="alert" id="alert" role="alert"></p>
+</div>
+<form id="layers">
+<div class="field"><label for="marrow">Marrow, the entropy</label><select id="marrow"><option value="live">Live: your browser</option><option value="replay">KatReplay: a script (test layer)</option></select></div>
+<div class="field"><label for="assay">Assay, the refusals</label><select id="assay"><option value="strict">Strict: only the class</option><option value="audit">Audit: the detail</option></select></div>
+</form>
+<h2>Last run</h2>
+<div class="table" tabindex="0" role="region" aria-label="Requests of the last run"><table id="log"><thead><tr><th scope="col">Request</th><th scope="col">Time</th><th scope="col">Draws</th><th scope="col">Refusals</th></tr></thead><tbody><tr><td colspan="4">Nothing ran yet.</td></tr></tbody></table></div>
+<p class="hint">The live layer keeps no log of its draws. Choose KatReplay in the replay experiment to see them. Times are what this browser needed once, not a benchmark.</p>
+</aside>
+</div>

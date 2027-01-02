@@ -25,7 +25,7 @@ function find(path, pattern) {
 
 function manifests() {
   const found = [];
-  for (const dir of ["pkg", "bench", "site/build"]) {
+  for (const dir of ["pkg", "bench", "examples"]) {
     if (!existsSync(join(root, dir))) continue;
     for (const f of readdirSync(join(root, dir), { recursive: true }))
       if (/(^|\/)package\.blood$/.test(f) && !/(^|\/)\.blood\//.test(f)) found.push(`${dir}/${f}`);

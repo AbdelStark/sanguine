@@ -69,20 +69,31 @@ The last command ends with `passed 152, failed 0, skipped 1047, result pass`. Th
 
 ### Use it
 
-There is no release to depend on yet. Inside this workspace, a package that depends on `sanguine` can write:
+Two parties agree on a secret with ML-KEM-768. This is a whole function of [`examples/`](examples):
 
 ```blood
-let digest = sanguine.hash.sha3_256(b"abc")
-std.sys.Stdio.write_out("${std.enc.hex_str(digest)}\n")?
+pub fn key_exchange() -> bool needs { sanguine.marrow.Marrow } fails { sanguine.marrow.Error, sanguine.Fault } {
+    // Alice makes a key pair and publishes `public`.
+    let (secret, public) = sanguine.marrow.keygen<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlKem>>()?
+    defer { sanguine.pulse.SecretKey.retire(move secret) }
+
+    // Bob makes a secret and a ciphertext that carries it. He sends the ciphertext.
+    let (ciphertext, bob) = sanguine.pulse.transfuse(public)?
+    defer { sanguine.pulse.SharedSecret.retire(move bob) }
+
+    // Alice opens the ciphertext.
+    let alice = sanguine.pulse.absorb(secret, ciphertext)?
+    defer { sanguine.pulse.SharedSecret.retire(move alice) }
+
+    sanguine.dialysis.ct_eq(sanguine.pulse.SharedSecret.expose(alice), sanguine.pulse.SharedSecret.expose(bob)) == 1u8
+}
 ```
 
-```text
-3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532
-```
+The parameter set is a type, the randomness is a declared need, and every `defer` is mandatory: without it, the program does not compile. Run this one and three more with `blood run --release sanguine.examples.main`, or try them in [the playground](https://abdelstark.github.io/sanguine/playground.html) without installing anything. [Installation](site/docs/installation.md) says how to add the library to a project of yours, and [WebAssembly](site/docs/webassembly.md) how to call it from JavaScript.
 
 ## Status
 
-ML-KEM, ML-DSA and SLH-DSA work in Blood. All official NIST cases that 0.1 covers pass: 240 of ML-KEM, 345 of ML-DSA and 792 of SLH-DSA. Every pull request runs them, except 168 slow signature cases of SLH-DSA, which so far run only by hand. The pre-hash mode and the external `mu` are not in 0.1, so their 726 cases are left out. SHRINCS signs and verifies in Blood, and the replay of its vectors in every pull request comes next.
+ML-KEM, ML-DSA and SLH-DSA work in Blood. All official NIST cases that 0.1 covers pass: 240 of ML-KEM, 345 of ML-DSA and 792 of SLH-DSA. Every pull request runs them, except 168 slow signature cases of SLH-DSA, which so far run only by hand. The pre-hash mode and the external `mu` are not in 0.1, so their 726 cases are left out. SHRINCS signs and verifies too, and its vectors come from the pinned reference of the draft.
 
 | Part | Lean model | Blood |
 |---|---|---|
@@ -94,7 +105,7 @@ ML-KEM, ML-DSA and SLH-DSA work in Blood. All official NIST cases that 0.1 cover
 | SLH-DSA, 12 parameter sets (FIPS 205) | Yes | Yes |
 | SHRINCS (draft BIP-363, version 0.2.0) | Yes | Yes |
 
-There are no benchmarks and no audit. The [issues](https://github.com/AbdelStark/sanguine/issues) and the [implementation tracker](docs/roadmap/IMPLEMENTATION.md) show what comes next.
+[The benchmarks](https://abdelstark.github.io/sanguine/benchmarks.html) are made again for each commit on `main`. There is no audit. The [issues](https://github.com/AbdelStark/sanguine/issues) and the [implementation tracker](docs/roadmap/IMPLEMENTATION.md) show what comes next.
 
 ## How it works
 
@@ -108,7 +119,7 @@ flowchart LR
 ```
 
 - **Two sources of truth, neither of them the code.** The library has to match the traces of the Lean model and the official NIST vectors. A gate keeps changes to the model and to the library in separate pull requests, so nobody can move the target and the arrow at once.
-- **Entropy comes from the caller.** The WebAssembly module already asks its host for it. For the schemes it is a service that a function names in its signature, so a test can provide fixed bytes to the same code.
+- **Entropy comes from the caller.** It is a service that a function names in its signature, so a test can provide fixed bytes to the same code. The WebAssembly module asks its host for it.
 - **Programs that must not compile are tests.** [tests/negative](tests/negative) holds code that reaches for randomness, the host or foreign functions without permission, each with the diagnostic it has to produce.
 
 Eight theorems are proved, about the **models**: both NTTs invert, ML-KEM decapsulation is deterministic and rejects implicitly, and the SHRINCS signer never uses a leaf twice, among others. They do not cover the Blood code, which only testing connects to the model.
@@ -122,9 +133,10 @@ Eight theorems are proved, about the **models**: both NTTs invert, ML-KEM decaps
 | `vectors/` | Golden traces, and the lock file of the NIST vectors |
 | `tests/` | Programs that must not compile, and tests of the gates |
 | `tools/` | Gates, vector tools and version pins |
-| `bench/` | Benchmarks. Empty for now |
+| `examples/` | Four small programs that use the library |
+| `bench/` | Benchmark cases and the runners for both targets |
 | `docs/` | Specification, RFCs and roadmap |
-| `site/` | Website |
+| `site/` | Website and playground |
 
 ## Development
 

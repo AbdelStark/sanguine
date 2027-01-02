@@ -28,5 +28,8 @@ Some operations do not exist for some profiles. A signature scheme has no decaps
 
 ML-DSA-44 is in NIST category 2. It shares `TypeO` with the category 1 sets, so that every profile has a tier. Read the category from the table when you compare security levels.
 
-> [!NOTE]
-> This page describes the design. The profile types are not in the code yet.
+## In a program
+
+You write the full type once, where a key is made or where bytes come in. Keep the rest of your code generic in `P`. [Examples](examples.md) shows both.
+
+A program that receives the profile as a number, like the WebAssembly interface, selects it with a `match`. The codes are in [section 03](../../docs/spec/03-data-model.md#profile-identifiers).
