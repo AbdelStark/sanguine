@@ -4,6 +4,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ## Unreleased
 
+### Added
+
+- `bench/versus/`: a comparison of sanguine with 17 other libraries in C, Rust, Go, Zig, Java and JavaScript, its results, and the schema `sanguine.versus/v1`.
+
 ## 0.1.0 - 2027-01-02
 
 The first milestone release. It is a reference for study and testing. It has had no audit, and it must not protect real data, keys or funds.

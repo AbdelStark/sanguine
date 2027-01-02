@@ -1,0 +1,180 @@
+namespace sanguine.versus
+
+// One function for each scheme. The library is called through its public interface: `marrow.keygen`, `pulse.transfuse`,
+// `pulse.absorb`, `clot.seal_deterministic` and `clot.verify`. Scripted randomness is fed before the clock starts. A
+// plain case reads the key from bytes inside the clock, and a `.ready` case before it.
+
+priv fn feed(purpose: sanguine.marrow.Purpose, bytes: [u8], times: u64) needs { sanguine.marrow.Marrow.ReplayControl } {
+    for _ in 0..times { sanguine.marrow.Marrow.ReplayControl.feed(purpose, bytes) }
+}
+
+/// `seeds` are the draws of one key generation in their order.
+priv fn keygen_case<P: sanguine.pulse.Encoding + sanguine.pulse.Scheme>(names: (str, str), seeds: Vec<(sanguine.marrow.Purpose, Vec<u8>)>, mut clock: Clock) -> Vec<Output>
+    fails { sanguine.marrow.Error, sanguine.Fault } {
+    let outputs: Vec<Output> = []
+    provide { sanguine.marrow.Marrow.KatReplay } {
+        for (purpose, seed) in seeds { feed(purpose, seed, 1) }
+        let (sk, pk) = sanguine.marrow.keygen<P>()?
+        outputs.push(Output { name: names.0.clone(), bytes: sanguine.pulse.PublicKey.to_bytes(pk) })
+        outputs.push(Output { name: names.1.clone(), bytes: sanguine.pulse.SecretKey.expose(sk).to_vec() })
+        sanguine.pulse.SecretKey.retire(move sk)
+    }
+    while clock.next() {
+        // A new layer for each batch, so that the script does not grow.
+        provide { sanguine.marrow.Marrow.KatReplay } {
+            for _ in 0..clock.batch { for (purpose, seed) in seeds { feed(purpose, seed, 1) } }
+            clock.start()
+            for _ in 0..clock.batch {
+                let (sk, pk) = sanguine.marrow.keygen<P>()?
+                clock.keep(sanguine.pulse.PublicKey.as_bytes(pk))
+                sanguine.pulse.SecretKey.retire(move sk)
+            }
+            clock.stop()
+        }
+    }
+    outputs
+}
+
+/// `mlkem.*`
+priv fn kem_case<P: sanguine.pulse.Encoding + sanguine.pulse.Scheme + sanguine.pulse.KemProfile>(op: str, f: Fixtures, mut clock: Clock) -> Vec<Output>
+    needs { sanguine.assay.Assay } fails { sanguine.marrow.Error, sanguine.Fault, sanguine.assay.Rejected, Failed } {
+    if op == "keygen" { return keygen_case<P>(("ek", "dk"), [(.MlKemD, f.get("d")?), (.MlKemZ, f.get("z")?)], mut clock)? }
+    let ready = op.ends_with(".ready")
+    if op.starts_with("encaps") {
+        let (ek_bytes, m) = (f.get("ek")?, f.get("m")?)
+        let ek = sanguine.pulse.PublicKey.from_bytes<P>(ek_bytes)?
+        let outputs: Vec<Output> = []
+        provide { sanguine.marrow.Marrow.KatReplay } {
+            feed(.MlKemM, m, 1)
+            let (ct, ss) = sanguine.pulse.transfuse(ek)?
+            outputs.push(Output { name: "ct", bytes: sanguine.pulse.Ciphertext.to_bytes(ct) })
+            outputs.push(Output { name: "ss", bytes: sanguine.pulse.SharedSecret.expose(ss).to_vec() })
+            sanguine.pulse.SharedSecret.retire(move ss)
+        }
+        while clock.next() {
+            provide { sanguine.marrow.Marrow.KatReplay } {
+                feed(.MlKemM, m, clock.batch)
+                clock.start()
+                for _ in 0..clock.batch {
+                    let (ct, ss) = if ready { sanguine.pulse.transfuse(ek)? } else { sanguine.pulse.transfuse(sanguine.pulse.PublicKey.from_bytes<P>(ek_bytes)?)? }
+                    clock.keep(sanguine.pulse.Ciphertext.as_bytes(ct))
+                    sanguine.pulse.SharedSecret.retire(move ss)
+                }
+                clock.stop()
+            }
+        }
+        return outputs
+    }
+    let (dk_bytes, ct_bytes) = (f.get("dk")?, f.get("ct")?)
+    let dk = sanguine.pulse.SecretKey.from_bytes<P>(dk_bytes)?
+    defer { sanguine.pulse.SecretKey.retire(move dk) }
+    let first = sanguine.pulse.absorb(dk, sanguine.pulse.Ciphertext.from_bytes<P>(ct_bytes)?)?
+    let outputs = [Output { name: "ss", bytes: sanguine.pulse.SharedSecret.expose(first).to_vec() }]
+    sanguine.pulse.SharedSecret.retire(move first)
+    while clock.next() {
+        clock.start()
+        for _ in 0..clock.batch {
+            let ss = if ready { open<P>(dk, ct_bytes)? } else { read_and_open<P>(dk_bytes, ct_bytes)? }
+            clock.keep(sanguine.pulse.SharedSecret.expose(ss))
+            sanguine.pulse.SharedSecret.retire(move ss)
+        }
+        clock.stop()
+    }
+    outputs
+}
+
+priv fn open<P: sanguine.pulse.Encoding + sanguine.pulse.KemProfile>(dk: sanguine.pulse.SecretKey<P>, ct: [u8]) -> sanguine.pulse.SharedSecret
+    needs { sanguine.assay.Assay } fails { sanguine.Fault, sanguine.assay.Rejected } {
+    sanguine.pulse.absorb(dk, sanguine.pulse.Ciphertext.from_bytes<P>(ct)?)?
+}
+
+priv fn read_and_open<P: sanguine.pulse.Encoding + sanguine.pulse.KemProfile>(dk_bytes: [u8], ct: [u8]) -> sanguine.pulse.SharedSecret
+    needs { sanguine.assay.Assay } fails { sanguine.Fault, sanguine.assay.Rejected } {
+    let dk = sanguine.pulse.SecretKey.from_bytes<P>(dk_bytes)?
+    defer { sanguine.pulse.SecretKey.retire(move dk) }
+    open<P>(dk, ct)?
+}
+
+/// `mldsa.*` and `slhdsa.*`
+priv fn signature_case<P: sanguine.pulse.Encoding + sanguine.pulse.Scheme + sanguine.clot.SigProfile + sanguine.clot.VerifyProfile>(group: str, op: str, f: Fixtures, mut clock: Clock) -> Vec<Output>
+    needs { sanguine.assay.Assay } fails { sanguine.marrow.Error, sanguine.Fault, sanguine.assay.Rejected, Failed } {
+    let lattice = group == "mldsa"
+    if op == "keygen" {
+        let seeds: Vec<(sanguine.marrow.Purpose, Vec<u8>)> = if lattice { [(.MlDsaXi, f.get("xi")?)] }
+        else { [(.SlhSkSeed, f.get("skseed")?), (.SlhSkPrf, f.get("skprf")?), (.SlhPkSeed, f.get("pkseed")?)] }
+        return keygen_case<P>(("pk", "sk"), seeds, mut clock)?
+    }
+    let ready = op.ends_with(".ready")
+    if op.starts_with("sign") {
+        let messages: Vec<Vec<u8>> = []
+        for i in 0u64..if lattice { 64u64 } else { 1 } { messages.push(f.get("msg.$i")?) }
+        let sk_bytes = f.get("sk")?
+        let sk = sanguine.pulse.SecretKey.from_bytes<P>(sk_bytes)?
+        defer { sanguine.pulse.SecretKey.retire(move sk) }
+        let all: Vec<u8> = []
+        for message in messages { all.append_copy(sanguine.clot.Signature.to_bytes(sanguine.clot.seal_deterministic(sk, message, sanguine.clot.Context.empty())?)) }
+        while clock.next() {
+            clock.start()
+            for i in 0..clock.batch {
+                let message = messages[i % messages.len()]
+                let signature = if ready { sanguine.clot.seal_deterministic(sk, message, sanguine.clot.Context.empty())? } else { read_and_sign<P>(sk_bytes, message)? }
+                clock.keep(sanguine.clot.Signature.as_bytes(signature))
+            }
+            clock.stop()
+        }
+        return [Output { name: if lattice { "sigs" } else { "sig" }, bytes: all }]
+    }
+    let (pk_bytes, sig_bytes, message) = (f.get("pk")?, f.get("sig.0")?, f.get("msg.0")?)
+    let pk = sanguine.pulse.PublicKey.from_bytes<P>(pk_bytes)?
+    let valid = sanguine.clot.verify(pk, message, sanguine.clot.Context.empty(), sanguine.clot.Signature.from_bytes<P>(sig_bytes)?)
+    while clock.next() {
+        clock.start()
+        for _ in 0..clock.batch {
+            let signature = sanguine.clot.Signature.from_bytes<P>(sig_bytes)?
+            let good = if ready { sanguine.clot.verify(pk, message, sanguine.clot.Context.empty(), signature) }
+                else { sanguine.clot.verify(sanguine.pulse.PublicKey.from_bytes<P>(pk_bytes)?, message, sanguine.clot.Context.empty(), signature) }
+            if !good { valid = false }
+        }
+        clock.stop()
+    }
+    if !valid { fail Failed { message: "a valid signature was refused" } }
+    [Output { name: "ok", bytes: [1u8] }]
+}
+
+priv fn read_and_sign<P: sanguine.pulse.Encoding + sanguine.clot.SigProfile>(sk_bytes: [u8], message: [u8]) -> sanguine.clot.Signature<P>
+    needs { sanguine.assay.Assay } fails { sanguine.Fault, sanguine.assay.Rejected } {
+    let sk = sanguine.pulse.SecretKey.from_bytes<P>(sk_bytes)?
+    defer { sanguine.pulse.SecretKey.retire(move sk) }
+    sanguine.clot.seal_deterministic(sk, message, sanguine.clot.Context.empty())?
+}
+
+priv const HASHES: [str; 6] = ["sha256", "sha512", "sha3-256", "sha3-512", "shake128", "shake256"]
+
+/// `hash.*`
+priv fn hash_case(name: str, size: str, f: Fixtures, mut clock: Clock) -> Vec<Output> fails { Failed } {
+    let data = f.get("data")?
+    let input = data[..if size == "32" { 32 } else { 16384 }]
+    let algorithm = HASHES.find_index { h => h == name } ?? 0
+    let out = Vec.filled<u8>(if name == "sha512" || name == "sha3-512" || name == "shake256" { 64 } else { 32 }, 0u8)
+    digest(algorithm, input, mut out)
+    while clock.next() {
+        clock.start()
+        for _ in 0..clock.batch {
+            digest(algorithm, input, mut out)
+            clock.keep(out)
+        }
+        clock.stop()
+    }
+    [Output { name: "out", bytes: out }]
+}
+
+priv fn digest(algorithm: u64, input: [u8], mut out: [u8]) {
+    match algorithm {
+        0 => sanguine.hash.sha256_into(input, mut out),
+        1 => sanguine.hash.sha512_into(input, mut out),
+        2 => sanguine.hash.sha3_256_into(input, mut out),
+        3 => sanguine.hash.sha3_512_into(input, mut out),
+        4 => sanguine.hash.shake128(input, mut out),
+        _ => sanguine.hash.shake256(input, mut out),
+    }
+}

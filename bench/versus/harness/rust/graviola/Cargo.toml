@@ -1,0 +1,12 @@
+[package]
+name = "versus-graviola"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+protocol = { package = "versus-protocol", path = "../protocol" }
+graviola = "=0.4.6"

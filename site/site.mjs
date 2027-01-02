@@ -2,6 +2,7 @@
 import { readFileSync, readdirSync } from 'node:fs'
 import { card, lattice, signatures, tree } from './figures.mjs'
 import { escape } from './markdown.mjs'
+import { versus } from './versus.mjs'
 
 // A file of the examples without its namespace line. `blood check` compiles it, so a listing cannot drift.
 const listing = (source) => `<pre tabindex="0"><code>${escape(source.replace(/^namespace .*\n+/, '').trimEnd())}</code></pre>`
@@ -30,6 +31,7 @@ export default {
     card: card(read('docs/rfcs/RFC-0003-profile-dispatch.md')),
     ...Object.fromEntries(['key_exchange', 'signature', 'wire', 'state_loss'].map((name) => [`code_${name}`, listing(read(`examples/${name}.blood`))])),
     ...signatures(read('site/in/signatures.txt')),
+    ...versus(),
   }),
   pages: [
     { file: 'index.html', out: 'index.html', title: 'sanguine: post-quantum cryptography, typed like blood', className: 'landing',
@@ -45,7 +47,7 @@ export default {
   docs: [
     { title: 'Start', pages: [['site/docs/index.md', 'index'], ['site/docs/installation.md', 'installation'], ['site/docs/examples.md', 'examples'], ['site/docs/webassembly.md', 'webassembly']] },
     { title: 'Ideas', pages: [['site/docs/profiles.md', 'profiles'], ['site/docs/services-and-layers.md', 'services-and-layers'], ['site/docs/wholeblood.md', 'wholeblood']] },
-    { title: 'Trust', pages: [['site/docs/status.md', 'status'], ['site/docs/lean-architecture.md', 'lean-architecture'], ['SECURITY.md', 'security']] },
+    { title: 'Trust', pages: [['site/docs/status.md', 'status'], ['site/docs/lean-architecture.md', 'lean-architecture'], ['site/docs/comparison.md', 'comparison'], ['SECURITY.md', 'security']] },
     { title: 'Reference', pages: [['site/docs/api-reference.md', 'api-reference'], ['site/docs/shrincsplus.md', 'shrincsplus'], ['CHANGELOG.md', 'changelog'], ['CONTRIBUTING.md', 'contributing']] },
     { title: 'Specification', folder: 'docs/spec', out: 'spec' },
     { title: 'Design records', folder: 'docs/rfcs', out: 'rfcs' },

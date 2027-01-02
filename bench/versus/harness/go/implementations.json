@@ -1,0 +1,62 @@
+[
+  {
+    "id": "go-stdlib.portable",
+    "library": "Go standard library",
+    "version": "1.27.5",
+    "language": "Go",
+    "lane": "portable",
+    "command": [".work/go/portable", "stdlib"],
+    "warmup_ms": 100,
+    "build": "go 1.27.5, -tags purego, GOAMD64=v3, CGO_ENABLED=0",
+    "source": "https://go.dev/src/crypto/",
+    "licence": "BSD-3-Clause",
+    "private_key": "seed",
+    "randomised": [],
+    "notes": "crypto/mlkem, crypto/mldsa, crypto/sha256, crypto/sha512 and crypto/sha3. The build script checks that no assembly of these packages is linked. Encapsulation with given randomness is in crypto/mlkem/mlkemtest. ML-KEM-512 and SLH-DSA do not exist. The collector runs on the one thread (GOMAXPROCS 1)."
+  },
+  {
+    "id": "go-stdlib.native",
+    "library": "Go standard library",
+    "version": "1.27.5",
+    "language": "Go",
+    "lane": "native",
+    "command": [".work/go/native", "stdlib"],
+    "warmup_ms": 100,
+    "build": "go 1.27.5, GOAMD64=v3, CGO_ENABLED=0",
+    "source": "https://go.dev/src/crypto/",
+    "licence": "BSD-3-Clause",
+    "private_key": "seed",
+    "randomised": [],
+    "notes": "As go-stdlib.portable, with the assembly of SHA-2 and Keccak. The arithmetic of ML-KEM and ML-DSA has no assembly. Go compiles for GOAMD64=v1 by default; this build uses v3."
+  },
+  {
+    "id": "circl.portable",
+    "library": "CIRCL",
+    "version": "1.6.5",
+    "language": "Go",
+    "lane": "portable",
+    "command": ["env", "GODEBUG=cpu.avx2=off", ".work/go/portable", "circl"],
+    "warmup_ms": 100,
+    "build": "go 1.27.5, -tags purego, GOAMD64=v3, CGO_ENABLED=0",
+    "source": "https://github.com/cloudflare/circl",
+    "licence": "BSD-3-Clause",
+    "private_key": "expanded",
+    "randomised": [],
+    "notes": "The build script checks that no assembly of cryptography is linked. Without the GODEBUG setting, CIRCL finds AVX2 on the processor and prepares four Keccak states for a permutation that the purego build does not have, which is slower. SHA-2 comes from the standard library, also built with purego."
+  },
+  {
+    "id": "circl.native",
+    "library": "CIRCL",
+    "version": "1.6.5",
+    "language": "Go",
+    "lane": "native",
+    "command": [".work/go/native", "circl"],
+    "warmup_ms": 100,
+    "build": "go 1.27.5, GOAMD64=v3, CGO_ENABLED=0",
+    "source": "https://github.com/cloudflare/circl",
+    "licence": "BSD-3-Clause",
+    "private_key": "expanded",
+    "randomised": [],
+    "notes": "AVX2 assembly for the arithmetic and for four Keccak states at once. SHA-2 comes from the standard library, with its assembly."
+  }
+]

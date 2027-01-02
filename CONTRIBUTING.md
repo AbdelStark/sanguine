@@ -46,6 +46,7 @@ node --test 'tests/harness/*.test.mjs' tools/vectors.test.mjs         # needs th
 ```sh
 blood build sanguine.wasm --target wasm32-unknown-unknown --emit cdylib --release --wasm-stack-size 1048576 -o sanguine.wasm
 node --test 'tools/wasm-host/*.test.mjs'        # needs the vectors
+node --test 'bench/versus/test/*.test.mjs'     # the comparison with other libraries; see bench/versus/README.md
 node tools/wasm-host/check.mjs sanguine.wasm vectors/golden/ --coverage all
 node tools/wasm-host/kat.mjs vectors/shrincs --module sanguine.wasm
 ```

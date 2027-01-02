@@ -1,0 +1,45 @@
+namespace sanguine.versus
+
+priv const SLH_DSA: [str; 12] = [
+    "sha2-128s", "sha2-128f", "sha2-192s", "sha2-192f", "sha2-256s", "sha2-256f",
+    "shake-128s", "shake-128f", "shake-192s", "shake-192f", "shake-256s", "shake-256f",
+]
+
+fn case_ids() -> Vec<str> {
+    let out: Vec<str> = []
+    for set in ["512", "768", "1024"] { for op in ["keygen", "encaps", "encaps.ready", "decaps", "decaps.ready"] { out.push("mlkem.$set.$op") } }
+    for set in ["44", "65", "87"] { for op in ["keygen", "sign", "sign.ready", "verify", "verify.ready"] { out.push("mldsa.$set.$op") } }
+    for set in SLH_DSA { for op in ["keygen", "sign", "verify"] { out.push("slhdsa.$set.$op") } }
+    for h in HASHES { for n in ["32", "16384"] { out.push("hash.$h.$n") } }
+    out
+}
+
+/// Runs one of `case_ids`.
+fn run_case(id: str, f: Fixtures, mut clock: Clock) -> Vec<Output> needs { sanguine.assay.Assay } fails { sanguine.marrow.Error, sanguine.Fault, sanguine.assay.Rejected, Failed } {
+    let parts = id.splitn(".", 3)
+    let (group, set, op) = (parts[0].clone(), parts[1].clone(), parts[2].clone())
+    match group {
+        "hash" => hash_case(set, op, f, mut clock)?,
+        _ => match set {
+            "512" => kem_case<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.MlKem>>(op, f, mut clock)?,
+            "768" => kem_case<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlKem>>(op, f, mut clock)?,
+            "1024" => kem_case<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.MlKem>>(op, f, mut clock)?,
+            "44" => signature_case<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(group, op, f, mut clock)?,
+            "65" => signature_case<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(group, op, f, mut clock)?,
+            "87" => signature_case<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.MlDsa>>(group, op, f, mut clock)?,
+            "sha2-128s" => signature_case<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S>>(group, op, f, mut clock)?,
+            "sha2-128f" => signature_case<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F>>(group, op, f, mut clock)?,
+            "sha2-192s" => signature_case<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S>>(group, op, f, mut clock)?,
+            "sha2-192f" => signature_case<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F>>(group, op, f, mut clock)?,
+            "sha2-256s" => signature_case<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2S>>(group, op, f, mut clock)?,
+            "sha2-256f" => signature_case<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhSha2F>>(group, op, f, mut clock)?,
+            "shake-128s" => signature_case<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeS>>(group, op, f, mut clock)?,
+            "shake-128f" => signature_case<sanguine.pulse.Profile<sanguine.pulse.TypeO, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF>>(group, op, f, mut clock)?,
+            "shake-192s" => signature_case<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeS>>(group, op, f, mut clock)?,
+            "shake-192f" => signature_case<sanguine.pulse.Profile<sanguine.pulse.TypeA, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF>>(group, op, f, mut clock)?,
+            "shake-256s" => signature_case<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeS>>(group, op, f, mut clock)?,
+            "shake-256f" => signature_case<sanguine.pulse.Profile<sanguine.pulse.TypeAB, sanguine.pulse.RhNeg, sanguine.pulse.SlhShakeF>>(group, op, f, mut clock)?,
+            _ => fail Failed { message: "the registry has no profile for this id" },
+        },
+    }
+}

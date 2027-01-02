@@ -139,6 +139,17 @@ Eight theorems are proved in Lean. Among them: both number theoretic transforms 
 
 It is portable Blood, without assembly and without vector instructions. [The benchmarks](https://abdelstark.github.io/sanguine/benchmarks.html) are measured again for every commit on `main`, native and WebAssembly, with the machine that made them.
 
+We also ran it [next to 17 other libraries](https://abdelstark.github.io/sanguine/docs/comparison.html), on one Intel server, and compared every output byte by byte. The numbers are the time of sanguine divided by the time of the fastest library, as a geometric mean over all parameter sets and operations:
+
+| | Fastest portable code | Fastest with assembly or vectors |
+|---|---|---|
+| ML-KEM | 1.5× (mlkem-native) | 3.5× (mlkem-native) |
+| ML-DSA | 1.6× (mldsa-native) | 4.0× (mldsa-native) |
+| SLH-DSA with SHA-2 | 1.3× (RustCrypto) | 6.1× (sphincsplus) |
+| SLH-DSA with SHAKE | 1.1× (RustCrypto) | 4.2× (sphincsplus) |
+
+So sanguine is never the fastest. [All tables](bench/versus/RESULTS.md) and [the method](bench/versus/README.md) are in the repository.
+
 ## What is missing
 
 - **An audit.** There has been none.

@@ -1,0 +1,104 @@
+[
+  {
+    "id": "libcrux.portable",
+    "library": "libcrux",
+    "version": "ml-kem 0.0.13, ml-dsa 0.0.13",
+    "language": "Rust",
+    "lane": "portable",
+    "command": [
+      ".work/rust/libcrux-portable"
+    ],
+    "warmup_ms": 100,
+    "build": "rustc 1.100.1, profile release: opt-level 3, lto fat, codegen-units 1, panic abort, -C target-cpu=x86-64-v3, LIBCRUX_DISABLE_SIMD256=1",
+    "source": "https://github.com/celabshq/libcrux",
+    "licence": "Apache-2.0",
+    "private_key": "expanded",
+    "randomised": [],
+    "notes": "The plain ML-KEM cases call validate_public_key and validate_private_key, as the documentation asks and FIPS 203 requires. The .ready cases use the unpacked keys. ML-DSA has no prepared key."
+  },
+  {
+    "id": "libcrux.native",
+    "library": "libcrux",
+    "version": "ml-kem 0.0.13, ml-dsa 0.0.13",
+    "language": "Rust",
+    "lane": "native",
+    "command": [
+      ".work/rust/libcrux-native"
+    ],
+    "warmup_ms": 100,
+    "build": "rustc 1.100.1, profile release: opt-level 3, lto fat, codegen-units 1, panic abort, -C target-cpu=x86-64-v3 with run-time detection (AVX2)",
+    "source": "https://github.com/celabshq/libcrux",
+    "licence": "Apache-2.0",
+    "private_key": "expanded",
+    "randomised": [],
+    "notes": "The plain ML-KEM cases call validate_public_key and validate_private_key, as the documentation asks and FIPS 203 requires. The .ready cases use the unpacked keys. ML-DSA has no prepared key. The .ready cases call the AVX2 module directly, because the unpacked keys exist only there."
+  },
+  {
+    "id": "rustcrypto.portable",
+    "library": "RustCrypto",
+    "version": "ml-dsa 0.1.3, slh-dsa 0.2.0, sha2 0.11.3, sha3 0.12.0, shake 0.1.0",
+    "language": "Rust",
+    "lane": "portable",
+    "command": [
+      ".work/rust/rustcrypto-portable"
+    ],
+    "warmup_ms": 100,
+    "build": "rustc 1.100.1, profile release: opt-level 3, lto fat, codegen-units 1, panic abort, -C target-cpu=x86-64-v3, --cfg sha2_backend=\"soft\" --cfg keccak_backend=\"soft\"",
+    "source": "https://github.com/RustCrypto",
+    "licence": "Apache-2.0 OR MIT",
+    "private_key": "expanded",
+    "randomised": [],
+    "notes": "Expanded private keys go through an interface that the crates mark as deprecated, because they prefer seeds. The zeroize features are off, which is the default. Selection of secret values goes through the cmov crate, which is inline assembly (test and cmov) and has no switch. SLH-DSA key generation from seeds is public but hidden in the documentation. No ML-KEM cases: ml-kem 0.3.8 uses AVX2 intrinsics whenever the CPU has AVX2 and has no switch for its portable code."
+  },
+  {
+    "id": "rustcrypto.native",
+    "library": "RustCrypto",
+    "version": "ml-kem 0.3.8, ml-dsa 0.1.3, slh-dsa 0.2.0, sha2 0.11.3, sha3 0.12.0, shake 0.1.0",
+    "language": "Rust",
+    "lane": "native",
+    "command": [
+      ".work/rust/rustcrypto-native"
+    ],
+    "warmup_ms": 100,
+    "build": "rustc 1.100.1, profile release: opt-level 3, lto fat, codegen-units 1, panic abort, -C target-cpu=x86-64-v3 with run-time detection (SHA-NI, AVX2, AVX-512VL)",
+    "source": "https://github.com/RustCrypto",
+    "licence": "Apache-2.0 OR MIT",
+    "private_key": "expanded",
+    "randomised": [],
+    "notes": "Expanded private keys go through an interface that the crates mark as deprecated, because they prefer seeds. The zeroize features are off, which is the default. Selection of secret values goes through the cmov crate, which is inline assembly (test and cmov) and has no switch. SLH-DSA key generation from seeds is public but hidden in the documentation. ml-dsa has no intrinsics of its own."
+  },
+  {
+    "id": "integritychain.portable",
+    "library": "integritychain",
+    "version": "fips203 0.5.0, fips204 0.5.2, fips205 0.5.0",
+    "language": "Rust",
+    "lane": "portable",
+    "command": [
+      ".work/rust/integritychain-portable"
+    ],
+    "warmup_ms": 100,
+    "build": "rustc 1.100.1, profile release: opt-level 3, lto fat, codegen-units 1, panic abort, -C target-cpu=x86-64-v3, feature force-soft of sha2 0.10.9",
+    "source": "https://github.com/integritychain",
+    "licence": "Apache-2.0 OR MIT",
+    "private_key": "expanded",
+    "randomised": [],
+    "notes": "By default the sha2 crate under fips205 uses SHA-NI when the CPU has it. This build turns that off for the portable lane. The prepared ML-KEM keys of fips203 are validated bytes, without an expanded matrix."
+  },
+  {
+    "id": "graviola.native",
+    "library": "Graviola",
+    "version": "0.4.6",
+    "language": "Rust",
+    "lane": "native",
+    "command": [
+      ".work/rust/graviola-native"
+    ],
+    "warmup_ms": 100,
+    "build": "rustc 1.100.1, profile release: opt-level 3, lto fat, codegen-units 1, panic abort, -C target-cpu=x86-64-v3 with run-time detection (assembly, AVX2, AVX-512, SHA-NI)",
+    "source": "https://github.com/ctz/graviola",
+    "licence": "Apache-2.0 OR ISC OR MIT-0",
+    "private_key": "seed",
+    "randomised": [],
+    "notes": "ML-KEM-768 only. Operations with given randomness use the functions ending in _internal, which are public but hidden in the documentation. They skip the CPU check and the clearing of registers that the documented functions do on entry and exit. The library cannot read a private key, so decapsulation starts from the seed. It has no prepared case for decapsulation, because that consumes the key. The prepared encapsulation key is validated bytes, cloned in every operation."
+  }
+]

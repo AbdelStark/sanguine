@@ -1,0 +1,22 @@
+namespace sanguine.versus
+
+struct Failed { message: str }
+
+/// The `name hexadecimal` lines of a fixture file.
+struct Fixtures { values: Map<str, Vec<u8>> }
+
+fn Fixtures.read(path: str) -> Fixtures needs { std.sys.Fs } fails { Failed } {
+    let values = Map.new<str, Vec<u8>>()
+    try {
+        let text = std.sys.Fs.read_text(path)?
+        for line in text.lines() {
+            let pair = line.split_once(" ")?
+            values.insert(pair.before.clone(), std.enc.hex_decode_vec(pair.after)?)
+        }
+    } catch { _ => fail Failed { message: "cannot read the fixtures" } }
+    Fixtures { values }
+}
+
+fn Fixtures.get(f: Fixtures, name: str) -> Vec<u8> fails { Failed } {
+    f.values.get(name) ?? { fail Failed { message: "the fixtures have no $name" } }
+}

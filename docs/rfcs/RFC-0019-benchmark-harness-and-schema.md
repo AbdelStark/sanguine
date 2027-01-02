@@ -37,7 +37,7 @@ must be comparable from run to run, which requires that every run performs exact
 
 ## Non-Goals
 
-- Comparing sanguine with other implementations, or publishing a ranking.
+- Comparing sanguine with other implementations. [RFC-0023](RFC-0023-comparison-with-other-implementations.md) does that, with a suite of its own.
 - Timing gates, performance targets, or absolute time budgets
   ([08 — Performance budget](../spec/08-performance-budget.md)).
 - Browser-side timing. The playground shows elapsed time per call; it is not a benchmark.

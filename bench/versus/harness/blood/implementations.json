@@ -1,0 +1,32 @@
+[
+  {
+    "id": "sanguine",
+    "library": "sanguine",
+    "version": "0.1.0",
+    "language": "Blood",
+    "lane": "portable",
+    "command": [".work/blood/sanguine-portable"],
+    "warmup_ms": 100,
+    "build": "blood 0.0.27 and clang-18, --release, default CPU x86-64-v3",
+    "source": "https://github.com/AbdelStark/sanguine",
+    "licence": "Apache-2.0",
+    "private_key": "expanded",
+    "randomised": [],
+    "notes": "Arithmetic overflow traps in release builds of Blood, and secrets are wiped on every path. The commit is in the result document."
+  },
+  {
+    "id": "sanguine.cpu",
+    "library": "sanguine",
+    "version": "0.1.0",
+    "language": "Blood",
+    "lane": "native",
+    "command": [".work/blood/sanguine-native"],
+    "warmup_ms": 100,
+    "build": "blood 0.0.27 and clang-18, --release, BLOOD_CPU=native",
+    "source": "https://github.com/AbdelStark/sanguine",
+    "licence": "Apache-2.0",
+    "private_key": "expanded",
+    "randomised": [],
+    "notes": "The same source, compiled for the CPU of the machine."
+  }
+]

@@ -1,0 +1,13 @@
+[package]
+name = "versus-libcrux"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+protocol = { package = "versus-protocol", path = "../protocol" }
+libcrux-ml-kem = "=0.0.13"
+libcrux-ml-dsa = "=0.0.13"

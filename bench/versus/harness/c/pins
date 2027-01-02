@@ -1,0 +1,7 @@
+# NAME VERSION SHA-256 URL: every download of this directory. `build` refuses a file with another digest.
+mlkem-native 2.1.0 ae8d178cc14c15721644898cbe36234a434568306e8d5e3000e36b538f41d598 https://github.com/pq-code-package/mlkem-native/archive/refs/tags/v2.1.0.tar.gz
+mldsa-native 2.1.0 6983c47f9df878dc327d09bf512ccbf092b8077f8dcde8c7c4c43935f5220a5f https://github.com/pq-code-package/mldsa-native/archive/refs/tags/v2.1.0.tar.gz
+slhdsa-c 1e70e4cf618373ad3946f3c8b632e9e3dc47bf53 4b573cdb7296f54728c494284bcf6b9ebce4d049be806df7bddcdb1a22bdae54 https://github.com/pq-code-package/slhdsa-c/archive/1e70e4cf618373ad3946f3c8b632e9e3dc47bf53.tar.gz
+sphincsplus ef36d20ff3588324ad69f844507b8217f008f35a 93d879c1133ebaa56a0a66bd4d41fb1543d66fe166a9693d78fd708f1569737b https://github.com/sphincs/sphincsplus/archive/ef36d20ff3588324ad69f844507b8217f008f35a.tar.gz
+openssl 4.1.1 cb6a1080edd2f71fd0cf785d57df479fe67998aa166151f407cb50e50db8fc62 https://github.com/openssl/openssl/releases/download/openssl-4.1.1/openssl-4.1.1.tar.gz
+aws-lc 5.19.0 c11806b5b53c781916d31e1e966ba68ee76d5c3ec30e0b11fab25702736a2929 https://github.com/aws/aws-lc/archive/refs/tags/v5.19.0.tar.gz

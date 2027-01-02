@@ -51,6 +51,7 @@ Lean package.
 | Wasm ABI | `pkg/sanguine/wasm/` | Blood package `sanguine.wasm` | Exported `sg_*` functions, sessions, host entropy import | `caps: []`, `ffi` allowlist of symbols only |
 | Wasm ABI without exports | `pkg/sanguine/wasm/abi/` | Blood package `sanguine.wasm.abi` | Status codes, records, selectors, session journal | `caps: []`, no `ffi` |
 | Benchmark runners | `bench/`, `bench/host/` | Blood package `sanguine.bench`; Node ES modules | Fixed-count measurement, JSON emission | `[.Fs, .Stdio, .Env, .Clock]`, no `ffi` |
+| Comparison | `bench/versus/` | Blood package `sanguine.versus`; harnesses in six other languages; Node ES modules | Measures sanguine next to other libraries. Not part of any build of the library | `[.Fs, .Stdio, .Env, .Clock]`, no `ffi` |
 | Lean package | `spec/` | Lake package | Executable models, theorems, `sanguine-spec` executable | n/a |
 | Site | `site/` | Static HTML, CSS, ES modules; build program in Node.js without dependencies | Landing page, documentation, playground | none |
 | Examples | `examples/` | Blood package `sanguine.examples` | Programs that use the facade, run by CI and shown by the site | `[.Stdio, .Random]` |

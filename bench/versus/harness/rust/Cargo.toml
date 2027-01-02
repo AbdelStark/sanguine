@@ -1,0 +1,19 @@
+# The `package.workspace` search of Cargo stops here, so this workspace does not touch anything else in the repository.
+[workspace]
+resolver = "3"
+members = ["protocol", "libcrux", "rustcrypto", "integritychain", "graviola"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(versus_portable)"] }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"

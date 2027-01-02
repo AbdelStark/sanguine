@@ -4,3 +4,19 @@
 article h1, article h2 { font-weight: 600; }
 article ol { list-style-type: decimal; }
 pre { background: none; border: 1px solid var(--rule); }
+/* The figures of the comparison. Red marks sanguine, and only sanguine. */
+.versus { overflow-x: auto; }
+.versus svg { display: block; width: 100%; min-width: 44rem; height: auto; font: 400 11.5px var(--font-mono); fill: var(--text); }
+.versus .language, .versus .tick { fill: var(--quiet); }
+.versus .head { font-weight: 500; }
+.versus .tick { text-anchor: middle; font-size: 10px; }
+.versus .grid { stroke: var(--rule); stroke-width: 1; }
+.versus .reference { stroke: var(--live); stroke-width: 1; stroke-dasharray: 2 3; }
+.versus .mark text { text-anchor: end; }
+.versus .mark path { stroke: var(--text); stroke-width: 2; stroke-linecap: round; }
+.versus .hit { fill: transparent; }
+.versus .mark:hover .hit { fill: color-mix(in srgb, var(--structure) 12%, transparent); }
+.versus .own { font-weight: 700; }
+.versus .mark.own path { stroke: var(--live); }
+.versus .mark.own circle { fill: var(--live); }
+article .versus + .versus, article p + .versus, article .versus + p { margin-top: 1.1rem; }
